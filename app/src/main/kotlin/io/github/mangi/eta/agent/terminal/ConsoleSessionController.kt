@@ -69,11 +69,19 @@ internal class ConsoleSessionController(
                 return OpenResult.Failed("SESSION_LIMIT_REACHED", "会话数量已达上限")
             }
             val environmentRootfsPath = rootfsPath(environment)
-            val identity = identity ?: if (environment.isLinux) TerminalRuntime.defaultIdentity(environment, environmentRootfsPath) else if (rootAvailable()) "root" else "user"
+            val identity = identity ?: TerminalRuntime.defaultIdentity(environment, environmentRootfsPath)
             if (identity !in setOf("root", "user")) return OpenResult.Failed("INVALID_ARGUMENT", "执行身份无效")
             if (environment.isLinux && identity == "user" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) return OpenResult.Failed("LINUX_ENVIRONMENT_REQUIRES_ROOT", "所选 Linux 环境需要 Root")
             if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) == LinuxExecutionBackend.PROOT) return OpenResult.Failed("INVALID_IDENTITY", "免 Root Linux 使用普通应用身份")
-            if (identity == "root" && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            if (identity == "root" && environment.isLinux && !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu()) {
+                return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            }
+            if (identity == "root" && !environment.isLinux &&
+                !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() &&
+                !io.github.mangi.eta.agent.device.PrivilegePolicy.useShell()
+            ) {
+                return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            }
             if (environment.isLinux &&
                 !LinuxEnvironmentPaths.rootfsReady(environmentRootfsPath)
             ) {
@@ -147,7 +155,7 @@ internal class ConsoleSessionController(
     private fun sendFrames(sessionId: String, frames: ByteArray) {
         val current = synchronized(sessionLock) { sessions[sessionId] } ?: return
         if (current.closed || !current.process.isAlive) return
-        if (current.identity == "root" && !rootAvailable()) {
+        if (!TerminalRuntime.identityAvailable(current.environment, current.identity)) {
             closeSession(sessionId)
             return
         }

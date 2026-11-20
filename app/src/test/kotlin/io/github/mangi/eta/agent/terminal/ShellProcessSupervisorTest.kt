@@ -104,6 +104,21 @@ class ShellProcessSupervisorTest {
     }
 
     @Test
+    fun shellOwnerIsAnnouncedWhenPrivateOwnershipFileCannotBeWritten() {
+        val launcher = ShellProcessSupervisor().buildTrackedShellLauncher(
+            ownershipFile = File(System.getProperty("java.io.tmpdir"), "eta-shell-owner"),
+            ownershipToken = "token123",
+            command = "id",
+            identity = "root",
+            environment = TerminalEnvironment.ANDROID,
+            linuxRootfsPath = null,
+            announceOwnerOnStderr = true,
+        )
+        assertTrue(launcher.contains("printf 'ETA_OWNER %s group"))
+        assertTrue(launcher.contains(">&2"))
+    }
+
+    @Test
     fun interactiveRootConsoleAvoidsBusyBoxAshWithSigwinchBug() {
         val supervisor = ShellProcessSupervisor()
 
@@ -125,4 +140,48 @@ class ShellProcessSupervisorTest {
         assertFalse(payload.contains("v1.36."))
         assertTrue(payload.contains("ash -c 'id'"))
     }
+
+    @Test
+    fun shellIdentityStartsThroughPrivilegedApiInsteadOfSu() {
+        val commands = mutableListOf<String>()
+        val supervisor = ShellProcessSupervisor(
+            rootAvailable = { false },
+            shellAvailable = { true },
+            startPrivilegedProcess = { command, _ ->
+                commands += command
+                ProcessBuilder("sh", "-c", "echo '123 group' >&2").start()
+            },
+        )
+
+        val process = supervisor.startShellProcess(
+            identity = "root",
+            command = "id",
+            mergeStderr = true,
+        )
+
+        assertEquals(1, commands.size)
+        assertFalse(commands.single().startsWith("su "))
+        process?.destroyForcibly()
+        process?.waitFor()
+    }
+
+    @Test
+    fun shellIdentityDoesNotStartLinuxChroot() {
+        val supervisor = ShellProcessSupervisor(
+            rootAvailable = { false },
+            shellAvailable = { true },
+            startPrivilegedProcess = { _, _ -> error("linux shell must not start") },
+        )
+
+        val process = supervisor.startShellProcess(
+            identity = "root",
+            command = "true",
+            mergeStderr = true,
+            environment = TerminalEnvironment.ALPINE,
+            linuxRootfsPath = "/data/local/tmp/eta-rootfs",
+        )
+
+        assertNull(process)
+    }
+
 }

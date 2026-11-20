@@ -11,6 +11,9 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
+import io.github.mangi.eta.agent.device.PrivilegedApiProvider
+import io.github.mangi.eta.agent.device.PrivilegedApiStatus
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
 import io.github.mangi.eta.ui.model.PermissionHealthUiState
 import io.github.mangi.eta.ui.model.PermissionStatusUi
@@ -36,6 +39,9 @@ internal class PermissionHealthStore(
         scope.launch {
             RootAccess.state.collectLatest { refreshPermissionHealth() }
         }
+        scope.launch {
+            PrivilegedApiAccess.state.collectLatest { refreshPermissionHealth() }
+        }
     }
 
     private var permissionRefreshJob: Job? = null
@@ -55,6 +61,7 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
     val appListEnabled = hasAppListAccess(context)
     val accessibilityEnabled = isAgentAccessibilityEnabled(context) || AgentAccessibilityService.isAvailable()
     val rootEnabled = RootAccess.isGranted
+    val privilegedApi = PrivilegedApiAccess.state.value
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
     val locationAccess = DeviceLocationProvider.accessState(context)
     val notificationHistoryEnabled = io.github.mangi.eta.agent.device.AgentNotificationHistoryService.isEnabled(context)
@@ -158,6 +165,22 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
                 summary = context.getString(R.string.capability_optional_root),
                 status = if (rootEnabled) PermissionStatusUi.Available else PermissionStatusUi.Disabled,
                 primaryActionLabel = if (rootEnabled) null else context.getString(R.string.state_ui_to_open_13ec17),
+            ),
+            PermissionHealthItemUi(
+                id = "privileged_api",
+                title = context.getString(R.string.capability_privileged_api),
+                summary = when {
+                    privilegedApi.isGranted && privilegedApi.provider == PrivilegedApiProvider.DHIZUKU ->
+                        context.getString(R.string.capability_privileged_api_dhizuku)
+                    privilegedApi.isGranted -> context.getString(R.string.capability_privileged_api_shizuku)
+                    privilegedApi.status == PrivilegedApiStatus.UNAVAILABLE ->
+                        context.getString(R.string.capability_privileged_api_unavailable)
+                    privilegedApi.status == PrivilegedApiStatus.DENIED ->
+                        context.getString(R.string.capability_privileged_api_denied)
+                    else -> context.getString(R.string.capability_privileged_api_not_granted)
+                },
+                status = if (privilegedApi.isGranted) PermissionStatusUi.Available else PermissionStatusUi.Disabled,
+                primaryActionLabel = if (privilegedApi.isGranted) null else context.getString(R.string.capability_root_request),
             ),
         )
     )

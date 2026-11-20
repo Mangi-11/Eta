@@ -46,6 +46,8 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
@@ -627,7 +629,11 @@ fun AgentAppRoot(
                                             "background" -> {
                                                 if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
                                                     uiScope.launch(Dispatchers.IO) {
-                                                        BoundedRootCommandExecutor(AndroidAgentLogger).use {
+                                                        BoundedRootCommandExecutor(
+                                                            AndroidAgentLogger,
+                                                            shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() },
+                                                            deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() },
+                                                        ).use {
                                                             it.execute(
                                                                 "am start --user current -n " +
                                                                     "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
@@ -697,6 +703,7 @@ fun AgentAppRoot(
                                                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                                             }
+                                            "privileged_api" -> PrivilegedApiAccess.request(context)
                                             "root" -> pushRoute(AppRoute.SystemEnhance)
                                         }
                                     }
@@ -711,6 +718,11 @@ fun AgentAppRoot(
                                     AgentSystemEnhanceAction.NavigateBack -> popRoute()
                                     AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
                                     AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
+                                    is AgentSystemEnhanceAction.SelectPrivilege ->
+                                        PrivilegePolicy.select(context, action.method)
+                                    AgentSystemEnhanceAction.ShowShellLimitation -> Unit
+                                    AgentSystemEnhanceAction.DismissShellLimitation ->
+                                        PrivilegePolicy.dismissShellLimitation()
                                 }
                             },
                         )

@@ -31,6 +31,17 @@
     <string name="capability_hook_accessibility">无障碍保护</string>
     <string name="capability_hook_accessibility_summary">防止系统自动关闭无障碍服务（需 LSPosed）</string>
     <string name="capability_optional_root">可选增强权限</string>
+    <string name="capability_privileged_api">Shizuku / Dhizuku</string>
+    <string name="capability_privileged_api_shizuku">已通过 Shizuku 获得系统 API 的 shell 权限</string>
+    <string name="capability_privileged_api_dhizuku">已通过 Dhizuku 获得系统 API 的 shell 权限</string>
+    <string name="capability_privileged_api_unavailable">未安装 Shizuku 或 Dhizuku</string>
+    <string name="capability_privileged_api_denied">系统 API 授权已被拒绝</string>
+    <string name="capability_privileged_api_not_granted">授权 Shizuku 或 Dhizuku 后，可使用 shell 级系统 API</string>
+    <string name="capability_privilege_method">授权方式</string>
+    <string name="capability_shell_available">Shizuku 提供 shell：系统设置、应用管理、输入、截图、界面导出和 logcat。Dhizuku 只以自己的设备所有者应用身份运行，不提供这个 shell。</string>
+    <string name="capability_shell_unavailable">没有 Root 不可用：其他应用私有数据、chroot、创建虚拟屏、一方应用桥接、移动数据和护眼模式。Dhizuku 也不能执行 shell 系统命令。</string>
+    <string name="capability_shell_limit_title">shell 权限有限制</string>
+    <string name="capability_shell_limit_dismiss">不再提醒</string>
     <string name="capability_import_denied">没有权限读取该路径，请选择文件导入或授权共享目录</string>
     <string name="capability_import_failed">文件导入失败，请重试</string>
     <string name="capability_import_insufficient_storage">设备可用存储空间不足，无法导入该文件</string>

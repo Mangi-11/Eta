@@ -18,6 +18,7 @@ import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
     val rootAvailable: Boolean,
+    val shellAvailable: Boolean = false,
     val rootState: RootAccessState? = null,
     val lsposedAvailable: Boolean = false,
     val accessibilityAvailable: Boolean = true,
@@ -37,7 +38,9 @@ internal data class AgentToolCapabilities(
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
-        if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
+        if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable &&
+            !(shellAvailable && requirement.shellCapable)
+        ) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
         if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable) {
@@ -57,7 +60,7 @@ internal data class AgentToolCapabilities(
     }
 
     fun project(tools: JSONArray): JSONArray {
-        val rootProjected = AgentToolRequirements.project(tools, rootAvailable)
+        val rootProjected = AgentToolRequirements.project(tools, rootAvailable, shellAvailable)
         return JSONArray().also { visible ->
             for (index in 0 until rootProjected.length()) {
                 val tool = rootProjected.getJSONObject(index)
@@ -80,7 +83,8 @@ internal data class AgentToolCapabilities(
         fun capture(context: Context): AgentToolCapabilities {
             val root = RootAccess.state.value
             return AgentToolCapabilities(
-                rootAvailable = root.isGranted,
+                rootAvailable = io.github.mangi.eta.agent.device.PrivilegePolicy.useSu(),
+                shellAvailable = io.github.mangi.eta.agent.device.PrivilegePolicy.useShell(),
                 rootState = root,
                 lsposedAvailable = EtaApp.serviceInstance != null,
                 accessibilityAvailable = AgentAccessibilityService.isAvailable(),

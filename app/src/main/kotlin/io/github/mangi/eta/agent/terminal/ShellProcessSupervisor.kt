@@ -16,8 +16,12 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 internal class ShellProcessSupervisor(
     private val allowTreeFallback: Boolean = !isAndroidRuntime(),
     private val setsidCommand: String = "setsid",
-    private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
+    private val rootAvailable: () -> Boolean = { io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() },
+    private val shellAvailable: () -> Boolean = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() },
     private val ptyExecutable: () -> File? = { TerminalRuntime.nativeExecutable(PTY_EXECUTABLE) },
+    private val startPrivilegedProcess: (String, Boolean) -> Process = { command, mergeStderr ->
+        io.github.mangi.eta.agent.device.PrivilegedApiAccess.startProcess(command, mergeStderr)
+    },
 ) {
     private companion object {
         const val PROCESS_REAP_TIMEOUT_MS = 1_000L
@@ -61,11 +65,15 @@ internal class ShellProcessSupervisor(
             "Linux 工具环境仅支持 root identity"
         }
         if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) return null
-        if (identity == "root" && !rootAvailable()) return null
+        if (identity == "root" && !privilegedShellAvailable()) return null
         val ownershipFile = runCatching {
             File.createTempFile("eta-terminal-", ".owner")
         }.getOrNull() ?: return null
         val ownershipToken = UUID.randomUUID().toString().replace("-", "")
+        val announceOwner = identity == "root" && !rootAvailable() && shellAvailable()
+        // shell 写不了 App 私有临时文件。非 PTY 会话从 stderr 读取归属行，不能把 stderr 合并进 stdout。
+        val captureOwner = announceOwner && !pty
+        if (announceOwner && environment.isLinux) return null
         val launcher = try {
             buildTrackedShellLauncher(
                 ownershipFile = ownershipFile,
@@ -78,6 +86,7 @@ internal class ShellProcessSupervisor(
                 pty = pty,
                 ptyCols = ptyCols,
                 ptyRows = ptyRows,
+                announceOwnerOnStderr = captureOwner,
             )
         } catch (_: IllegalArgumentException) {
             ownershipFile.delete()
@@ -87,44 +96,53 @@ internal class ShellProcessSupervisor(
             return null
         }
         val process = runCatching {
-            val builder = if (identity == "root") {
-                ProcessBuilder("su", "-c", launcher)
+            if (announceOwner) {
+                startPrivilegedProcess(launcher, !captureOwner)
             } else {
-                ProcessBuilder("sh", "-c", launcher)
+                val builder = ProcessBuilder(*commandFor(identity, launcher).toTypedArray())
+                if (identity == "user" && environment == TerminalEnvironment.ANDROID) {
+                    builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
+                }
+                builder.redirectErrorStream(mergeStderr).start()
             }
-            if (identity == "user" && environment == TerminalEnvironment.ANDROID) {
-                builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
-            }
-            builder.redirectErrorStream(mergeStderr).start()
         }.getOrElse {
             ownershipFile.delete()
             return null
         }
+        val visible = if (captureOwner) {
+            AnnouncedShellProcess(process)
+        } else {
+            process
+        }
+        val announcedOwner = (visible as? AnnouncedShellProcess)
+            ?.awaitLine(5, TimeUnit.SECONDS)
+            ?.let(::parseProcessOwnership)
         val metadata = ProcessMetadata(identity, ownershipFile, ownershipToken)
+        if (announcedOwner != null) metadata.ownership = announcedOwner
         val accepted = synchronized(activeProcesses) {
             if (isClosing) {
                 false
             } else {
-                activeProcesses += process
-                processMetadata[process] = metadata
+                activeProcesses += visible
+                processMetadata[visible] = metadata
                 true
             }
         }
         if (!accepted) {
-            terminateAndReap(process, metadata)
+            terminateAndReap(visible, metadata)
             metadata.ownershipFile.delete()
             return null
         }
         val ownership = resolveProcessOwnership(metadata)
         val stillAccepted = synchronized(activeProcesses) {
-            processMetadata[process] === metadata && !isClosing
+            processMetadata[visible] === metadata && !isClosing
         }
-        if (ownership == null || !stillAccepted) {
-            terminateAndReap(process, metadata)
-            unregisterProcess(process)
+        if ((ownership == null && captureOwner) || !stillAccepted) {
+            terminateAndReap(visible, metadata)
+            unregisterProcess(visible)
             return null
         }
-        return process
+        return visible
     }
 
     internal fun ownershipOf(process: Process): ShellProcessOwnership? {
@@ -190,6 +208,7 @@ internal class ShellProcessSupervisor(
         pty: Boolean = false,
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
+        announceOwnerOnStderr: Boolean = false,
     ): String {
         val managedCommand = command?.let { value ->
             "$value\neta_status=${'$'}?\nwait\nexit ${'$'}eta_status"
@@ -212,10 +231,11 @@ internal class ShellProcessSupervisor(
 
         val path = shellQuote(ownershipFile.absolutePath)
         val exportOwner = "export $ETA_PROCESS_OWNER_ENV=${shellQuote(ownershipToken)}"
+        val announce = if (announceOwnerOnStderr) "printf 'ETA_OWNER %s group\\n' \"${'$'}${'$'}\" >&2; " else ""
         if (pty) {
             // PTY 会话由原生组件建立独立 session 并在退出时回收整个进程组，Root 与普通身份共用同一入口。
             val executable = ptyExecutable() ?: throw IOException("PTY 组件不可用")
-            val script = "printf '%s group\\n' \"${'$'}${'$'}\" > $path; export TERM=$PTY_TERM_TYPE; $payload"
+            val script = announce + "printf '%s group\\n' \"${'$'}${'$'}\" > $path; export TERM=$PTY_TERM_TYPE; $payload"
             return "$exportOwner; exec ${shellQuote(executable.absolutePath)} $ptyRows $ptyCols -- sh -c ${shellQuote(script)}"
         }
         val cleanupGroup =
@@ -235,10 +255,10 @@ internal class ShellProcessSupervisor(
                 "eta_cleanup_proc_group; eta_cleanup_proc_group; " +
                 "else eta_cleanup_ps_group; eta_cleanup_ps_group; fi"
         val groupScript =
-            "printf '%s group\\n' \"${'$'}${'$'}\" > $path; " +
+            announce + "printf '%s group\\n' \"${'$'}${'$'}\" > $path; " +
                 "$payload; eta_status=${'$'}?; $cleanupGroup; exit ${'$'}eta_status"
         val treeScript =
-            "printf '%s tree\\n' \"${'$'}${'$'}\" > $path; $payload"
+            announce + "printf '%s tree\\n' \"${'$'}${'$'}\" > $path; $payload"
         val fallback = if (allowTreeFallback) {
             treeScript
         } else {
@@ -477,15 +497,14 @@ internal class ShellProcessSupervisor(
             command
         }
         val process = runCatching {
-            val builder = if (metadata.identity == "root") {
-                ProcessBuilder("su", "-c", guardedCommand)
+            if (metadata.identity == "root" && !rootAvailable() && shellAvailable()) {
+                startPrivilegedProcess(guardedCommand, false)
             } else {
-                ProcessBuilder("sh", "-c", guardedCommand)
+                ProcessBuilder(*commandFor(metadata.identity, guardedCommand).toTypedArray())
+                    .redirectOutput(File("/dev/null"))
+                    .redirectError(File("/dev/null"))
+                    .start()
             }
-            builder
-                .redirectOutput(File("/dev/null"))
-                .redirectError(File("/dev/null"))
-                .start()
         }.getOrNull() ?: return
         runCatching { process.outputStream.close() }
         val finished = runCatching {
@@ -493,6 +512,11 @@ internal class ShellProcessSupervisor(
         }.getOrDefault(false)
         if (!finished) runCatching { process.destroyForcibly() }
     }
+
+    private fun privilegedShellAvailable(): Boolean = rootAvailable() || shellAvailable()
+
+    private fun commandFor(identity: String, command: String): List<String> =
+        if (identity == "root") listOf("su", "-c", command) else listOf("sh", "-c", command)
 
     private class ProcessMetadata(
         val identity: String,
@@ -612,4 +636,61 @@ internal fun runOneShotShell(
         }
         processSupervisor.unregisterProcess(process)
     }
+}
+
+private class AnnouncedShellProcess(
+    private val delegate: Process,
+) : Process() {
+    private val stderrSink = java.io.PipedOutputStream()
+    private val stderrSource = java.io.PipedInputStream(stderrSink, 64 * 1024)
+    private val line = java.util.concurrent.atomic.AtomicReference<String?>()
+    private val ready = java.util.concurrent.CountDownLatch(1)
+
+    init {
+        thread(name = "eta-shell-stderr", isDaemon = true) {
+            val raw = delegate.errorStream
+            val first = java.io.ByteArrayOutputStream()
+            try {
+                while (true) {
+                    val value = raw.read()
+                    if (value < 0) break
+                    if (value == '\n'.code) {
+                        line.set(first.toString(Charsets.UTF_8.name()).removePrefix("ETA_OWNER "))
+                        break
+                    }
+                    first.write(value)
+                }
+                ready.countDown()
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = raw.read(buffer)
+                    if (count < 0) break
+                    stderrSink.write(buffer, 0, count)
+                    stderrSink.flush()
+                }
+            } catch (_: java.io.IOException) {
+            } finally {
+                ready.countDown()
+                runCatching { stderrSink.close() }
+            }
+        }
+    }
+
+    fun awaitLine(timeout: Long, unit: TimeUnit): String? {
+        ready.await(timeout, unit)
+        return line.get()
+    }
+
+    override fun getOutputStream(): java.io.OutputStream = delegate.outputStream
+    override fun getInputStream(): java.io.InputStream = delegate.inputStream
+    override fun getErrorStream(): java.io.InputStream = stderrSource
+    override fun waitFor(): Int = delegate.waitFor()
+    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = delegate.waitFor(timeout, unit)
+    override fun exitValue(): Int = delegate.exitValue()
+    override fun destroy() = delegate.destroy()
+    override fun destroyForcibly(): Process {
+        delegate.destroyForcibly()
+        return this
+    }
+    override fun isAlive(): Boolean = delegate.isAlive()
 }

@@ -16,6 +16,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
+import io.github.mangi.eta.agent.device.PrivilegedApiProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,10 +77,18 @@ internal fun ToolSwitchRow(
         else -> null
     }
     val iconVector = iconForTool(tool.id)
+    val method by PrivilegePolicy.method.collectAsStateWithLifecycle()
+    val api by PrivilegedApiAccess.state.collectAsStateWithLifecycle()
+    val shizukuGranted = method == PrivilegeMethod.SHIZUKU && api.provider == PrivilegedApiProvider.SHIZUKU
+    val dhizukuGranted = method == PrivilegeMethod.DHIZUKU && api.provider == PrivilegedApiProvider.DHIZUKU
+    val requirement = toolCardRequirement(tool.id)
+    val shellLocked = requirement.rootRequirement == RootRequirement.REQUIRED &&
+        (dhizukuGranted || (shizukuGranted && !requirement.shellCapable))
+    val toggle: (Boolean) -> Unit = { target -> if (!shellLocked) onCheckedChange(target) }
 
     BasicComponent(
         modifier = modifier,
-        onClick = { onCheckedChange(!checked) },
+        onClick = { toggle(!checked) },
         role = Role.Switch,
         startAction = {
             Box(
@@ -115,7 +128,8 @@ internal fun ToolSwitchRow(
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = toggle,
+                enabled = !shellLocked,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )
         },
@@ -198,7 +212,9 @@ private fun toolRequirementText(id: String, rootGranted: Boolean, capabilities: 
     val requirement = toolCardRequirement(id)
     val unavailableCode = capabilities.unavailableCode(actualToolName(id))
     return when {
-        !rootGranted && requirement.rootRequirement == RootRequirement.REQUIRED -> stringResource(R.string.capability_root_required)
+        !rootGranted && requirement.rootRequirement == RootRequirement.REQUIRED &&
+            !(capabilities.shellAvailable && requirement.shellCapable) ->
+            stringResource(R.string.capability_root_required)
         !capabilities.accessibilityAvailable && requirement.accessibility -> stringResource(R.string.capability_accessibility_required)
         unavailableCode == "NOTIFICATION_ACCESS_REQUIRED" -> stringResource(R.string.capability_notification_access_required)
         unavailableCode == "APP_USAGE_ACCESS_REQUIRED" -> stringResource(R.string.capability_usage_access_required)
