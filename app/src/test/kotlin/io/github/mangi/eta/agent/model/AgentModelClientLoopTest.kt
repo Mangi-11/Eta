@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -910,6 +911,46 @@ class AgentModelClientLoopTest {
         assertEquals(listOf(1, 2, 3), events.filterIsInstance<AgentEvent.RoundStarted>().map { it.round })
         assertEquals(2, events.filterIsInstance<AgentEvent.ModelRetryScheduled>().single().round)
         assertEquals(1, events.filterIsInstance<AgentEvent.ToolStarted>().size)
+    }
+
+    @Test
+    fun wrappedToolKeepsTheWireEnvelopeAndReportsTheDispatchedTool() {
+        val wrapper = AgentToolGroupCatalog.CALL
+        val requests = mutableListOf<String>()
+        val dispatched = mutableListOf<AgentModelClient.ToolCall>()
+        val events = mutableListOf<AgentEvent>()
+        val provider = ScriptedProvider(listOf(
+            { request, _ ->
+                requests += request.tools.toString()
+                assistant(finishReason = "tool_calls", toolCalls = listOf(
+                    toolCall("open", AgentToolGroupCatalog.USE_GROUP, """{"group":"web"}"""),
+                ))
+            },
+            { request, _ ->
+                requests += request.tools.toString()
+                assistant(finishReason = "tool_calls", toolCalls = listOf(
+                    toolCall("wrapped", wrapper, """{"name":"fetch_url","arguments":{"url":"https://example.invalid"}}"""),
+                ))
+            },
+            { request, _ ->
+                requests += request.tools.toString()
+                assistant(content = "done", finishReason = "stop")
+            },
+        ))
+        val result = AgentModelClient.complete(
+            modelConfig().copy(browserTools = true, autoCompactionEnabled = false),
+            "Use your tools", AgentModelClient.ToolExecutor { call ->
+                dispatched += call
+                AgentModelClient.ToolResult("""{"ok":true,"text":"fixture"}""")
+            },
+            toolLoadingMode = "group", provider = provider, onEvent = events::add,
+        )
+        assertEquals("done", result.content)
+        assertEquals("fetch_url", dispatched.single().name)
+        assertEquals("wrapped", dispatched.single().id)
+        assertEquals(1, requests.distinct().size)
+        assertEquals("fetch_url", events.filterIsInstance<AgentEvent.ToolFinished>().last().name)
+        assertTrue(result.transcript.any { it.toolCallsJson.contains(wrapper) })
     }
 
     private class ScriptedProvider(

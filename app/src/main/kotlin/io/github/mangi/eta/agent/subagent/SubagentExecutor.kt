@@ -11,6 +11,8 @@ import io.github.mangi.eta.agent.model.AgentContextCompactor
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
+import io.github.mangi.eta.agent.mcp.McpRunSnapshot
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
@@ -35,9 +37,11 @@ internal class SubagentExecutor(
     private val baseToolExecutor: AgentModelClient.ToolExecutor,
     private val skillContext: SkillContext,
     private val memoryContext: AgentMemoryContext,
-    private val mcpTools: JSONArray,
+    private val mcpSnapshot: McpRunSnapshot,
     private val executionContext: TerminalExecutionContext?,
     private val onProgress: (AgentEvent.SubagentProgress) -> Unit,
+    private val mcpDeferred: Boolean = true,
+    private val toolLoadingMode: String = Prefs.Keys.TOOL_LOADING_MODE_OFF,
     private val nanoTime: () -> Long = System::nanoTime,
     private val openVikingToolNames: Set<String> = emptySet(),
     private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
@@ -233,6 +237,8 @@ internal class SubagentExecutor(
             return try {
                 AgentConversationCodec.transcript(AgentContextCompactor(subagentConfig,
                     provider, childController, historyToolAvailable = false,
+                    dynamicToolGroups = mcpSnapshot.deferredGroups(),
+                    preserveOpenedToolGroups = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF,
                 ).fallbackCompact(messages, 0), 0)
             } catch (failure: AgentModelFailure) {
                 if (failure.code !in setOf("CONTEXT_NO_REDUCTION", "CONTEXT_NOT_COMPACTABLE")) throw failure
@@ -259,7 +265,11 @@ internal class SubagentExecutor(
                 sessionId = "$conversationKey-$subagentId",
                 operationId = "${toolCall.id}-$subagentId",
                 toolFilter = profile::filterTools,
-                additionalTools = profile.filterTools(mcpTools),
+                mcpProjection = mcpSnapshot,
+                mcpDeferred = mcpDeferred,
+                toolLoadingMode = toolLoadingMode,
+                frozenPrefix = entry.frozenPrefix,
+                onFrozenPrefix = { entry.frozenPrefix = it },
                 maxToolRounds = maxToolRounds.coerceAtLeast(1),
                 initialTokenBaseline = entry.tokenBaseline,
                 onContextSnapshot = { checkpoint ->

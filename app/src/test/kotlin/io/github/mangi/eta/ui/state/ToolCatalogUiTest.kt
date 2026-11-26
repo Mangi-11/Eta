@@ -6,11 +6,17 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.TravelExplore
+import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
+import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.agent.overlay.toolDisplayNameResource
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.RootRequirement
-import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.overlay.toolDisplayNameResource
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.components.iconForTool
 import io.github.mangi.eta.ui.model.projectToolGroups
@@ -30,6 +36,19 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ToolCatalogUiTest {
     @Test
+    fun openVikingToolsAppearInMemoryCardsAndBasicToolGroup() {
+        val names = AgentOpenVikingToolCatalog.names
+        val memoryCards = buildToolsState(RuntimeEnvironment.getApplication()).groups.first { it.id == "memory" }.tools.map { it.id }
+        assertTrue(memoryCards.containsAll(names))
+        assertTrue(AgentToolGroups.BASIC_GROUP.toolNames.containsAll(names))
+        names.forEach { name ->
+            assertEquals(RootRequirement.NONE, toolCardRequirement(name).rootRequirement)
+            assertNotEquals(Icons.Rounded.Build, iconForTool(name))
+            assertTrue(toolDisplayNameResource(name) != null)
+        }
+    }
+
+    @Test
     fun everyRuntimeToolAndDisplayedCardHasASpecificIcon() {
         val tools = AgentToolCatalog.build(
             terminalTools = true,
@@ -44,11 +63,21 @@ class ToolCatalogUiTest {
         val runtimeNames = (0 until tools.length()).map {
             tools.getJSONObject(it).getJSONObject("function").getString("name")
         }
-        val cardIds = buildToolsState(RuntimeEnvironment.getApplication()).groups
+        val context = RuntimeEnvironment.getApplication()
+        val cardIds = buildToolsState(context).groups
             .flatMap { it.tools }.map { it.id }
-        (runtimeNames + cardIds).distinct().forEach { name ->
+        assertTrue(cardIds.containsAll(AgentRecipeToolCatalog.names))
+        val progressiveAndRecipeTools =
+            AgentToolGroupCatalog.discoveryNames + AgentToolGroupCatalog.CALL + AgentRecipeToolCatalog.names
+        val recipeName = "fixture_tool"
+        val recipeToolName = ToolRecipeConstants.TOOL_PREFIX + recipeName
+        (runtimeNames + cardIds + progressiveAndRecipeTools + recipeToolName).distinct().forEach { name ->
             assertNotEquals(name, Icons.Rounded.Build, iconForTool(name))
         }
+        progressiveAndRecipeTools.forEach { name ->
+            assertTrue(name, toolDisplayNameResource(name) != null)
+        }
+        assertEquals(recipeName, toolDisplayName(context.resources, recipeToolName))
     }
 
     @Test

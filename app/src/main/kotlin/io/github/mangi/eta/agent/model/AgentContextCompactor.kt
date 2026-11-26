@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
 import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
@@ -34,6 +36,8 @@ internal class AgentContextCompactor(
     private val enableCacheReuse: Boolean = false,
     private val candidateTokens: ((JSONArray) -> Int)? = null,
     private val historyToolAvailable: Boolean = true,
+    private val dynamicToolGroups: List<AgentToolGroup> = emptyList(),
+    private val preserveOpenedToolGroups: Boolean = false,
     private val resolveSummaryModel: suspend () -> Pair<AgentModelClient.ModelConfig, AgentProviderClient>? = {
         AgentAppContext.resolve()?.let { ConversationRuntimeConfigResolver.compactionConfig(it) }
             ?.let { it to ProviderClientFactory.getClient(it) }
@@ -178,12 +182,15 @@ internal class AgentContextCompactor(
                     }
                     append("]\n")
                 }
+                val openedGroups = if (preserveOpenedToolGroups) {
+                    AgentToolGroups.openedGroupsMarker(AgentToolGroups.openedGroupsFromHistory(durable, dynamicToolGroups))
+                } else null
                 fun buildResult(summary: String): JSONArray {
                     val result = JSONArray()
                     for (index in 0 until systemCount) result.put(messages.getJSONObject(index))
                     result.put(AgentConversationCodec.toJsonObject(AgentModelClient.ConversationMessage(
                         role = "assistant",
-                        content = "$archiveHeader$summary",
+                        content = listOfNotNull("$archiveHeader$summary", openedGroups).joinToString("\n"),
                         contextSummary = true,
                         compactedUserTurns = covered,
                         compactionArchiveId = archiveId,

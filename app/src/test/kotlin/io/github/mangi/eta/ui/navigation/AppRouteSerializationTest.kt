@@ -24,6 +24,8 @@ class AppRouteSerializationTest {
             AppRoute.Browser("conversation-b"),
             AppRoute.Terminal,
             AppRoute.Tools,
+            AppRoute.ToolRecipes,
+            AppRoute.ToolRecipeEdit("lookup_weather"),
             AppRoute.WebToolsSettings,
             AppRoute.OpenVikingSettings,
             AppRoute.ImageGenSettings,

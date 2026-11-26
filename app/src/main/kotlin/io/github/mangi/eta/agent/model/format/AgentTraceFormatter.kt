@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.model.format
 
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolSearchCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.agent.overlay.toolDisplayNameResource
 import androidx.annotation.StringRes
@@ -23,6 +26,12 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 internal class AgentTraceFormatter {
     fun summarizeArguments(toolCall: AgentModelClient.ToolCall): String =
         when (toolCall.name) {
+            AgentToolGroupCatalog.USE_GROUP -> runCatching { JSONObject(toolCall.argumentsJson).optString("group") }
+                .getOrNull()?.takeIf(String::isNotBlank)
+                ?: AppStrings.get(R.string.tool_tools_use_group, "加载工具组")
+            in AgentRecipeToolCatalog.names -> toolDisplayNameResource(toolCall.name)?.let { AppStrings.get(it, toolCall.name) }
+                ?: toolCall.name
+            AgentToolSearchCatalog.SEARCH -> AppStrings.get(R.string.tool_tools_search, "搜索工具")
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)

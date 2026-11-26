@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentContextTokenBaseline
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.runtime.FrozenPrefixState
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,6 +24,7 @@ internal object SubagentSessionStore {
         val running: AtomicBoolean = AtomicBoolean(false),
     ) {
         @Volatile var tokenBaseline: AgentContextTokenBaseline? = null
+        @Volatile var frozenPrefix: FrozenPrefixState? = null
     }
 
     @Serializable
@@ -31,6 +33,7 @@ internal object SubagentSessionStore {
         val profile: SubagentProfile,
         val history: List<AgentModelClient.ConversationMessage>,
         val tokenBaseline: AgentContextTokenBaseline? = null,
+        val frozenPrefix: FrozenPrefixState? = null,
     )
 
     private class ConversationBucket {
@@ -83,7 +86,7 @@ internal object SubagentSessionStore {
         buckets[conversationKey]?.entries?.values.orEmpty().map { entry ->
             val safe = AgentConversationCodec.decodeTranscript(AgentConversationCodec.encodeTranscriptForStorage(entry.history))
             StoredSession(entry.subagentId, entry.profile, AgentToolBatchRecovery.completeInterrupted(safe),
-                entry.tokenBaseline)
+                entry.tokenBaseline, entry.frozenPrefix)
         }
     }
 
@@ -94,6 +97,7 @@ internal object SubagentSessionStore {
                 bucket.entries[stored.subagentId] = Entry(stored.subagentId, stored.profile,
                     AgentToolBatchRecovery.completeInterrupted(stored.history)).also {
                     it.tokenBaseline = stored.tokenBaseline
+                    it.frozenPrefix = stored.frozenPrefix
                 }
             }
             val sequence = stored.subagentId.removePrefix("sub_").toIntOrNull() ?: 0

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.overlay
 
 import android.content.res.Resources
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalResources
@@ -49,7 +50,7 @@ internal fun toolDisplayName(name: String): String = toolDisplayName(LocalResour
 
 internal fun toolDisplayName(resources: Resources, name: String): String {
     val resource = toolDisplayNameResource(name) ?: return io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.entries.firstOrNull { it.name == name }?.title
-        ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == name }?.title ?: name
+        ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == name }?.title ?: name.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
     return resources.getString(resource)
 }
 
@@ -84,6 +85,12 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "browser_use" -> R.string.tool_browser_use
     "web_search" -> R.string.tool_web_search
     "fetch_url" -> R.string.tool_fetch_url
+    "tools_use_group" -> R.string.tool_tools_use_group
+    "tools_search" -> R.string.tool_tools_search
+    "tool_call" -> R.string.tool_tool_call
+    "eta_author_tool" -> R.string.recipe_author_tool
+    "eta_list_recipes" -> R.string.recipe_list_tool
+    "eta_delete_recipe" -> R.string.recipe_delete_tool
     "generate_image" -> R.string.tool_generate_image
     "terminal" -> R.string.tool_terminal
     "terminal_job" -> R.string.tool_terminal_job

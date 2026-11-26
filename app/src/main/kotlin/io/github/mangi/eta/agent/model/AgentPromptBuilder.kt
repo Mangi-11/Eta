@@ -63,6 +63,7 @@ internal object AgentPromptBuilder {
         openVikingEnabled: Boolean = false,
         openVikingTools: Set<String> = emptySet(),
         openVikingPrompt: OpenVikingOpening.SystemPrompt = OpenVikingOpening.SystemPrompt(),
+        deferredToolIndex: String? = null,
     ): JSONArray {
         val messages = JSONArray()
         if (roleplayContext == null && config.systemPrompt.isNotBlank()) {
@@ -203,6 +204,7 @@ internal object AgentPromptBuilder {
         if (extraSystemContext.isNotBlank()) {
             messages.put(systemMessage(extraSystemContext))
         }
+        deferredToolIndex?.let { messages.put(systemMessage(it)) }
         if (openVikingEnabled && roleplayContext == null) {
             messages.put(systemMessage(OpenVikingPrompt.instructions(openVikingTools, openVikingPrompt)))
         }

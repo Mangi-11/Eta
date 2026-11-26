@@ -1,5 +1,10 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentProgressiveTools
+import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
 import io.github.mangi.eta.agent.model.AgentContextTokenBaseline
 import io.github.mangi.eta.agent.model.AgentTokenEstimator
 import io.github.mangi.eta.agent.model.AgentUserWireReplay
@@ -41,7 +46,6 @@ import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
-import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
 
@@ -51,6 +55,11 @@ internal object AgentModelClient {
         encodeDefaults = false
     }
     private val traceFormatter = AgentTraceFormatter()
+
+    interface McpToolProjection {
+        fun deferredGroups(): List<AgentToolGroup>
+        fun appendTools(destination: JSONArray, openedGroupIds: Set<String>?)
+    }
 
     fun loadConfig(): ModelConfig {
         val runtimeJson = Prefs.getString(Prefs.Keys.AGENT_RUNTIME_CONFIG_JSON)
@@ -133,6 +142,12 @@ internal object AgentModelClient {
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
+        mcpProjection: McpToolProjection? = null,
+        mcpDeferred: Boolean = true,
+        toolLoadingMode: String = Prefs.Keys.TOOL_LOADING_MODE_OFF,
+        toolLoadingConversationId: String? = null,
+        recipesEnabled: Boolean = false,
+        recipeToolsProvider: (AgentToolCapabilities) -> JSONArray = { JSONArray() },
         frozenPrefix: FrozenPrefixState? = null,
         onFrozenPrefix: (FrozenPrefixState) -> Unit = {},
         maxToolRounds: Int? = null,
@@ -149,41 +164,70 @@ internal object AgentModelClient {
         config.validate()
         val initialCapabilities = capabilitiesProvider()
         val freezePrefix = roleplayContext == null && !rewriteReply
+        val progressiveMode = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF && !rewriteReply
+        val allowRecipes = recipesEnabled && roleplayContext == null && toolFilter == null && !rewriteReply
+        val dynamicGroups = mcpProjection?.deferredGroups().orEmpty()
+        val mcpTools = JSONArray().also { mcpProjection?.appendTools(it, null) }
+        val extraTools = JSONArray(additionalTools.toString()).apply {
+            for (index in 0 until mcpTools.length()) put(mcpTools.getJSONObject(index))
+        }
+        fun recipeSchemas(capabilities: AgentToolCapabilities): Map<String, JSONObject> =
+            if (!allowRecipes) emptyMap() else AgentToolDirectory.schemas(recipeToolsProvider(capabilities))
+                .filterKeys { Prefs.isToolEnabled(it) }
+
+        var directRecipes = if (!progressiveMode) JSONArray(recipeSchemas(initialCapabilities).values) else JSONArray()
+        val prefixInputs = JSONArray(additionalTools.toString()).apply {
+            if (progressiveMode && mcpDeferred) put(JSONArray(dynamicGroups.map { it.id }.sorted()))
+            else put(mcpTools)
+            if (!progressiveMode) put(directRecipes)
+            put(toolLoadingMode).put(mcpDeferred).put(allowRecipes)
+        }
         var epoch = FrozenPrefixState.Epoch(
             modelKey = "${config.providerId}:${AgentTokenEstimator.modelKey(config)}",
             configurationRevision = prefixRevision(config, memoryContext.enabled, openVikingEnabled,
-                openVikingToolNames, additionalTools, extraSystemContext),
+                openVikingToolNames, prefixInputs, extraSystemContext),
             compactionEpoch = history.lastOrNull { it.contextSummary }?.compactionEpochId.orEmpty(),
         )
         val restored = frozenPrefix?.takeIf {
-            freezePrefix && history.isNotEmpty() && it.epoch == epoch &&
+            freezePrefix && history.isNotEmpty() && it.epoch == epoch && !it.reselectNativeGroupsOnResume &&
                 it.capabilities.rootAvailable == initialCapabilities.rootAvailable
         }
         val restoredTools = restored?.let { runCatching { JSONArray(it.publishedToolsJson) }.getOrNull() }
         val restoredSystem = restored?.let { runCatching { JSONArray(it.prompt.systemMessagesJson) }.getOrNull() }
-        fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
-            if (rewriteReply) return JSONArray()
-            val tools = AgentToolCatalog.build(
-                terminalTools = config.terminalTools,
-                browserTools = config.browserTools,
-                deviceDirectTools = config.deviceDirectTools,
-                deviceSensitiveReadTools = config.deviceSensitiveReadTools,
-                deviceSensitiveActionTools = config.deviceSensitiveActionTools,
-                skillGitHubDiscovery = true,
-                skillGitHubInstall = true,
-                memoryTools = memoryContext.enabled && !openVikingEnabled,
-                openVikingTools = openVikingToolNames,
-                memoryWritable = roleplayContext == null,
+        fun fullDirectory(capabilities: AgentToolCapabilities): JSONArray =
+            AgentToolDirectory.buildForRun(
+                config = config,
                 capabilities = capabilities,
-                localWebSearch = !config.usesHostedWebSearch,
-                disabledTools = Prefs.disabledTools(),
+                memoryEnabled = memoryContext.enabled && !openVikingEnabled,
+                memoryWritable = roleplayContext == null,
+                openVikingTools = openVikingToolNames,
+                additionalTools = extraTools,
+                recipeTools = directRecipes,
+                recipesEnabled = allowRecipes,
+                recipesViaCall = progressiveMode,
+                toolFilter = toolFilter,
+                rewriteReply = rewriteReply,
             )
-            for (index in 0 until additionalTools.length()) {
-                tools.put(additionalTools.opt(index))
-            }
-            return toolFilter?.invoke(tools) ?: tools
-        }
-        val tools = restoredTools ?: toolsFor(initialCapabilities)
+
+        val directory = fullDirectory(initialCapabilities)
+        val initialOpened = if (progressiveMode) {
+            AgentToolGroups.openedGroupsFromHistory(history, dynamicGroups)
+        } else emptySet()
+        val nativeGroups = if (progressiveMode) {
+            restored?.nativeGroups ?: resolveNativeGroups(
+                toolLoadingConversationId, prompt, history, initialOpened, toolNames(directory),
+            )
+        } else emptySet()
+        val progressive = if (progressiveMode) AgentProgressiveTools(
+            mode = toolLoadingMode,
+            dynamicGroups = if (mcpDeferred) dynamicGroups else emptyList(),
+            nativeGroups = nativeGroups,
+            initialOpened = initialOpened,
+            recipeSchema = if (allowRecipes) {
+                { name -> recipeSchemas(capabilitiesProvider())[name] }
+            } else null,
+        ) else null
+        val tools = progressive?.project(directory, restoredTools) ?: restoredTools ?: directory
         val useOpenVikingPrompt = openVikingEnabled && roleplayContext == null && !rewriteReply
         val activeOpenVikingTools = toolNames(tools).intersect(AgentOpenVikingToolCatalog.names)
         var openVikingPrompt = openVikingPrewarm?.takeIf { useOpenVikingPrompt }?.invoke(activeOpenVikingTools)
@@ -191,6 +235,7 @@ internal object AgentModelClient {
         fun systemMessages(rootAvailable: Boolean): JSONArray = AgentPromptBuilder.buildSystemMessages(
             config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
             extraSystemContext, useOpenVikingPrompt, activeOpenVikingTools, openVikingPrompt,
+            deferredToolIndex = progressive?.indexMessage(),
         )
         // OpenViking's pinned persona stays in its encrypted epoch cache. Persist only
         // the local system prefix and reattach the remote suffix at request time.
@@ -227,12 +272,20 @@ internal object AgentModelClient {
         if (compactOnly) messages.remove(messages.length() - 1)
         val transcript = JSONArray()
         var lastSavedPrefix = restored
+        var reselectNativeGroupsOnResume = false
         fun publishPrefix(capabilities: AgentToolCapabilities, tools: JSONArray) {
             if (!freezePrefix) return
             val localCount = systemCount - if (useOpenVikingPrompt) 1 else 0
             val localSystem = JSONArray((0 until localCount).map(messages::getJSONObject))
-            val next = FrozenPrefixState(epoch, capabilities,
-                FrozenPrefixState.Prompt(localSystem.toString()), tools.toString())
+            val next = FrozenPrefixState(
+                epoch = epoch,
+                capabilities = capabilities,
+                prompt = FrozenPrefixState.Prompt(localSystem.toString()),
+                publishedToolsJson = tools.toString(),
+                nativeGroups = nativeGroups,
+                toolLoadingMode = toolLoadingMode,
+                reselectNativeGroupsOnResume = reselectNativeGroupsOnResume,
+            )
             if (next != lastSavedPrefix) {
                 onFrozenPrefix(next)
                 lastSavedPrefix = next
@@ -267,14 +320,18 @@ internal object AgentModelClient {
         fun toolsForRound(): JSONArray {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
-                refreshSystemMessages(capabilities.rootAvailable)
                 promptRootAvailable = capabilities.rootAvailable
-                publishedTools = toolsFor(capabilities)
+                if (!progressiveMode) directRecipes = JSONArray(recipeSchemas(capabilities).values)
+                val fresh = fullDirectory(capabilities)
+                publishedTools = progressive?.project(fresh) ?: fresh
+                refreshSystemMessages(capabilities.rootAvailable)
                 publishPrefix(capabilities, publishedTools)
                 return publishedTools
             }
+            // Discovery mutates the available groups without republishing the provider prefix.
+            if (progressive != null) return publishedTools
             val published = toolNames(publishedTools)
-            val added = toolsFor(capabilities).let { fresh ->
+            val added = fullDirectory(capabilities).let { fresh ->
                 (0 until fresh.length()).map(fresh::getJSONObject).filter { toolName(it) !in published }
             }
             if (added.isNotEmpty()) {
@@ -282,6 +339,14 @@ internal object AgentModelClient {
                 publishPrefix(capabilities, publishedTools)
             }
             return publishedTools
+        }
+        fun dispatch(call: ToolCall): ToolResult {
+            val unavailable = AgentToolRequirements.find(call.name)
+                ?.let { capabilitiesProvider().unavailableCode(call.name) }
+            return if (unavailable == null) toolExecutor.execute(call) else ToolResult(
+                JSONObject().put("ok", false).put("code", unavailable)
+                    .put("message", "该工具当前不可用（$unavailable），本次未执行").toString(),
+            )
         }
         val loop = AgentLoop(
             transcript = transcript,
@@ -294,19 +359,8 @@ internal object AgentModelClient {
             messages = messages,
             tools = tools,
             provider = provider,
-            // 目录在运行内只增不减，可见不再等于可用：执行前用同一规则复核，
-            // 中途失去的能力返回与目录过滤一致的错误码，而不是让底层接口给出含糊的失败。
-            toolExecutor = AgentModelClient.ToolExecutor { call ->
-                val unavailable = AgentToolRequirements.find(call.name)
-                    ?.let { capabilitiesProvider().unavailableCode(call.name) }
-                if (unavailable == null) {
-                    toolExecutor.execute(call)
-                } else {
-                    ToolResult(
-                        JSONObject().put("ok", false).put("code", unavailable)
-                            .put("message", "该工具当前不可用（$unavailable），本次未执行").toString(),
-                    )
-                }
+            toolExecutor = ToolExecutor { call ->
+                progressive?.execute(call, ::dispatch) ?: dispatch(call)
             },
             runController = runController,
             traceFormatter = traceFormatter,
@@ -315,6 +369,8 @@ internal object AgentModelClient {
                 if (event is AgentEvent.ContextCompaction &&
                     event.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED
                 ) {
+                    toolLoadingConversationId?.let(Prefs::unlockToolLoadingModeAtCompaction)
+                    reselectNativeGroupsOnResume = toolLoadingConversationId != null || progressiveMode
                     epoch = epoch.copy(compactionEpoch = event.operationId)
                     if (useOpenVikingPrompt) {
                         openVikingPromptAfterCompaction?.invoke()?.let { openVikingPrompt = it }
@@ -327,6 +383,8 @@ internal object AgentModelClient {
             requestContext = requestContext,
             maxToolRounds = maxToolRounds,
             systemCountProvider = { systemCount },
+            dynamicToolGroups = if (progressiveMode) dynamicGroups else emptyList(),
+            preserveOpenedToolGroups = progressiveMode,
             initialTokenBaseline = initialTokenBaseline,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
@@ -360,6 +418,35 @@ internal object AgentModelClient {
                 0,
             ),
         )
+    }
+
+    internal fun historyToolCalls(message: ConversationMessage): List<ToolCall> {
+        if (message.toolCallsJson.isBlank()) return emptyList()
+        val calls = runCatching { JSONArray(message.toolCallsJson) }.getOrNull() ?: return emptyList()
+        return AgentConversationCodec.parseToolCalls(JSONObject().put("tool_calls", calls))
+    }
+
+    internal fun historyToolNames(history: List<ConversationMessage>): Set<String> =
+        history.flatMap(::historyToolCalls).mapTo(linkedSetOf()) { call ->
+            AgentToolGroupCatalog.target(call)?.name ?: call.name
+        }
+
+    private fun resolveNativeGroups(
+        conversationId: String?,
+        prompt: String,
+        history: List<ConversationMessage>,
+        historyGroups: Set<String>,
+        availableTools: Set<String>,
+    ): Set<String> {
+        conversationId?.let(Prefs::nativeToolGroups)?.let { return it.groups }
+        val eligible = AgentToolGroups.deferredGroups.filter { it.toolNames.any(availableTools::contains) }
+            .mapTo(linkedSetOf()) { it.id }
+        val used = historyGroups.intersect(eligible)
+        val groups = if (history.none { it.role == "user" }) {
+            used + AgentToolGroups.predictFromText(prompt, eligible::contains)
+        } else used
+        if (conversationId != null) Prefs.setNativeToolGroups(conversationId, groups, frozen = true)
+        return groups
     }
 
     private fun prefixRevision(

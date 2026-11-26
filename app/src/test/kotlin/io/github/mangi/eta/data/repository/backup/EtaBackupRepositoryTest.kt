@@ -38,10 +38,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeStep
 import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
 import io.github.mangi.eta.data.repository.ModelRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
+import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -59,6 +63,44 @@ class EtaBackupRepositoryTest {
         }
         ProviderRepository.init(context)
         AgentMemoryRepository.init(context)
+    }
+
+    @Test
+    fun recipeBackupRestoresDisabledStateAndCompositionAndLegacyBackupLeavesRecipesInPlace() = runBlocking {
+        val repository = AgentToolRecipeRepository.get(context)
+        val original = repository.all()
+        repository.restoreBackup(emptyList())
+        try {
+            val child = ToolRecipe(
+                name = "backup_recipe_child",
+                description = "Child recipe",
+                parameters = JSONObject().put("type", "object").put("properties", JSONObject()),
+                steps = listOf(ToolRecipeStep.Literal("child")),
+                enabled = false,
+            )
+            val parent = child.copy(
+                name = "backup_recipe_parent",
+                description = "Parent recipe",
+                steps = listOf(ToolRecipeStep.Compose(child.name)),
+                enabled = true,
+            )
+            assertTrue(repository.save(child) is AgentToolRecipeRepository.SaveResult.Ok)
+            assertTrue(repository.save(parent) is AgentToolRecipeRepository.SaveResult.Ok)
+            val output = ByteArrayOutputStream()
+            EtaBackupRepository.export(context, output)
+            val exported = output.toByteArray()
+            repository.restoreBackup(emptyList())
+            EtaBackupRepository.inspect(context, ByteArrayInputStream(exported))
+            EtaBackupRepository.import(context, ByteArrayInputStream(exported))
+            assertEquals(false, repository.find(child.name)?.enabled)
+            assertEquals(listOf(child.name), repository.find(parent.name)?.composedRecipes)
+
+            val legacy = JSONObject(exported.toString(Charsets.UTF_8)).apply { remove("toolRecipes") }
+            EtaBackupRepository.import(context, ByteArrayInputStream(legacy.toString().toByteArray()))
+            assertEquals(setOf(parent.name, child.name), repository.all().map { it.name }.toSet())
+        } finally {
+            repository.restoreBackup(original)
+        }
     }
 
     @Test

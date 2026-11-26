@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
@@ -57,9 +59,28 @@ class AgentFrozenPrefixTest {
         val state = AgentConversationRuntimeState(frozenPrefix = first.prefix)
         assertFalse(state.encode().contains("private soul"))
         assertFalse(state.encode().contains("private identity"))
-        val replayed = run(config, first.prefix, history, persona)
+        val replayed = run(config, first.prefix, history, persona = persona)
         assertEquals(first.system, replayed.system)
         assertEquals(first.tools, replayed.tools)
+    }
+
+    @Test
+    fun deferredIndexAndDeclarationsAreFrozenAcrossResumedTurns() {
+        val browserConfig = config.copy(browserTools = true)
+        val first = run(browserConfig, mode = "search")
+        val resumed = run(
+            browserConfig, frozen = first.prefix, mode = "search", history = listOf(
+                AgentModelClient.ConversationMessage("user", "first"),
+                AgentModelClient.ConversationMessage(
+                    "assistant", toolCallsJson = """[{"id":"group","function":{"name":"tools_use_group","arguments":"{}"}}]""",
+                ),
+                AgentModelClient.ConversationMessage("tool", """{"ok":true,"group":"web"}""", toolCallId = "group"),
+            ),
+        )
+        assertTrue(first.system.contains(AgentToolGroups.INDEX_HEADING))
+        assertEquals(first.system, resumed.system)
+        assertEquals(first.tools, resumed.tools)
+        assertFalse(AgentToolDirectory.schemas(JSONArray(resumed.tools)).containsKey("fetch_url"))
     }
 
     private data class Result(val system: String, val tools: String, val prefix: FrozenPrefixState)
@@ -68,6 +89,7 @@ class AgentFrozenPrefixTest {
         config: AgentModelClient.ModelConfig,
         frozen: FrozenPrefixState? = null,
         history: List<AgentModelClient.ConversationMessage> = emptyList(),
+        mode: String = "off",
         persona: OpenVikingOpening.SystemPrompt? = null,
     ): Result {
         var published = frozen
@@ -82,6 +104,7 @@ class AgentFrozenPrefixTest {
         }
         AgentModelClient.complete(config, "current turn", { error("Unexpected tool") },
             provider = provider, history = history, frozenPrefix = frozen, onFrozenPrefix = { published = it },
+            toolLoadingMode = mode,
             capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
             openVikingEnabled = persona != null, openVikingPrewarm = persona?.let { prompt -> { _ -> prompt } },
         )

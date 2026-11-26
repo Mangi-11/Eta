@@ -217,7 +217,46 @@ Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
 
 ## Phase 4 · Tool loading and recipes
 
-Hook list pending the Phase 4 port.
+### Fork-owned code
+
+- `agent/model/AgentProgressiveTools.kt` projects a frozen provider catalog
+  and dispatches group discovery, search and wrapped calls.
+  `agent/model/catalog/{AgentToolDirectory,AgentToolGroupCatalog,AgentToolGroups,AgentToolSearch,AgentRecipeToolCatalog}.kt`
+  build and describe the per-run directory.
+- `agent/tool/{AgentToolNaming,AgentSelfAuthorTools,AgentToolRecipeExecutor}.kt`
+  handle tool labels and recipe execution. `data/model/{AgentToolRecipe,ToolRecipeShare}.kt`
+  and `data/repository/AgentToolRecipeRepository.kt` own validation, storage
+  and encoding. Recipe storage uses the existing app files directory.
+- `ui/state/LocalAgentPreferenceState.kt` observes local tool settings off
+  Main. `ui/screens/tools/{ToolRecipesScreen,ToolRecipeEditScreen}.kt` use
+  native Miuix lazy pages and load or serialize recipes off Main.
+
+### Upstream hook points
+
+| Files | Hook to verify after rebasing |
+| --- | --- |
+| `config/Prefs.kt` | Read MCP exposure, progressive mode and recipe authoring preferences. Freeze built-in group selection until a new conversation or compaction. |
+| `agent/mcp/{McpRunContext,McpServerManager}.kt`, `data/repository/McpServerRepository.kt` | Build the full enabled MCP snapshot and derive per-server groups and aliases. Use cached discovery for the current run and persist refresh results alongside concurrent user selection changes. Preserve discovery truncation in the cache and UI. |
+| `agent/runtime/{AgentRuntimeRunExecutor,AgentConversationRuntimeState}.kt`, `agent/model/provider/AgentModelClient.kt`, `agent/model/AgentPromptBuilder.kt` | Hand the run snapshot and loading mode to the model. Freeze the deferred index and provider declarations with the request prefix. Publish and reuse the existing conversation runtime metadata. |
+| `agent/model/{AgentLoop,AgentContextSession,AgentContextCompactor,AgentToolOutputFolder}.kt` | Track the effective tool for tracing, parallel reads and repeat-read handling. Preserve opened groups through compaction and folded discovery output. |
+| `agent/subagent/{SubagentExecutor,SubagentSessionStore}.kt` | Project the same MCP snapshot through the subagent profile and retain the child frozen prefix on resume. |
+| `agent/tool/{AgentLocalTools,AgentToolRequirements}.kt` | Expose recipe schemas and gate authoring and each recipe step using the existing tool, capability and Root checks. |
+| `agent/{overlay/AgentOverlayText,model/format/AgentTraceFormatter}.kt`, `ui/components/ToolIcons.kt`, `ui/state/AgentToolsCatalogUi.kt` | Show labels, icons, traces and capability metadata for discovery and recipe actions. |
+| `ui/screens/settings/SettingsScreen.kt`, `ui/screens/mcp/McpServersScreen.kt`, `ui/screens/tools/AgentToolsScreen.kt` | Present loading mode and recipe controls in Settings → Tools. Place the MCP exposure switch in MCP Servers and observe tool enablement off Main. |
+| `ui/navigation/AppRoute.kt`, `ui/app/{AgentAppRoot,AgentAppShell}.kt` | Register recipe list and edit destinations and their titles. |
+| `data/repository/backup/EtaBackupRepository.kt` | Stream recipe entries in the optional backup field. Validate before restore and retain local recipes when an older backup omits the field. |
+| `app/src/main/res/values*/strings.xml` | Match tool-loading and recipe text across English, Simplified Chinese and Traditional Chinese. |
+
+### Rebase checks
+
+- Verify the 2,048-tool and 64-page MCP discovery limits and the truncated
+  catalog notice. Check group lookup by readable name and legacy server ID.
+- Verify that `scheduled_tasks` belongs to `extensions` and that
+  `scheduled_task_update_memo`, `scheduled_task_report` and `generate_image`
+  retain native declarations. Keep the tool catalog used for manual compaction
+  consistent with chat and preserve Steer, OpenViking and Vertex behavior.
+- Run the MCP snapshot, tool group and search, frozen prefix, recipe,
+  backup, navigation, screen and locale suites.
 
 ## Phase 5 · PromptStudio
 

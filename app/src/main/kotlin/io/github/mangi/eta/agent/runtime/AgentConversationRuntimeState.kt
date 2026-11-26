@@ -67,6 +67,9 @@ internal data class FrozenPrefixState(
     val capabilities: AgentToolCapabilities,
     val prompt: Prompt,
     val publishedToolsJson: String,
+    val nativeGroups: Set<String> = emptySet(),
+    val toolLoadingMode: String? = null,
+    val reselectNativeGroupsOnResume: Boolean = false,
 ) {
     @Serializable
     data class Epoch(

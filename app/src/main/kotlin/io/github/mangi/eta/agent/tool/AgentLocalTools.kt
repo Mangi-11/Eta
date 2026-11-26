@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.data.model.ToolRecipeConstants
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.data.repository.OpenVikingSettingsRepository
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingTools
@@ -14,6 +17,7 @@ import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.media.ModelImageBudget
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
@@ -57,6 +61,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -83,6 +88,8 @@ internal class AgentLocalTools(
         runBlocking { AgentMemoryRepository.isEnabled() }
     },
     private val memoryWritable: Boolean = true,
+    private val recipesViaCall: Boolean = false,
+    private val recipeToolsEnabled: () -> Boolean = { Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS) },
     private val openVikingAllowed: Boolean = true,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val screenObservationProvider: (
@@ -134,6 +141,37 @@ internal class AgentLocalTools(
         localNetworkAccess = { LocalNetworkPermission.accessState(context).name.lowercase(Locale.ROOT) },
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
+    private val recipeStore by lazy { AgentToolRecipeRepository.get(context) }
+    private val selfAuthorTools by lazy { AgentSelfAuthorTools(recipeStore, rootAvailable, recipesViaCall) }
+    private val recipeExecutor by lazy {
+        AgentToolRecipeExecutor(context, rootCommandExecutor, recipeStore, rootAvailable, ::recipeStepAllowed)
+    }
+
+    fun recipeSchemas(rootAvailable: Boolean): JSONArray =
+        JSONArray(recipeStore.schemas(rootAvailable))
+
+    private fun recipeStepAllowed(step: ToolRecipeStep): Boolean = when (step) {
+        is ToolRecipeStep.HttpRequest -> browserToolsEnabled() && isToolEnabled("fetch_url")
+        is ToolRecipeStep.RootShell -> terminalToolsEnabled() && isToolEnabled("terminal")
+        is ToolRecipeStep.FileRead -> terminalToolsEnabled() && isToolEnabled("read_file")
+        is ToolRecipeStep.FileWrite -> terminalToolsEnabled() && isToolEnabled("write_file")
+        is ToolRecipeStep.SettingsRead -> deviceSensitiveReadToolsEnabled() && isToolEnabled("get_setting")
+        is ToolRecipeStep.ContentQuery -> deviceSensitiveReadToolsEnabled()
+        is ToolRecipeStep.SettingsWrite -> deviceSensitiveActionToolsEnabled() && isToolEnabled("set_setting")
+        is ToolRecipeStep.Compose, is ToolRecipeStep.Literal -> true
+    }
+
+    private fun executeRecipe(toolName: String, args: JSONObject): AgentModelClient.ToolResult {
+        val name = toolName.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
+        val recipe = recipeStore.find(name)
+            ?: return textResult(errorResult("RECIPE_NOT_FOUND", "配方「$name」已被删除"))
+        if (!recipe.enabled) return textResult(errorResult("RECIPE_DISABLED", "配方「$name」已停用"))
+        if (!rootAvailable() && name in recipeStore.rootDependentRecipes(recipeStore.all())) {
+            return textResult(errorResult("ROOT_REQUIRED", "该配方需要 Root 授权，本次未执行"))
+        }
+        return AgentModelClient.ToolResult(recipeExecutor.execute(recipe, args))
+    }
+
     private val runSharedMounts by lazy { SharedFolderMounts.current() }
     val terminalExecutionContext = LinuxEnvironmentSettingsRepository.current(context).terminalEnvironment.let { environment ->
         TerminalExecutionContext(
@@ -265,7 +303,23 @@ internal class AgentLocalTools(
                     )
                 }
             }
+            val recipeCall = toolCall.name.startsWith(ToolRecipeConstants.TOOL_PREFIX)
+            if ((recipeCall || toolCall.name in AgentRecipeToolCatalog.names) &&
+                (!memoryWritable || !recipeToolsEnabled())
+            ) {
+                return@runCatching textResult(errorResult("RECIPES_UNAVAILABLE", "当前会话未启用自建工具"))
+            }
+            if (toolCall.name == AgentRecipeToolCatalog.AUTHOR_TOOL &&
+                args.optString("action").trim().equals("delete", ignoreCase = true) &&
+                !isToolEnabled(AgentRecipeToolCatalog.DELETE_RECIPE)
+            ) {
+                return@runCatching textResult(errorResult("TOOL_DISABLED", "配方删除工具已关闭，本次未执行"))
+            }
+            if (recipeCall) return@runCatching executeRecipe(toolCall.name, args)
             when (toolCall.name) {
+                in AgentRecipeToolCatalog.names -> AgentModelClient.ToolResult(
+                    checkNotNull(selfAuthorTools.execute(toolCall.name, args)),
+                )
                 "get_current_context" -> textResult(DeviceContextTool.current(context))
                 "search_apps" -> textResult(appLaunchTools.searchApps(args))
                 "launch_app" -> {

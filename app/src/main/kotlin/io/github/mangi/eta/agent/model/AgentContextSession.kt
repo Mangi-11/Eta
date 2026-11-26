@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
@@ -27,6 +28,8 @@ internal class AgentContextSession(
     private val enableCacheReuse: Boolean = false,
     private val systemCountProvider: () -> Int = { systemCount },
     initialTokenBaseline: AgentContextTokenBaseline? = null,
+    private val dynamicToolGroups: List<AgentToolGroup> = emptyList(),
+    private val preserveOpenedToolGroups: Boolean = false,
     private val requestProjection: (JSONArray) -> JSONArray = AssistantScreenContextProjection::project,
 ) {
     private val systemCount: Int get() = systemCountProvider()
@@ -176,6 +179,8 @@ internal class AgentContextSession(
             val compactor = AgentContextCompactor(config, provider, runController, roleplay = roleplay,
                 mainTools = mainToolsProvider(), mainSessionId = mainSessionId,
                 candidateTokens = ::candidateTokens,
+                dynamicToolGroups = dynamicToolGroups,
+                preserveOpenedToolGroups = preserveOpenedToolGroups,
                 messageProjector = requestProjection, enableCacheReuse = enableCacheReuse,
                 historyToolAvailable = toolNames(tools).contains(AgentConversationToolCatalog.READ_HISTORY) ||
                     toolNames(mainToolsProvider()).contains(AgentConversationToolCatalog.READ_HISTORY))

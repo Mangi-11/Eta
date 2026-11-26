@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolSearchCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,7 +39,7 @@ internal object AgentToolOutputFolder {
                 assistants += index
                 AgentConversationCodec.parseToolCalls(message).forEach {
                     pendingCalls += it.id
-                    toolNames[it.id] = it.name
+                    toolNames[it.id] = AgentToolGroupCatalog.target(it)?.name ?: it.name
                 }
             } else if (role == "tool") {
                 if (!pendingCalls.remove(message.optString("tool_call_id"))) return FoldResult()
@@ -92,9 +94,19 @@ internal object AgentToolOutputFolder {
             envelope.put(key, value)
             if (envelope.toString().length > 800) envelope.remove(key)
         }
+        if (toolName == AgentToolSearchCatalog.SEARCH && source != null && !source.has("group")) {
+            source.optJSONArray("matches")?.let { matches ->
+                val groups = (0 until matches.length()).mapNotNull { index ->
+                    (matches.optJSONObject(index)?.opt("group") as? String)?.takeIf(String::isNotBlank)
+                }.distinct()
+                if (groups.isNotEmpty()) envelope.put("groups", JSONArray(groups))
+            }
+        }
         envelope.put("older_tool_output_folded", true)
         val readFile = toolName == "read_file" || source?.optString("tool") == "read_file"
         val hint = when {
+            toolName in AgentToolGroupCatalog.discoveryNames ->
+                "已折叠工具组文档；可再次调用 tools_use_group 查看参数 schema"
             readFile ->
                 "上下文压力下已裁剪旧文件输出；优先沿用已确认的证据继续任务，仅在关键代码确实缺失时按范围补查（offset_bytes/max_lines/max_bytes，续读带 expected_revision），不要从头重读"
             else -> "已折叠旧工具输出，需要细节时按范围查询"

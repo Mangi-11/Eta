@@ -16,6 +16,7 @@ import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.core.safeStackTrace
@@ -53,6 +54,7 @@ internal data class EtaBackupDocument(
     val conversationState: ConversationStateEntity? = null,
     val memoryMd: String = "",
     val roleplay: CharacterBackupData? = null,
+    val toolRecipes: List<String>? = null,
 ) {
     companion object {
         const val FORMAT = "eta-backup"
@@ -137,6 +139,9 @@ internal object EtaBackupRepository {
                     phase = "export_roleplay"
                     val roleplay = CharacterBackupTransfer.snapshot(appContext, boundAvatars)
                     writer.value("roleplay", CharacterBackupData.serializer().nullable, roleplay)
+                    phase = "export_tool_recipes"
+                    writer.value("toolRecipes", ListSerializer(String.serializer()),
+                        AgentToolRecipeRepository.get(appContext).backupEntries())
                     EtaBackupSummary(providers.size, providers.sumOf { it.models.size }, conversationCount,
                         messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size)
                 }
@@ -160,6 +165,9 @@ internal object EtaBackupRepository {
             EtaBackupJsonStreams.stage(appContext, input) { phase = it }.use { staged ->
                 phase = "validate_import"
                 val summary = EtaBackupValidation.validate(staged)
+                val recipeStore = AgentToolRecipeRepository.get(appContext)
+                val backupRecipes = staged.header.toolRecipes?.let(recipeStore::decodeBackup)
+                val previousRecipes = backupRecipes?.let { recipeStore.all() }
                 OpenVikingSettingsRepository.disable()
                 onOpenVikingDisabled()
 
@@ -178,6 +186,7 @@ internal object EtaBackupRepository {
                 // 显式检查原任务取消，使 Room 提交到凭据清理之间不留下被取消打断的空隙。
                 withContext(NonCancellable) {
                     var memoryWriteStarted = false
+                    var recipesRestored = false
                     try {
                         database.withTransaction {
                             cancellation.ensureActive()
@@ -221,6 +230,11 @@ internal object EtaBackupRepository {
                             memoryWriteStarted = true
                             AgentMemoryRepository.replaceAll(document.memoryMd)
                             document.roleplay?.let { CharacterBackupTransfer.restoreMemories(appContext, it) }
+                            if (backupRecipes != null) {
+                                phase = "restore_tool_recipes"
+                                recipeStore.restoreBackup(backupRecipes)
+                                recipesRestored = true
+                            }
                             cancellation.ensureActive()
                         }
                     } catch (failure: Throwable) {
@@ -232,6 +246,11 @@ internal object EtaBackupRepository {
                                 try { CharacterMemoryRepository.replaceAll(appContext, id, content) } catch (restoreFailure: Throwable) {
                                     failure.addSuppressed(restoreFailure)
                                 }
+                            }
+                        }
+                        if (recipesRestored) {
+                            try { recipeStore.restoreBackup(checkNotNull(previousRecipes)) } catch (restoreFailure: Throwable) {
+                                failure.addSuppressed(restoreFailure)
                             }
                         }
                         CharacterBackupTransfer.discardAssets(avatarPaths, failure)
@@ -283,7 +302,11 @@ internal object EtaBackupRepository {
     }
 
     suspend fun inspect(context: Context, input: InputStream): EtaBackupSummary = withContext(Dispatchers.IO) {
-        EtaBackupJsonStreams.stage(context.applicationContext, input).use { EtaBackupValidation.validate(it) }
+        EtaBackupJsonStreams.stage(context.applicationContext, input).use { staged ->
+            val summary = EtaBackupValidation.validate(staged)
+            staged.header.toolRecipes?.let { AgentToolRecipeRepository.get(context).decodeBackup(it) }
+            summary
+        }
     }
 
     private suspend fun <T> exportRows(load: suspend (Int) -> List<T>, write: suspend (T) -> Unit) {

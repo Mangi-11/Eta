@@ -63,6 +63,8 @@ import io.github.mangi.eta.ui.screens.characters.CharacterMemoryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
+import io.github.mangi.eta.ui.screens.tools.ToolRecipeEditScreen
+import io.github.mangi.eta.ui.screens.tools.ToolRecipesScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
@@ -304,13 +306,15 @@ class AppThemeAndScreensTest {
                             28 -> ConversationTitleSettingsScreen(onBack = { backPressedCount++ })
                             29 -> AssistantOverlaySettingsScreen(onBack = { backPressedCount++ })
                             30 -> CompactionModelSettingsScreen(onBack = { backPressedCount++ })
+                            31 -> ToolRecipesScreen(onEdit = {}, onBack = { backPressedCount++ })
+                            32 -> ToolRecipeEditScreen(name = "fixture_recipe", onBack = { backPressedCount++ })
                         }
                     }
                 }
             }
 
             activity.setContentView(view)
-            for (index in 0..30) {
+            for (index in 0..32) {
                 screenIndex = index
                 repeat(3) { composeFrame(activity, frameClock) }
                 assertEquals(baseDensity, pageDensity, 0.001f)
@@ -320,6 +324,11 @@ class AppThemeAndScreensTest {
                     nodes.isNotEmpty(),
                 )
                 if (index == 30) assertTrue(showsText(activity, R.string.compaction_model_custom))
+                if (index == 31) assertTrue(showsText(activity, R.string.recipe_import))
+                if (index == 1 || index == 8) {
+                    assertEquals("MCP exposure switch at screenIndex=$index", index == 8,
+                        showsText(activity, R.string.tools_mcp_deferred_title))
+                }
                 if (index == 1 || index == 12) {
                     val openViking = showsText(activity, R.string.openviking_settings_title)
                     assertEquals("OpenViking entry at screenIndex=$index", index == 12, openViking)

@@ -639,6 +639,25 @@ class SubagentTest {
         assertEquals(snapshot, SubagentActivitySnapshot.decode(decoded?.snapshotJson))
     }
 
+    @Test
+    fun progressiveChildMcpKeepsTheProfileAuthorizationBoundary() {
+        val requests = mutableListOf<ProviderRequest>()
+        val key = "progressive-mcp-readonly"
+        val result = executeSubagent(subagentExecutor(
+            key,
+            provider { request ->
+                requests += request
+                response()
+            },
+            toolLoadingMode = "search",
+        ), type = SubagentProfile.TYPE_EXPLORE)
+        assertTrue(result.getBoolean("ok"))
+        val tools = requests.single().tools.toolNames()
+        assertFalse(first.modelName in tools)
+        assertFalse("eta_author_tool" in tools)
+        assertFalse(requests.single().messages.toString().contains(first.modelName))
+    }
+
     private fun subagentExecutor(
         conversationKey: String,
         provider: AgentProviderClient,
@@ -651,6 +670,7 @@ class SubagentTest {
         onProgress: (AgentEvent.SubagentProgress) -> Unit = {},
         onSessionChanged: () -> Unit = {},
         configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },
+        toolLoadingMode: String = "off",
     ) = SubagentExecutor(
         conversationKey = conversationKey,
         parentController = parentController,
@@ -669,7 +689,8 @@ class SubagentTest {
         baseToolExecutor = baseToolExecutor,
         skillContext = SkillContext.EMPTY,
         memoryContext = AgentMemoryContext.DISABLED,
-        mcpTools = JSONArray().also(mcpSnapshot::appendModelTools),
+        toolLoadingMode = toolLoadingMode,
+        mcpSnapshot = mcpSnapshot,
         executionContext = null,
         onProgress = onProgress,
         providerFor = { provider },

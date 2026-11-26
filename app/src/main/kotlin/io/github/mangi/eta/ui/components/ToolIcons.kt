@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components
 
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
@@ -61,6 +62,9 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.ui.graphics.vector.ImageVector
 
 internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
+    "tools_use_group" -> Icons.Rounded.Layers
+    "tools_search" -> Icons.AutoMirrored.Rounded.ManageSearch
+    "tool_call", "eta_author_tool", "eta_list_recipes", "eta_delete_recipe" -> Icons.Rounded.Extension
     "observe", "observe_screen" -> Icons.Rounded.DocumentScanner
     "click", "tap", "tap_element" -> Icons.Rounded.AdsClick
     "tap_area" -> Icons.Rounded.MyLocation
@@ -136,6 +140,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "write_file", "edit_file" -> Icons.Rounded.EditNote
     "list_directory", "glob_files", "grep_files" -> Icons.Rounded.FolderOpen
     else -> when {
+        toolId.startsWith(ToolRecipeConstants.TOOL_PREFIX) -> Icons.Rounded.Extension
         toolId in io.github.mangi.eta.agent.context.PersonalSearchTools.names -> Icons.Rounded.Insights
         toolId in io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.names -> when {
             "calendar" in toolId -> Icons.Rounded.CalendarMonth

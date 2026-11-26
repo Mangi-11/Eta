@@ -102,6 +102,8 @@ import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenGalleryScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenSettingsScreen
 import io.github.mangi.eta.ui.screens.tools.AgentToolsScreen
+import io.github.mangi.eta.ui.screens.tools.ToolRecipeEditScreen
+import io.github.mangi.eta.ui.screens.tools.ToolRecipesScreen
 import io.github.mangi.eta.ui.screens.tools.WebToolsSettingsScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechOssScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechRecognitionScreen
@@ -513,6 +515,12 @@ fun AgentAppRoot(
                                 }
                             },
                         )
+                    }
+                    entry<AppRoute.ToolRecipes>(swipeDismiss = activeSwipeDismiss) {
+                        ToolRecipesScreen(onEdit = { pushRoute(AppRoute.ToolRecipeEdit(it)) }, onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ToolRecipeEdit>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ToolRecipeEditScreen(name = route.name, onBack = ::popRoute)
                     }
                     entry<AppRoute.WebToolsSettings>(swipeDismiss = activeSwipeDismiss) {
                         WebToolsSettingsScreen(onBack = ::popRoute)

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.mcp.validateMcpEndpoint
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpDiscoveryTruncation
 import io.github.mangi.eta.data.model.McpProtocolMode
@@ -71,6 +72,7 @@ import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.markdown.StaticMarkdown
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.screens.tools.GroupBatchTogglePill
+import io.github.mangi.eta.ui.state.rememberLocalAgentSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,7 +101,9 @@ internal fun McpServersScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val servers by McpServerRepository.serversFlow().collectAsStateWithLifecycle(initialValue = emptyList())
+    val deferred by rememberLocalAgentSetting(Prefs.Keys.AGENT_MCP_EXPOSURE_DEFERRED) { Prefs.mcpToolExposureDeferred() }
+    val serversFlow = remember { McpServerRepository.serversFlow() }
+    val servers by serversFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showAdd by remember { mutableStateOf(false) }
     val nameState = remember { TextFieldState() }
     val urlState = remember { TextFieldState() }
@@ -107,9 +111,9 @@ internal fun McpServersScreen(
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val totalTools = servers.sumOf { it.tools.size }
-    val totalEnabledTools = servers.sumOf { server ->
-        server.tools.count { it.name in server.enabledToolNames }
+    val totalTools = remember(servers) { servers.sumOf { it.tools.size } }
+    val totalEnabledTools = remember(servers) {
+        servers.sumOf { server -> server.tools.count { it.name in server.enabledToolNames } }
     }
     val allServersToolsEnabled = totalTools > 0 && totalEnabledTools == totalTools
     val onToggleAllServersTools: () -> Unit = {
@@ -253,6 +257,21 @@ internal fun McpServersScreen(
             }
         },
     ) {
+        item(key = "mcp-tool-exposure") {
+            Card(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                SwitchPreference(
+                    title = stringResource(R.string.tools_mcp_deferred_title),
+                    summary = stringResource(
+                        if (deferred != false) R.string.tools_mcp_deferred_summary else R.string.tools_mcp_deferred_summary_off,
+                    ),
+                    checked = deferred != false,
+                    enabled = deferred != null,
+                    onCheckedChange = { checked ->
+                        scope.launch(Dispatchers.IO) { Prefs.setMcpToolExposureDeferred(checked) }
+                    },
+                )
+            }
+        }
         item(key = "servers") {
             Row(
                 modifier = Modifier
@@ -270,12 +289,10 @@ internal fun McpServersScreen(
                     )
                 }
             }
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                if (servers.isEmpty()) {
+        }
+        if (servers.isEmpty()) {
+            item(key = "servers-empty") {
+                Card(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                     ListEmptyState(
                         title = stringResource(R.string.mcp_empty_title),
                         summary = stringResource(R.string.mcp_empty_summary),
@@ -287,23 +304,22 @@ internal fun McpServersScreen(
                             )
                         },
                     )
+                }
+            }
+        } else {
+            itemsIndexed(servers, key = { _, server -> "mcp-server-${server.id}" }) { index, server ->
+                val summaryRes = if (server.toolsTruncationReason != null) {
+                    R.string.mcp_server_row_summary_truncated
                 } else {
-                    servers.forEach { server ->
-                        val summaryRes = if (server.toolsTruncationReason != null) {
-                            R.string.mcp_server_row_summary_truncated
-                        } else {
-                            R.string.mcp_server_row_summary
-                        }
-                        ArrowPreference(
-                            title = server.name,
-                            summary = stringResource(
-                                summaryRes,
-                                server.activeTools.size,
-                                server.tools.size,
-                            ),
-                            onClick = { onNavigate(AppRoute.McpServerDetail(server.id)) },
-                        )
-                    }
+                    R.string.mcp_server_row_summary
+                }
+                val activeCount = remember(server) { server.activeTools.size }
+                PreferenceGroupItem(isFirst = index == 0, isLast = index == servers.lastIndex) {
+                    ArrowPreference(
+                        title = server.name,
+                        summary = stringResource(summaryRes, activeCount, server.tools.size),
+                        onClick = { onNavigate(AppRoute.McpServerDetail(server.id)) },
+                    )
                 }
             }
         }
@@ -318,7 +334,8 @@ internal fun McpServerDetailScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val servers by McpServerRepository.serversFlow().collectAsStateWithLifecycle(initialValue = emptyList())
+    val serversFlow = remember { McpServerRepository.serversFlow() }
+    val servers by serversFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val server = servers.firstOrNull { it.id == serverId }
     var working by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }

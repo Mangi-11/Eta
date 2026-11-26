@@ -10,6 +10,15 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
     AgentToolsUiState(
         groups = listOf(
             ToolGroupUi(
+                id = "recipes",
+                title = context.getString(R.string.settings_tool_recipes),
+                tools = listOf(
+                    ToolItemUi("eta_author_tool", context.getString(R.string.recipe_author_tool), context.getString(R.string.recipe_author_tool_summary)),
+                    ToolItemUi("eta_delete_recipe", context.getString(R.string.recipe_delete_tool), context.getString(R.string.recipe_delete_tool_summary)),
+                    ToolItemUi("eta_list_recipes", context.getString(R.string.recipe_list_tool), context.getString(R.string.recipe_list_tool_summary)),
+                ),
+            ),
+            ToolGroupUi(
                 id = "screen",
                 title = context.getString(R.string.state_screens_and_controls_3f095b),
                 tools = listOf(

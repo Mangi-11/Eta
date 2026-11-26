@@ -6,6 +6,7 @@ import org.json.JSONObject
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 
 internal enum class RootRequirement { NONE, PARTIAL, REQUIRED }
@@ -47,6 +48,7 @@ internal object AgentToolRequirements {
             "generate_image",
         )
         register(RootRequirement.NONE, *AgentOpenVikingToolCatalog.names.toTypedArray())
+        register(RootRequirement.NONE, *AgentRecipeToolCatalog.names.toTypedArray())
         register(
             RootRequirement.PARTIAL,
             "press_key", "network_info", "get_setting", "recent_notifications",

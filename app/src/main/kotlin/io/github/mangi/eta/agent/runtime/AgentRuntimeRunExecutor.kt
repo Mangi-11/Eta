@@ -212,7 +212,13 @@ internal class AgentRuntimeRunExecutor(
                     }
                 }
             }
-            val mcpTools = JSONArray().also(mcpSnapshot::appendModelTools)
+            val frozenToolMode = runtimeState.restored?.frozenPrefix
+                ?.takeUnless { it.reselectNativeGroupsOnResume }?.toolLoadingMode
+            val toolLoadingMode = conversationId?.let { Prefs.resolveToolLoadingMode(it, frozenToolMode) }
+                ?: Prefs.toolLoadingMode()
+            val mcpDeferred = Prefs.mcpToolExposureDeferred()
+            val recipesEnabled = scheduledRunContext == null &&
+                roleplayContext == null && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS)
             browserBinding = BrowserSessionRegistry.acquireRun(browserKey, request.runId)
             guiRun = guiControl.openRun(request.runId, runController) { status ->
                 acceptEvent(
@@ -251,6 +257,8 @@ internal class AgentRuntimeRunExecutor(
                 memoryToolsEnabled = {
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 },
+                recipesViaCall = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF,
+                recipeToolsEnabled = { recipesEnabled && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS) },
                 memoryWritable = roleplayContext == null,
                 openVikingAllowed = remoteMemory != null,
                 screenshotExcludedPackages = {
@@ -338,7 +346,9 @@ internal class AgentRuntimeRunExecutor(
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 openVikingToolNames = remoteMemory?.toolNames.orEmpty(),
-                mcpTools = mcpTools,
+                mcpSnapshot = mcpSnapshot,
+                mcpDeferred = mcpDeferred,
+                toolLoadingMode = toolLoadingMode,
                 onSessionChanged = runtimeState::saveSubagents,
                 executionContext = executor.terminalExecutionContext,
                 onProgress = { progressEvent ->
@@ -372,7 +382,6 @@ internal class AgentRuntimeRunExecutor(
                 runController = runController,
             )
             val runTools = buildRunTools(
-                mcpTools = mcpTools,
                 subagentAllowed = subagentAllowed(),
                 includeHistoryTool = historyTool != null,
                 includeCharacterMemoryTools = characterMemoryTools != null && memoryEnabled,
@@ -490,6 +499,12 @@ internal class AgentRuntimeRunExecutor(
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
                 extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
+                mcpProjection = mcpSnapshot,
+                mcpDeferred = mcpDeferred,
+                toolLoadingMode = toolLoadingMode,
+                toolLoadingConversationId = conversationId,
+                recipesEnabled = recipesEnabled,
+                recipeToolsProvider = { executor.recipeSchemas(it.rootAvailable) },
                 toolFilter = scheduledToolFilter,
                 toolExecutor = runToolExecutor,
                 images = request.images,
@@ -672,7 +687,7 @@ internal class AgentRuntimeRunExecutor(
             operation == AgentRuntimeWire.OP_CHAT || operation == AgentRuntimeWire.OP_COMPACT
 
         internal fun buildRunTools(
-            mcpTools: JSONArray,
+            mcpTools: JSONArray = JSONArray(),
             subagentAllowed: Boolean,
             includeHistoryTool: Boolean,
             includeCharacterMemoryTools: Boolean,

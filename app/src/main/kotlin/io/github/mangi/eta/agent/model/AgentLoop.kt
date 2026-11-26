@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.SteeringMessage
 import io.github.mangi.eta.R
@@ -60,6 +62,8 @@ internal class AgentLoop(
     private val requestContext: AgentRequestContext? = null,
     private val maxToolRounds: Int? = null,
     private val systemCountProvider: () -> Int = { systemCount },
+    dynamicToolGroups: List<AgentToolGroup> = emptyList(),
+    preserveOpenedToolGroups: Boolean = false,
     initialTokenBaseline: AgentContextTokenBaseline? = null,
 ) {
     data class Result(
@@ -92,6 +96,8 @@ internal class AgentLoop(
         initialTokenBaseline = initialTokenBaseline,
         systemCountProvider = systemCountProvider,
         requestProjection = { AssistantScreenContextProjection.project(roleplayContext?.projectMessages(it) ?: it) },
+        dynamicToolGroups = dynamicToolGroups,
+        preserveOpenedToolGroups = preserveOpenedToolGroups,
         enableCacheReuse = true,
     )
     private var supplementIndex = initialSupplementIndex
@@ -320,7 +326,7 @@ internal class AgentLoop(
                     round = round,
                     contentChars = assistantMessage.optString("content").length,
                     reasoningContent = assistantReasoning,
-                    toolNames = toolCalls.map { it.name },
+                    toolNames = toolCalls.map(::effectiveToolName),
                 )
             )
             val accumulatedUsage = turnMetrics.recordStep(
@@ -344,7 +350,7 @@ internal class AgentLoop(
                 outcomes.forEachIndexed { index, outcome ->
                     // Observe once in source order after parallel results are complete.
                     // Enrich only the new model projection; keep the raw journal intact.
-                    val name = outcome.call.name
+                    val name = effectiveToolName(outcome.call)
                     val observed = readRepeatGuard.observe(name, outcome.result)
                     messages.put(resultStart + index, AgentConversationCodec.toolResultMessage(outcome.call, observed))
                 }
@@ -496,15 +502,15 @@ internal class AgentLoop(
 
         val outcomes = mutableListOf<ToolOutcome>()
         fun isParallelRead(call: AgentModelClient.ToolCall): Boolean =
-            call.name in availableToolNames && call.name in PARALLEL_READ_TOOLS
+            call.name in availableToolNames && effectiveToolName(call) in PARALLEL_READ_TOOLS
         var index = 0
         while (index < toolCalls.size) {
             val current = toolCalls[index]
-            if (allowParallel && current.name == AgentSubagentToolCatalog.TOOL_NAME && current.name in availableToolNames) {
+            if (allowParallel && effectiveToolName(current) == AgentSubagentToolCatalog.TOOL_NAME && current.name in availableToolNames) {
                 val parallelBatch = mutableListOf<AgentModelClient.ToolCall>()
                 while (
                     index < toolCalls.size &&
-                    toolCalls[index].name == AgentSubagentToolCatalog.TOOL_NAME &&
+                    effectiveToolName(toolCalls[index]) == AgentSubagentToolCatalog.TOOL_NAME &&
                     toolCalls[index].name in availableToolNames
                 ) {
                     parallelBatch += toolCalls[index].copy(round = round)
@@ -555,14 +561,15 @@ internal class AgentLoop(
         runController.throwIfCancelled()
         calls.forEach { toolCall ->
             runController.throwIfCancelled()
+            val displayedCall = AgentToolGroupCatalog.target(toolCall) ?: toolCall
             synchronized(toolBatchLock) {
                 onEvent(
                     AgentEvent.ToolStarted(
                         round = round,
                         toolCallId = toolCall.id,
-                        name = toolCall.name,
-                        argsPreview = traceFormatter.summarizeArguments(toolCall),
-                        command = traceFormatter.displayCommand(toolCall),
+                        name = displayedCall.name,
+                        argsPreview = traceFormatter.summarizeArguments(displayedCall),
+                        command = traceFormatter.displayCommand(displayedCall),
                     ),
                 )
             }
@@ -636,13 +643,14 @@ internal class AgentLoop(
             )
         }
         val roundCall = if (toolCall.round == round) toolCall else toolCall.copy(round = round)
+        val displayedCall = AgentToolGroupCatalog.target(roundCall) ?: roundCall
         onEvent(
             AgentEvent.ToolStarted(
                 round = round,
                 toolCallId = roundCall.id,
-                name = roundCall.name,
-                argsPreview = traceFormatter.summarizeArguments(roundCall),
-                command = traceFormatter.displayCommand(roundCall),
+                name = displayedCall.name,
+                argsPreview = traceFormatter.summarizeArguments(displayedCall),
+                command = traceFormatter.displayCommand(displayedCall),
             )
         )
 
@@ -691,6 +699,9 @@ internal class AgentLoop(
         return ToolOutcome(toolCall, result)
     }
 
+    private fun effectiveToolName(call: AgentModelClient.ToolCall): String =
+        AgentToolGroupCatalog.target(call)?.name ?: call.name
+
     private fun emitToolFinished(
         round: Int,
         toolCall: AgentModelClient.ToolCall,
@@ -702,8 +713,8 @@ internal class AgentLoop(
             AgentEvent.ToolFinished(
                 round = round,
                 toolCallId = toolCall.id,
-                name = toolCall.name,
-                resultSummary = traceFormatter.summarizeResult(toolCall.name, result),
+                name = effectiveToolName(toolCall),
+                resultSummary = traceFormatter.summarizeResult(effectiveToolName(toolCall), result),
                 imageCount = result.images.size,
                 imageBytes = result.images.sumOf { it.bytes },
                 success = traceFormatter.isSuccessResult(result),
@@ -726,7 +737,7 @@ internal class AgentLoop(
         if (provider.capabilities.toolResultImages) {
             pendingToolResultImages = imageOutcomes.associate { it.call.id to it.result.images }
         } else {
-            val toolNames = imageOutcomes.map { it.call.name }.distinct().joinToString(", ")
+            val toolNames = imageOutcomes.map { effectiveToolName(it.call) }.distinct().joinToString(", ")
             pendingToolImageMessage = AgentConversationCodec.userMessage(
                 text = "Latest observation image(s) returned by tool(s): $toolNames.",
                 images = imageOutcomes.flatMap { it.result.images },
@@ -737,7 +748,7 @@ internal class AgentLoop(
             onEvent(
                 AgentEvent.ToolImagesAttached(
                     round = round,
-                    toolName = outcome.call.name,
+                    toolName = effectiveToolName(outcome.call),
                     imageCount = outcome.result.images.size,
                     imageBytes = outcome.result.images.sumOf { it.bytes },
                 )
