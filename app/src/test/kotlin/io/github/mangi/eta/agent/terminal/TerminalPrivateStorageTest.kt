@@ -69,6 +69,10 @@ class TerminalPrivateStorageTest {
     fun bothOrdinaryLayoutsAreRecognizedWithoutChangingChrootIdentity() {
         listOf("terminal", "terminal-user").forEach { parent ->
             assertEquals(LinuxExecutionBackend.PROOT, LinuxEnvironmentPaths.backendOf("/data/user/0/app/files/$parent/proot/debian/rootfs"))
+            assertEquals(
+                LinuxExecutionBackend.PROOT,
+                LinuxEnvironmentPaths.backendOf("C:\\data\\user\\0\\app\\files\\$parent\\proot\\debian\\rootfs"),
+            )
         }
         assertEquals(LinuxExecutionBackend.CHROOT, LinuxEnvironmentPaths.backendOf("/data/user/0/app/files/terminal/debian/rootfs"))
         assertEquals(LinuxExecutionBackend.CHROOT, LinuxEnvironmentPaths.backendOf(null))

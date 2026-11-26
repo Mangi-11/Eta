@@ -66,6 +66,7 @@ import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
+import io.github.mangi.eta.ui.screens.settings.CompactionModelSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
@@ -302,13 +303,14 @@ class AppThemeAndScreensTest {
                             27 -> AgentAppRoot()
                             28 -> ConversationTitleSettingsScreen(onBack = { backPressedCount++ })
                             29 -> AssistantOverlaySettingsScreen(onBack = { backPressedCount++ })
+                            30 -> CompactionModelSettingsScreen(onBack = { backPressedCount++ })
                         }
                     }
                 }
             }
 
             activity.setContentView(view)
-            for (index in 0..29) {
+            for (index in 0..30) {
                 screenIndex = index
                 repeat(3) { composeFrame(activity, frameClock) }
                 assertEquals(baseDensity, pageDensity, 0.001f)
@@ -317,6 +319,7 @@ class AppThemeAndScreensTest {
                     "Expected non-empty semantics tree for screenIndex=$index",
                     nodes.isNotEmpty(),
                 )
+                if (index == 30) assertTrue(showsText(activity, R.string.compaction_model_custom))
                 if (index == 1 || index == 12) {
                     val openViking = showsText(activity, R.string.openviking_settings_title)
                     assertEquals("OpenViking entry at screenIndex=$index", index == 12, openViking)

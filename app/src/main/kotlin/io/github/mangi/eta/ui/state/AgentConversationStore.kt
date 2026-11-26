@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.core.AppStrings
 import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
@@ -617,7 +620,18 @@ internal object AgentConversationStore {
                 command = content.takeIf(String::isNotBlank),
                 resultSummary = resultSummary,
                 imageCount = imageCount,
-            )
+            ).let { tool ->
+                if (tool.toolName != "subagent" || tool.status == ToolActivityStatusUi.Success) return@let tool
+                val snapshot = SubagentActivitySnapshot.decode(tool.command) ?: return@let tool
+                if (snapshot.status != SubagentActivitySnapshot.STATUS_RUNNING) return@let tool
+                val reason = tool.resultSummary?.takeIf(String::isNotBlank)
+                    ?: AppStrings.get(R.string.subagent_interrupted_result, "Subagent 执行已中断，未取得完整结果。")
+                tool.copy(
+                    status = ToolActivityStatusUi.Failed,
+                    resultSummary = reason,
+                    command = snapshot.terminated(reason, tool.status != ToolActivityStatusUi.Failed).encodeForWire(),
+                )
+            }
 
             TYPE_TOOL_SUMMARY -> ToolSummaryMessageUi(
                 id = id,

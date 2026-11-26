@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.FrozenPrefixState
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderTypes
@@ -942,6 +944,126 @@ class AgentModelClientLoopTest {
             index += 1
             return ProviderResponse(response(request, runController))
         }
+    }
+
+    @Test
+    fun longReadHeavyRunKeepsEveryPreviousRequestPrefixAndReturnsAnAnswer() {
+        var prefix = emptyList<String>()
+        var calls = 0
+        val provider = ScriptedProvider((1..46).map { round ->
+            { request, _ ->
+                val current = (0 until request.messages.length()).map { request.messages.getJSONObject(it).toString() }
+                assertEquals("request prefix at round $round", prefix, current.take(prefix.size))
+                prefix = current
+                assertFalse(request.messages.toString().contains("older_tool_output_folded"))
+                if (round <= 45) assistant(finishReason = "tool_calls", toolCalls = listOf(
+                    toolCall("read-$round", "read_file", JSONObject().put("path", "file-${round % 7}.kt").toString()),
+                )) else assistant(content = "已完成分析", finishReason = "stop")
+            }
+        })
+        val response = AgentModelClient.complete(modelConfig().copy(contextWindow = 575_000, terminalTools = true),
+            "分析代码并完成任务", AgentModelClient.ToolExecutor { call ->
+                calls++
+                AgentModelClient.ToolResult(JSONObject().put("ok", true).put("tool", "read_file")
+                    .put("path", JSONObject(call.argumentsJson).getString("path")).put("revision", "unchanged")
+                    .put("offset_bytes", 0).put("next_offset_bytes", 12_000)
+                    .put("content", "CODE".repeat(3_000)).toString())
+            }, provider = provider)
+        assertEquals("已完成分析", response.content)
+        assertEquals(45, calls) // Advisory detection must never veto legitimate reads.
+        assertEquals(46, provider.requests.size)
+        assertTrue(provider.requests.last().toString().contains("repeat_read_reminder"))
+        assertFalse(response.transcript.any { it.role == "tool" && it.content.contains("repeat_read_reminder") })
+        assertFalse(response.contextSnapshot!!.messages.any { it.content.contains("older_tool_output_folded") })
+    }
+
+    @Test
+    fun repeatedParallelReadsRemindTheModelAfterOrderingWhileLeavingTheJournalRaw() {
+        val executed = AtomicInteger()
+        val provider = ScriptedProvider((1..4).map { round ->
+            { request, _ ->
+                val outputs = (0 until request.messages.length()).map(request.messages::getJSONObject)
+                    .filter { it.optString("role") == "tool" }
+                if (round == 3) assertFalse(outputs.any { it.getString("content").contains("repeat_read_reminder") })
+                if (round == 4) assertEquals(2, outputs.count { it.getString("content").contains("repeat_read_reminder") })
+                if (round <= 3) assistant(finishReason = "tool_calls", toolCalls = (1..2).map { file ->
+                    toolCall("read-$round-$file", "read_file", JSONObject().put("path", "file-$file.kt").toString())
+                }) else assistant(content = "完成", finishReason = "stop")
+            }
+        })
+        val response = AgentModelClient.complete(modelConfig().copy(terminalTools = true), "检查文件",
+            AgentModelClient.ToolExecutor { call ->
+                executed.incrementAndGet()
+                AgentModelClient.ToolResult(JSONObject().put("ok", true).put("revision", "same")
+                    .put("path", JSONObject(call.argumentsJson).getString("path"))
+                    .put("offset_bytes", 0).put("next_offset_bytes", 4).put("content", "CODE").toString())
+            }, provider = provider)
+        assertEquals(6, executed.get())
+        assertEquals(6, response.transcript.count { it.role == "tool" })
+        assertFalse(response.transcript.any { it.content.contains("repeat_read_reminder") })
+    }
+
+    @Test
+    fun resumedChatReplaysThePreviousWirePrefixVerbatim() {
+        val config = modelConfig().copy(deviceSensitiveReadTools = true)
+        val sessionId = "wire-prefix-replay"
+        val inputId = "wire-prefix-user"
+        var frozenPrefix: FrozenPrefixState? = null
+        val remoteContext = AgentRequestContext { messages ->
+            for (index in 0 until messages.length()) {
+                val message = messages.getJSONObject(index)
+                if (message.optString("_eta_message_id") == inputId) {
+                    OpenVikingContextProjection.attach(message, "frozen OpenViking context")
+                }
+            }
+        }
+        val args = """{ "fixture": "first argument" }"""
+        val output = """{ "fixture": "exact tool result" }"""
+        val firstProvider = ScriptedProvider(
+            assistant(finishReason = "tool_calls", reasoning = "replayable reasoning", toolCalls = listOf(
+                toolCall("first", "get_device_environment", args),
+            )).put("content", JSONObject.NULL),
+            assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("second", "get_current_context", "{}"))),
+            assistant(content = "done", finishReason = "stop"),
+        )
+        val first = AgentModelClient.complete(
+            config, "What is this?", { AgentModelClient.ToolResult(output) },
+            images = listOf(AgentModelClient.ModelImage("data:image/png;base64,aW1hZ2U=", "image/png", 5)),
+            assistantScreenContext = "wakeup screen context", provider = firstProvider,
+            sessionId = sessionId, operationId = "wire-prefix-first", initialUserMessageId = inputId,
+            requestContext = remoteContext, onFrozenPrefix = { frozenPrefix = it },
+        )
+        val stored = AgentConversationCodec.encodeTranscriptForStorage(first.contextSnapshot!!.messages)
+        assertFalse(stored.contains("aW1hZ2U="))
+        assertFalse(stored.contains("wakeup screen context"))
+        assertFalse(stored.contains("frozen OpenViking context"))
+        val history = AgentConversationCodec.decodeTranscript(stored)
+        val secondProvider = ScriptedProvider(assistant(content = "follow-up", finishReason = "stop"))
+        AgentModelClient.complete(config, "And now?", { error("Unexpected tool") }, history = history,
+            provider = secondProvider, sessionId = sessionId, operationId = "wire-prefix-second",
+            frozenPrefix = checkNotNull(frozenPrefix), requestContext = remoteContext)
+
+        val turnOne = OpenAiRequestMessages.forChatCompletions(firstProvider.requests.last())
+        val turnTwo = OpenAiRequestMessages.forChatCompletions(secondProvider.requests.single())
+        for (index in 0 until turnOne.length()) {
+            assertEquals(turnOne.getJSONObject(index).toString(), turnTwo.getJSONObject(index).toString())
+        }
+        val replayedUser = turnTwo.getJSONObject(1).getJSONArray("content")
+        assertEquals("data:image/png;base64,aW1hZ2U=", replayedUser.getJSONObject(1).getJSONObject("image_url").getString("url"))
+        assertTrue(replayedUser.getJSONObject(2).getString("text").endsWith("wakeup screen context"))
+        assertEquals("frozen OpenViking context", replayedUser.getJSONObject(3).getString("text"))
+        val replayedCall = turnTwo.getJSONObject(2)
+        assertEquals("replayable reasoning", replayedCall.getString("reasoning_content"))
+        assertEquals(args, AgentConversationCodec.parseToolCalls(replayedCall).single().argumentsJson)
+        assertEquals(output, turnTwo.getJSONObject(3).getString("content"))
+        assertFalse(turnTwo.getJSONObject(4).has("reasoning_content"))
+
+        val differentSession = ScriptedProvider(assistant(content = "separate session", finishReason = "stop"))
+        AgentModelClient.complete(config, "Separate session", { error("Unexpected tool") },
+            history = history, provider = differentSession, sessionId = "another-wire-prefix")
+        val coldRequest = differentSession.requests.single().toString()
+        assertFalse(coldRequest.contains("aW1hZ2U="))
+        assertFalse(coldRequest.contains("wakeup screen context"))
     }
 
     private fun modelConfig(): AgentModelClient.ModelConfig =

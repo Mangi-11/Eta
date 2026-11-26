@@ -380,8 +380,10 @@ class GeminiInteractionsTest {
             JSONArray().put(AgentConversationCodec.userTextMessage("摘要")),
             tools,
             ProviderRequestPurpose.COMPACTION,
+            outputLimit = 20_000,
         )
         assertEquals("none", compactionRequest.getJSONObject("generation_config").getString("tool_choice"))
+        assertEquals(16_384, compactionRequest.getJSONObject("generation_config").getInt("max_output_tokens"))
         assertEquals(2, compactionRequest.getJSONArray("tools").length())
     }
 

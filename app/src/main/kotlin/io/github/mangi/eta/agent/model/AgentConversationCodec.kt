@@ -16,9 +16,7 @@ import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 /** Provider JSON 与 Eta 稳定会话 DTO 之间的转换；脱敏不改变普通文本与工具批次。 */
 internal object AgentConversationCodec {
 
-    private const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
-    private const val SENSITIVE_TOOL_OMITTED_TEXT =
-        "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
+    const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -86,7 +84,6 @@ internal object AgentConversationCodec {
             content = (contentValue as? String).orEmpty(),
             contentJson = if (
                 contentValue == null ||
-                contentValue == JSONObject.NULL ||
                 contentValue is String
             ) {
                 ""
@@ -94,7 +91,7 @@ internal object AgentConversationCodec {
                 contentValue.toString()
             },
             toolCallId = message.optString("tool_call_id"),
-            reasoningContent = message.optString("reasoning_content"),
+            reasoningContent = reasoningText(message),
             toolCallsJson = message.optJSONArray("tool_calls")?.toString().orEmpty(),
         )
     }
@@ -143,6 +140,8 @@ internal object AgentConversationCodec {
             .put("role", "assistant")
             .put("content", source.opt("content") ?: JSONObject.NULL)
             .also { message ->
+                val reasoning = reasoningText(source)
+                if (reasoning.isNotEmpty()) message.put("reasoning_content", reasoning)
                 if (toolCalls.isNotEmpty()) {
                     message.put(
                         "tool_calls",
@@ -151,13 +150,14 @@ internal object AgentConversationCodec {
                         },
                     )
                 }
-                if (source.has("reasoning_content") && !source.isNull("reasoning_content")) {
-                    message.put("reasoning_content", source.optString("reasoning_content"))
-                }
                 ResponsesEphemeralState.copyOutputItems(source, message)
                 AnthropicEphemeralState.copyContentBlocks(source, message)
                 GeminiEphemeralState.copyAssistantState(source, message)
             }
+
+    private fun reasoningText(message: JSONObject): String =
+        if (message.isNull("reasoning_content")) "" else
+            message.optString("reasoning_content").ifBlank { "" }
 
     fun toolResultMessage(
         toolCall: AgentModelClient.ToolCall,
@@ -213,45 +213,10 @@ internal object AgentConversationCodec {
     fun transcript(
         messages: JSONArray,
         startIndex: Int,
-        sensitiveToolCallIds: Set<String> = emptySet(),
-    ): List<AgentModelClient.ConversationMessage> {
-        val redactedIds = sensitiveToolCallIds.toMutableSet()
+    ): List<AgentModelClient.ConversationMessage> = buildList {
         for (index in startIndex until messages.length()) {
-            val message = messages.optJSONObject(index) ?: continue
-            parseToolCalls(message).filter { AgentSensitiveToolPolicy.isSensitive(it.name) }
-                .forEach { redactedIds += it.id }
+            messages.optJSONObject(index)?.let { add(durableMessage(it)) }
         }
-        return buildList {
-            for (index in startIndex until messages.length()) {
-                messages.optJSONObject(index)
-                    ?.let { redactSensitiveToolData(it, redactedIds) }
-                    ?.let(::fromJsonObject)
-                    ?.let(::sanitizeMessage)
-                    ?.let(::add)
-            }
-        }
-    }
-
-    private fun redactSensitiveToolData(
-        source: JSONObject,
-        sensitiveToolCallIds: Set<String>,
-    ): JSONObject {
-        if (sensitiveToolCallIds.isEmpty()) return source
-        val copy = JSONObject(source.toString())
-        if (
-            copy.optString("role") == "tool" &&
-            copy.optString("tool_call_id") in sensitiveToolCallIds
-        ) {
-            copy.put("content", SENSITIVE_TOOL_OMITTED_TEXT)
-        }
-        val calls = copy.optJSONArray("tool_calls") ?: return copy
-        for (index in 0 until calls.length()) {
-            val call = calls.optJSONObject(index) ?: continue
-            if (call.optString("id") !in sensitiveToolCallIds) continue
-            call.optJSONObject("function")
-                ?.put("arguments", JSONObject().put("redacted", true).toString())
-        }
-        return copy
     }
 
     fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =
@@ -268,7 +233,7 @@ internal object AgentConversationCodec {
             content = message.content,
             contentJson = sanitizeContentJson(message.contentJson),
             toolCallId = message.toolCallId,
-            reasoningContent = message.reasoningContent,
+            reasoningContent = message.reasoningContent.ifBlank { "" },
             toolCallsJson = sanitizeToolCallsJson(message.toolCallsJson),
         )
 
@@ -316,6 +281,7 @@ internal object AgentConversationCodec {
         val sanitized = when (content) {
             is JSONArray -> sanitizeContentArray(content)
             is JSONObject -> sanitizeContentObject(content)
+            JSONObject.NULL -> JSONObject.NULL
             else -> return ""
         }
         return sanitized.toString()
@@ -326,7 +292,7 @@ internal object AgentConversationCodec {
         var omittedImage = false
         for (index in 0 until source.length()) {
             val item = source.optJSONObject(index) ?: continue
-            if (item.optString("type") in setOf("image_url", "input_image", "image") || item.has("source")) {
+            if (isImagePart(item)) {
                 omittedImage = true
                 continue
             }
@@ -337,6 +303,9 @@ internal object AgentConversationCodec {
         }
         return target
     }
+
+    fun isImagePart(item: JSONObject): Boolean =
+        item.optString("type") in setOf("image_url", "input_image", "image") || item.has("source")
 
     private fun sanitizeContentObject(source: JSONObject): JSONObject =
         JSONObject(source.toString()).also { target ->

@@ -4,7 +4,7 @@ import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 原始应用内容只保留在本次 run 的消息元数据中，稳定会话 codec 不序列化该字段。 */
+/** 原始应用内容只保留在实时消息元数据中，稳定会话 codec 不序列化该字段。 */
 internal object AssistantScreenContextProjection {
     const val MAX_CHARS = 24_000
     private const val KEY = "_eta_assistant_screen_context"
@@ -15,6 +15,13 @@ internal object AssistantScreenContextProjection {
 
     fun attach(message: JSONObject, context: String) {
         if (context.isNotBlank()) message.put(KEY, bound(context))
+    }
+
+    fun contextOf(message: JSONObject): String = message.optString(KEY)
+
+    fun copy(source: JSONObject, target: JSONObject) {
+        attach(target, contextOf(source))
+        OpenVikingContextProjection.copy(source, target)
     }
 
     /** 仅投影到 Provider 请求，不把自动采集内容拼进用户原话或持久上下文。 */

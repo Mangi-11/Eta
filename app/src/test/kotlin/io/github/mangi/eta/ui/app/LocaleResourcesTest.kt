@@ -67,6 +67,13 @@ class LocaleResourcesTest {
         assertEquals("Auto-generate titles", localizedString("en-US", R.string.conversation_title_settings_title))
         assertEquals("自动生成对话标题", localizedString("zh-CN", R.string.conversation_title_settings_title))
         assertEquals("自動產生對話標題", localizedString("zh-TW", R.string.conversation_title_settings_title))
+        assertEquals("Compaction model", localizedString("en-US", R.string.compaction_model_title))
+        assertEquals("压缩模型", localizedString("zh-CN", R.string.compaction_model_title))
+        assertEquals("壓縮模型", localizedString("zh-TW", R.string.compaction_model_title))
+        assertEquals("The subagent was interrupted before it could return a complete result.",
+            localizedString("en-US", R.string.subagent_interrupted_result))
+        assertEquals("子智能体执行已中断，未取得完整结果。", localizedString("zh-CN", R.string.subagent_interrupted_result))
+        assertEquals("子代理執行已中斷，未取得完整結果。", localizedString("zh-TW", R.string.subagent_interrupted_result))
         assertEquals("Floating assistant", localizedString("en-US", R.string.assistant_overlay_settings_title))
         assertEquals("全局浮窗助手", localizedString("zh-CN", R.string.assistant_overlay_settings_title))
         assertEquals("全域浮窗助手", localizedString("zh-TW", R.string.assistant_overlay_settings_title))

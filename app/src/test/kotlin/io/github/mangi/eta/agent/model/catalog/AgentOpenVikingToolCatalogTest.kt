@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.model.catalog
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.format.AgentPersonalResultFormatter
-import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingTextSafety
@@ -17,14 +16,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentOpenVikingToolCatalogTest {
-    @Test fun eightSchemasAreRegisteredWithoutRootAndSensitiveByDefault() {
+    @Test fun eightSchemasAreRegisteredWithoutRoot() {
         val tools = JSONArray().also { AgentOpenVikingToolCatalog.appendTo(it) }
         assertEquals(8, tools.length())
         for (index in 0 until tools.length()) {
             val f = tools.getJSONObject(index).getJSONObject("function")
             val name = f.getString("name")
             assertEquals(RootRequirement.NONE, AgentToolRequirements.find(name)!!.rootRequirement)
-            assertTrue(AgentSensitiveToolPolicy.isSensitive(name))
             assertFalse(f.getJSONObject("parameters").getBoolean("additionalProperties"))
             assertFalse(f.toString().contains("api_key"))
         }

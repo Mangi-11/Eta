@@ -1661,4 +1661,20 @@
     <string name="tool_ov_grep_description">Find matching lines in OpenViking files.</string>
     <string name="tool_ov_glob">OpenViking path search</string>
     <string name="tool_ov_glob_description">Find OpenViking files by path pattern.</string>
+
+    <!-- Context compaction and terminal diagnostics -->
+    <string name="compaction_model_title">Compaction model</string>
+    <string name="compaction_model_description">Context compaction uses the selected model to summarize conversation history. Turn off customization to follow the current conversation model.</string>
+    <string name="compaction_model_custom">Use a custom compaction model</string>
+    <string name="compaction_model_custom_summary">Turning this off keeps your last selection and follows the current conversation model.</string>
+    <string name="compaction_model_follow_current">Follow the current conversation model</string>
+    <string name="compaction_model_window_too_small">The summary model’s context window is too small for this summary. The original context was kept.</string>
+    <string name="subagent_interrupted_result">The subagent was interrupted before it could return a complete result.</string>
+    <string name="compaction_model_settings_error">Could not load or save the compaction model setting.</string>
+    <string name="terminal_diagnostics_cancelled">The command stopped because the current run or session closed.</string>
+    <string name="terminal_diagnostics_timeout">The command reached the %1$d ms limit and its process was stopped. A session timeout closes the session. For longer work, use terminal_job or set timeout_ms explicitly (up to 180000). Check for side effects before retrying.</string>
+    <string name="terminal_diagnostics_not_found">This environment could not find the command. Check its PATH and installed tools.</string>
+    <string name="terminal_diagnostics_linux_ready">Linux is ready. Set environment=linux and use a Linux cwd such as /workspace for Python, Node, Git, or rg. Start a new Linux session or omit session_id. An existing session keeps its environment. Check for side effects before retrying.</string>
+    <string name="terminal_diagnostics_linux_setup">Set up Linux in Settings and use environment=linux for development tools, or check whether the command is installed on the Android PATH.</string>
+    <string name="terminal_diagnostics_signal">Exit %1$d may indicate %2$s or an exit code returned by the program. The tool detected no timeout. Check for an external stop, system cleanup, or a timeout inside the command.</string>
 </resources>

@@ -23,11 +23,11 @@ internal class AgentPersonalContextTools(private val context: Context) {
     private val notificationHistory by lazy { NotificationHistoryRepository(context) }
 
     fun execute(name: String, args: JSONObject): AgentModelClient.ToolResult? = when (name) {
-        "search_notification_history" -> sensitive(searchNotificationHistory(args))
-        "recent_app_activity" -> sensitive(recentAppActivity(args))
-        "app_usage_summary" -> sensitive(appUsageSummary(args))
-        "get_current_location" -> sensitive(currentLocation())
-        "get_device_environment" -> sensitive(deviceEnvironment())
+        "search_notification_history" -> toolResult(searchNotificationHistory(args))
+        "recent_app_activity" -> toolResult(recentAppActivity(args))
+        "app_usage_summary" -> toolResult(appUsageSummary(args))
+        "get_current_location" -> toolResult(currentLocation())
+        "get_device_environment" -> toolResult(deviceEnvironment())
         else -> null
     }
 
@@ -159,7 +159,7 @@ internal class AgentPersonalContextTools(private val context: Context) {
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun sensitive(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
+    private fun toolResult(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 
     companion object {
         const val HOUR_MS = 60L * 60 * 1_000

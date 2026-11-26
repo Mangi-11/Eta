@@ -25,6 +25,7 @@ internal object ConversationBranchRepository {
         branchId: String,
         title: String,
         now: Long,
+        inheritRuntimeState: (String, List<ConversationMessage>, List<ConversationMessage>, List<ConversationMessage>) -> String?,
     ) = database.withTransaction {
         val dao = database.conversationDao()
         val source = dao.conversation(sourceId) ?: throw ConversationBranchUnavailable()
@@ -45,8 +46,10 @@ internal object ConversationBranchRepository {
             }
         }.orEmpty()
         // 分支点落在摘要之后时保留源对话已压缩的活跃上下文，避免把全量 journal 误恢复给新分支。
-        val historyPrefix = rawHistory.takeIf { it.isNotEmpty() }?.let {
-            ConversationBranchBoundary.resolveOrNull(outline, it, roleplay, targetMessageId)
+        val historyPrefix = if (rawHistory.any { it.contextSummary }) {
+            ConversationBranchBoundary.compactedPrefix(outline, rawHistory, roleplay, targetMessageId)
+        } else {
+            ConversationBranchBoundary.resolveOrNull(outline, rawHistory, roleplay, targetMessageId)
         }
         val retainedIds = outline.asSequence().filter { it.sortIndex <= target.sortIndex }.map { it.id }.toSet()
         val transcriptIds = journal.mapTo(mutableSetOf()) { it.messageId }
@@ -83,10 +86,17 @@ internal object ConversationBranchRepository {
             revisionsJson = if (source.roleplayJson.isBlank()) "" else json.encodeToString(remappedRoleplay),
             createdAt = now, updatedAt = now,
         )))
+        val branchHistory = history.map { it.copy(messageId = remap(it.messageId)) }
         dao.updateContextCheckpoint(
             branchId,
-            AgentConversationCodec.encodeConversationCheckpoint(history.map { it.copy(messageId = remap(it.messageId)) }),
+            AgentConversationCodec.encodeConversationCheckpoint(branchHistory),
             AgentConversationCodec.encodeTranscriptForStorage(journal.map { it.copy(messageId = remap(it.messageId)) }),
+            runtimeStateJson = inheritRuntimeState(
+                dao.restoreText("conversation_context_checkpoints", sourceId, "runtime", checkpoint.runtimeStateJson),
+                rawHistory,
+                history,
+                branchHistory,
+            ),
         )
         var after = -1
         var index = 0

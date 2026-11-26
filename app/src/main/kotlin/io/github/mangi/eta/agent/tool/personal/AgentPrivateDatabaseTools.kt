@@ -15,10 +15,10 @@ internal class AgentPrivateDatabaseTools(
     private val root: BoundedRootCommandExecutor,
 ) {
     fun execute(name: String, args: JSONObject): AgentModelClient.ToolResult? = when (name) {
-        "list_alarms" -> sensitive(readDatabase(CLOCK_DATABASE, "CLOCK_DATA_UNAVAILABLE") { listAlarms(it, args) })
-        "list_active_timers" -> sensitive(readDatabase(CLOCK_DATABASE, "CLOCK_DATA_UNAVAILABLE") { listTimers(it, args) })
-        "search_clipboard_history" -> sensitive(readDatabase(CLIPBOARD_DATABASE, "CLIPBOARD_HISTORY_UNAVAILABLE") { searchClipboard(it, args) })
-        "get_health_summary" -> sensitive(readDatabase(HEALTH_DATABASE, "HEALTH_DATA_UNAVAILABLE") { healthSummary(it, args) })
+        "list_alarms" -> toolResult(readDatabase(CLOCK_DATABASE, "CLOCK_DATA_UNAVAILABLE") { listAlarms(it, args) })
+        "list_active_timers" -> toolResult(readDatabase(CLOCK_DATABASE, "CLOCK_DATA_UNAVAILABLE") { listTimers(it, args) })
+        "search_clipboard_history" -> toolResult(readDatabase(CLIPBOARD_DATABASE, "CLIPBOARD_HISTORY_UNAVAILABLE") { searchClipboard(it, args) })
+        "get_health_summary" -> toolResult(readDatabase(HEALTH_DATABASE, "HEALTH_DATA_UNAVAILABLE") { healthSummary(it, args) })
         else -> null
     }
 
@@ -248,7 +248,7 @@ internal class AgentPrivateDatabaseTools(
     private fun String.escapeLike(): String = replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     private fun error(code: String, message: String): String = JSONObject().put("ok", false).put("code", code).put("message", message).toString()
-    private fun sensitive(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
+    private fun toolResult(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 
     private data class DatabaseSource(val path: String, val maxBytes: Long, val unavailableMessage: String)
 

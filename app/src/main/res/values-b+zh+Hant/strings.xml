@@ -1539,4 +1539,20 @@
     <string name="tool_ov_grep_description">尋找 OpenViking 檔案中相符的文字行。</string>
     <string name="tool_ov_glob">OpenViking 路徑搜尋</string>
     <string name="tool_ov_glob_description">依路徑模式尋找 OpenViking 檔案。</string>
+
+    <!-- Context compaction and terminal diagnostics -->
+    <string name="compaction_model_title">壓縮模型</string>
+    <string name="compaction_model_description">上下文壓縮會用這裡選擇的模型摘要對話歷史。關閉自訂時跟隨目前對話模型。</string>
+    <string name="compaction_model_custom">使用自訂壓縮模型</string>
+    <string name="compaction_model_custom_summary">關閉後跟隨目前對話模型，保留上次自訂選擇。</string>
+    <string name="compaction_model_follow_current">跟隨目前對話模型</string>
+    <string name="compaction_model_window_too_small">摘要模型的視窗不足以容納目前的摘要輸入與輸出，已保留原始上下文。</string>
+    <string name="subagent_interrupted_result">子代理執行已中斷，未取得完整結果。</string>
+    <string name="compaction_model_settings_error">無法讀取或儲存壓縮模型設定。</string>
+    <string name="terminal_diagnostics_cancelled">指令因目前執行或工作階段關閉而終止</string>
+    <string name="terminal_diagnostics_timeout">指令達到 %1$d 毫秒上限，程序已停止。工作階段逾時會關閉工作階段。耗時工作請用 terminal_job 或明確設定 timeout_ms（最多 180000）。重試前請確認已有的副作用。</string>
+    <string name="terminal_diagnostics_not_found">目前的執行環境找不到指令，請檢查該環境的 PATH 和已安裝工具。</string>
+    <string name="terminal_diagnostics_linux_ready">Linux 已就緒。使用 Python、Node、Git 或 rg 時，請設定 environment=linux 和 Linux 的 cwd（通常是 /workspace）。請新建 Linux 工作階段或省略 session_id。既有工作階段會保留原環境。重試前請確認已有的副作用。</string>
+    <string name="terminal_diagnostics_linux_setup">請先在設定中配置 Linux，並用 environment=linux 執行開發工具，或檢查 Android PATH 是否包含所需指令。</string>
+    <string name="terminal_diagnostics_signal">結束碼 %1$d 可能表示 %2$s，也可能由程式自行傳回。工具未偵測到逾時。請檢查外部停止、系統回收或指令本身的逾時。</string>
 </resources>

@@ -15,7 +15,6 @@ import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
-import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -225,7 +224,9 @@ internal class AgentLocalTools(
             if (!isToolEnabled(toolCall.name)) {
                 return@runCatching AgentModelClient.ToolResult(
                     content = errorResult("TOOL_DISABLED", "工具 ${toolCall.name} 已在工具列表中关闭，本次未执行"),
-                    sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
+                    sensitive = toolCall.name in DEVICE_SENSITIVE_READ_TOOL_NAMES ||
+                        toolCall.name in DEVICE_SENSITIVE_ACTION_TOOL_NAMES ||
+                        toolCall.name in AgentOpenVikingToolCatalog.names,
                 )
             }
             deviceToolPermissionError(toolCall.name)?.let { return@runCatching it }
@@ -354,12 +355,6 @@ internal class AgentLocalTools(
                     message = throwable.message ?: throwable.javaClass.simpleName,
                 ),
             )
-        }.let { result ->
-            if (result.sensitive || !AgentSensitiveToolPolicy.isSensitive(toolCall.name)) {
-                result
-            } else {
-                result.copy(sensitive = true)
-            }
         }
 
     private fun executeForegroundIntent(toolName: String, action: () -> JSONObject): JSONObject {

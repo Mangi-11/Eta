@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.screens.settings.CompactionModelSettingsScreen
 import io.github.mangi.eta.ui.screens.memory.OpenVikingSettingsScreen
 import android.Manifest
 import android.app.Activity
@@ -527,6 +528,9 @@ fun AgentAppRoot(
                     }
                     entry<AppRoute.Subagents>(swipeDismiss = activeSwipeDismiss) {
                         SubagentSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.CompactionModelSettings>(swipeDismiss = activeSwipeDismiss) {
+                        CompactionModelSettingsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.ConversationTitleSettings>(swipeDismiss = activeSwipeDismiss) {
                         ConversationTitleSettingsScreen(onBack = ::popRoute)

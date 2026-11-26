@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 import org.json.JSONArray
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AnthropicEphemeralState
@@ -9,7 +10,8 @@ import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
 internal object SignedToolContext {
     fun hasPendingResponse(messages: JSONArray): Boolean =
         AnthropicEphemeralState.hasPendingToolResponse(messages) ||
-            GeminiEphemeralState.hasPendingToolResponse(messages)
+            GeminiEphemeralState.hasPendingToolResponse(messages) ||
+            ResponsesEphemeralState.hasPendingToolResponse(messages)
 
     fun compactionFailure(messages: JSONArray): AgentModelFailure =
         if (GeminiEphemeralState.hasPendingToolResponse(messages)) {
@@ -18,6 +20,9 @@ internal object SignedToolContext {
                 false,
                 "当前 Gemini 工具链尚未完成，提交工具结果前无法压缩带签名的上下文。",
             )
+        } else if (ResponsesEphemeralState.hasPendingToolResponse(messages)) {
+            AgentModelFailure("RESPONSES_CONTEXT_LOCKED", false,
+                "当前 Responses 工具链尚未完成，提交工具结果前无法压缩上下文。")
         } else {
             AgentModelFailure(
                 "ANTHROPIC_THINKING_CONTEXT_LOCKED",

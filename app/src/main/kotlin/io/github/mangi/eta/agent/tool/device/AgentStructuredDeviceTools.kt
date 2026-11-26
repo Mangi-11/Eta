@@ -75,7 +75,7 @@ internal class AgentStructuredDeviceTools(
         val canonical = PersonalSearchTools.canonical(name)
         return try {
             personalSearch.execute(canonical, args)?.let {
-                return sensitive(it.toString())
+                return toolResult(it.toString())
             }
             phoneApps.execute(canonical, args)?.let { native ->
                 if (
@@ -86,7 +86,7 @@ internal class AgentStructuredDeviceTools(
                         !PhoneOperation.boolean(args, "current_only", false)
                 ) {
                     personalSearch.execute(canonical, args, fallback = true)?.let { indexed ->
-                        return sensitive(
+                        return toolResult(
                             indexed
                                 .put("fallback_reason", native.optString("code"))
                                 .put("notice", "原始便签来源暂不可读，返回历史索引，不能据此确认最新状态")
@@ -94,16 +94,16 @@ internal class AgentStructuredDeviceTools(
                         )
                     }
                 }
-                return sensitive(native.toString())
+                return toolResult(native.toString())
             }
             personalContextTools.execute(canonical, args)
                 ?: privateDatabaseTools.execute(canonical, args)
                 ?: chatImages.execute(canonical, args)
                 ?: when (canonical) {
                     "get_flashlight" ->
-                        sensitive(FlashlightController.get(context).state().toString())
+                        toolResult(FlashlightController.get(context).state().toString())
                     "set_flashlight" ->
-                        sensitive(
+                        toolResult(
                             FlashlightController.get(context)
                                 .set(
                                     PhoneOperation.boolean(args, "enabled"),
@@ -111,15 +111,15 @@ internal class AgentStructuredDeviceTools(
                                 )
                                 .toString()
                         )
-                    "get_display_state" -> sensitive(displaySound.display().toString())
-                    "set_brightness" -> sensitive(displaySound.brightness(args).toString())
-                    "set_screen_timeout" -> sensitive(displaySound.timeout(args).toString())
-                    "get_sound_state" -> sensitive(displaySound.sound().toString())
-                    "set_do_not_disturb" -> sensitive(displaySound.dnd(args).toString())
+                    "get_display_state" -> toolResult(displaySound.display().toString())
+                    "set_brightness" -> toolResult(displaySound.brightness(args).toString())
+                    "set_screen_timeout" -> toolResult(displaySound.timeout(args).toString())
+                    "get_sound_state" -> toolResult(displaySound.sound().toString())
+                    "set_do_not_disturb" -> toolResult(displaySound.dnd(args).toString())
                     "get_device_state" -> {
                         val target = args.optString("target")
                         if (target in setOf("mobile_data", "night_light"))
-                            return sensitive(
+                            return toolResult(
                                 phoneApps
                                     .execute("get_$target", JSONObject())!!
                                     .put("tool", canonical)
@@ -130,7 +130,7 @@ internal class AgentStructuredDeviceTools(
                             if (target in setOf("wifi", "bluetooth"))
                                 stateMutations.readDeviceState(target)
                             else systemStates.read(target)
-                        sensitive(
+                        toolResult(
                             JSONObject()
                                 .put("ok", state != null)
                                 .put("target", target)
@@ -155,15 +155,15 @@ internal class AgentStructuredDeviceTools(
                     "top_storage_apps" -> text(topStorageApps(args))
                     "media_control" -> text(mediaControl(args))
                     "set_volume" -> text(stateMutations.setVolume(args))
-                    "get_setting" -> sensitive(getSetting(args))
-                    "wifi_credentials" -> sensitive(wifiCredentials(args))
-                    "recent_notifications" -> sensitive(recentNotifications(args))
-                    "read_sms_code" -> sensitive(readSmsCode(args))
-                    "get_logcat" -> sensitive(logcatQuery.execute(args).toString())
-                    "set_setting" -> sensitive(stateMutations.setSetting(args))
+                    "get_setting" -> toolResult(getSetting(args))
+                    "wifi_credentials" -> toolResult(wifiCredentials(args))
+                    "recent_notifications" -> toolResult(recentNotifications(args))
+                    "read_sms_code" -> toolResult(readSmsCode(args))
+                    "get_logcat" -> toolResult(logcatQuery.execute(args).toString())
+                    "set_setting" -> toolResult(stateMutations.setSetting(args))
                     "set_device_state" ->
                         if (args.optString("target") in setOf("mobile_data", "night_light"))
-                            sensitive(
+                            toolResult(
                                 phoneApps
                                     .execute(
                                         "set_${args.optString("target")}",
@@ -177,7 +177,7 @@ internal class AgentStructuredDeviceTools(
                     else -> null
                 }
         } catch (failure: PhoneOperationFailure) {
-            sensitive(PhoneOperation.failure(failure.code, failure.message ?: "参数无效").toString())
+            toolResult(PhoneOperation.failure(failure.code, failure.message ?: "参数无效").toString())
         }
     }
 
@@ -811,7 +811,7 @@ internal class AgentStructuredDeviceTools(
 
     private fun text(content: String) = AgentModelClient.ToolResult(content)
 
-    private fun sensitive(content: String) =
+    private fun toolResult(content: String) =
         AgentModelClient.ToolResult(content = content, sensitive = true)
 
     private data class ProcessUsage(val pid: Int, val rssKb: Long, val name: String)

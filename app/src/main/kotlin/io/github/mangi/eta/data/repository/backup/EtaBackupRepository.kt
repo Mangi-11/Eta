@@ -130,7 +130,8 @@ internal object EtaBackupRepository {
                     phase = "export_checkpoints"
                     writer.beginArray(EtaBackupJsonStreams.CHECKPOINTS)
                     exportRows({ dao.contextCheckpointRowsPage(EXPORT_PAGE_SIZE, it) }) { raw ->
-                        writer.record(ConversationContextCheckpointEntity.serializer(), dao.restoreCheckpoint(raw))
+                        writer.record(ConversationContextCheckpointEntity.serializer(),
+                            dao.restoreCheckpoint(raw.copy(runtimeStateJson = "")))
                     }
                     writer.endArray()
                     phase = "export_roleplay"

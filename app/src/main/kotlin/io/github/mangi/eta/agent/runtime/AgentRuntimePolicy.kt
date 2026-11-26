@@ -19,6 +19,7 @@ internal object AgentRuntimePolicy {
         val autoCompaction: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
         val subagentTools: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
         val virtualDisplay: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED),
+        val thinking: Boolean = true,
     )
 
     fun permissions(preferences: SharedPreferences?): Permissions =
@@ -33,6 +34,8 @@ internal object AgentRuntimePolicy {
             autoCompaction = preferences.allowed(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
             subagentTools = preferences.allowed(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
             virtualDisplay = preferences.allowed(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED),
+            thinking = runCatching { preferences?.getBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true) ?: true }
+                .getOrDefault(true),
         )
 
     fun constrain(

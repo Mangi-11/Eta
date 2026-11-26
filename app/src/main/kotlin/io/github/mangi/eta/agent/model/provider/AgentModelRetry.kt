@@ -45,7 +45,7 @@ internal class AgentModelRetry(
                 if (hostedToolStarted) throw AgentModelFailure(
                     classified.code, false, classified.message.orEmpty(), classified,
                 )
-                if (!classified.retryable) throw classified
+                if (classified.code == "CONTEXT_OVERFLOW" || !classified.retryable) throw classified
                 if (retries == MAX_RETRIES) {
                     throw AgentModelFailure(
                         classified.code, false,

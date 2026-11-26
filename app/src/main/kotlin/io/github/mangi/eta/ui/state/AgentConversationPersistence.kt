@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.state
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.AgentTokenEstimator
+import io.github.mangi.eta.agent.runtime.AgentConversationRuntimeState
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -39,8 +41,23 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
     ): AgentChatHomeUiState = mutex.withLock {
         val database = EtaDatabase.get(context)
         val state = database.withTransaction {
-            ConversationBranchRepository.create(database, sourceId, targetMessageId, branchId, title, now)
-            checkNotNull(AgentConversationStore.loadConversation(context, branchId))
+            ConversationBranchRepository.create(
+                database, sourceId, targetMessageId, branchId, title, now,
+                inheritRuntimeState = AgentConversationRuntimeState.Companion::inheritBranchBaseline,
+            )
+            val loaded = checkNotNull(AgentConversationStore.loadConversation(context, branchId))
+            val dao = database.conversationDao()
+            val runtime = AgentConversationRuntimeState.decode(dao.contextCheckpointRow(branchId)?.let { checkpoint ->
+                dao.restoreText("conversation_context_checkpoints", branchId, "runtime", checkpoint.runtimeStateJson)
+            })
+            runtime.tokenBaseline?.let { baseline ->
+                val updated = baseline.copy(
+                    messageCount = loaded.history.size,
+                    fingerprint = AgentTokenEstimator.fingerprint(loaded.history),
+                )
+                if (updated != baseline) dao.updateRuntimeState(branchId, runtime.copy(tokenBaseline = updated).encode())
+            }
+            loaded
         }
         val content = Content(state, title, now)
         saved = saved + (branchId to content)

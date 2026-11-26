@@ -1,5 +1,12 @@
 package io.github.mangi.eta.agent.subagent
 
+import android.app.Application
+import io.github.mangi.eta.agent.mcp.McpRunSnapshot
+import io.github.mangi.eta.agent.mcp.McpRunTool
+import io.github.mangi.eta.agent.memory.AgentMemoryContext
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
@@ -12,24 +19,160 @@ import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
+import io.github.mangi.eta.agent.runtime.AgentConversationRuntimeState
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.data.model.McpServerSetting
+import io.github.mangi.eta.data.model.McpToolDefinition
+import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.ReasoningEffort
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(application = Application::class, sdk = [36])
 class SubagentTest {
+    @Test
+    fun parentCancellationPreservesEarlierAndPartialChildSessionsAcrossProcessRestore() {
+        val key = UUID.randomUUID().toString()
+        val completed = executeSubagent(subagentExecutor(key, provider { response() }))
+            .getString("subagent_id")
+        val controller = AgentRunController()
+        val progress = mutableListOf<AgentEvent.SubagentProgress>()
+        var persisted = AgentConversationRuntimeState()
+        val interrupted = subagentExecutor(key,
+            provider { response(toolCall("read_file", id = "partial-read")) },
+            AgentModelClient.ToolExecutor {
+                controller.cancel()
+                controller.throwIfCancelled()
+                error("cancelled")
+            }, terminalTools = true, parentController = controller,
+            onProgress = progress::add, onSessionChanged = {
+                persisted = AgentConversationRuntimeState(subagents = SubagentSessionStore.export(key))
+            })
+        assertThrows(AgentRunCancelledException::class.java) {
+            executeSubagent(interrupted, SubagentProfile.TYPE_EXPLORE)
+        }
+        assertEquals(SubagentActivitySnapshot.STATUS_CANCELLED,
+            SubagentActivitySnapshot.decode(progress.last().snapshotJson)!!.status)
+        val snapshot = AgentConversationRuntimeState.decode(persisted.encode())
+        val partial = snapshot.subagents.single { it.subagentId != completed }
+        assertTrue(partial.history.any { it.toolCallId == "partial-read" && it.content.contains("TOOL_INTERRUPTED") })
+        assertEquals(1, partial.history.count { it.toolCallId == "partial-read" })
+        SubagentSessionStore.clearForTests()
+        SubagentSessionStore.restore(key, snapshot.subagents)
+        for (id in listOf(completed, partial.subagentId)) {
+            assertFalse(session(key, id).running.get())
+            val resumed = executeSubagent(subagentExecutor(key, provider { request ->
+                if (id == partial.subagentId) assertTrue(request.toolContents().any { it.contains("TOOL_INTERRUPTED") })
+                response()
+            }), type = null, resume = id)
+            assertEquals(id, resumed.getString("subagent_id"))
+        }
+    }
+
+    private val first = mcpTool("one", "Calendar", "findEvents")
+    private val sibling = mcpTool("one", "Calendar", "deleteEvent")
+    private val second = mcpTool("two", "Documents", "readDocument")
+    private val mcpSnapshot = McpRunSnapshot(listOf(first, sibling, second))
+
+    @Before
+    fun setUp() {
+        Prefs.initLocal(RuntimeEnvironment.getApplication())
+        Prefs.localAgentPreferences()!!.edit().clear().commit()
+    }
+
+    @After
+    fun tearDown() {
+        Prefs.localAgentPreferences()!!.edit().clear().commit()
+    }
+
+    @Test
+    fun unsupportedEffortIsNormalizedBeforeCallingTheProvider() {
+        val ranked = ModelReasoningCapabilities(supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH), canDisable = true)
+        val cases = listOf(
+            Triple(null, ReasoningEffort.HIGH, ReasoningEffort.DEFAULT),
+            Triple(ModelReasoningCapabilities(), ReasoningEffort.MAX, ReasoningEffort.DEFAULT),
+            Triple(ranked, ReasoningEffort.MAX, ReasoningEffort.HIGH),
+            Triple(ranked, ReasoningEffort.MEDIUM, ReasoningEffort.LOW),
+            Triple(ranked, ReasoningEffort.LOW, ReasoningEffort.LOW),
+            Triple(ranked, ReasoningEffort.OFF, ReasoningEffort.OFF),
+            Triple(ranked.copy(mandatory = true), ReasoningEffort.OFF, ReasoningEffort.DEFAULT),
+            Triple(ModelReasoningCapabilities(canDisable = true), ReasoningEffort.HIGH, ReasoningEffort.DEFAULT),
+        )
+        for ((capabilities, requested, expected) in cases) {
+            for (explicit in listOf(false, true)) {
+                var calls = 0
+                val executor = subagentExecutor(UUID.randomUUID().toString(),
+                    provider { request ->
+                        calls++
+                        assertEquals(expected, request.config.reasoningEffort)
+                        assertEquals(expected.enablesReasoning, request.config.thinkingEnabled)
+                        response()
+                    }, configTransform = { it.copy(reasoningCapabilities = capabilities,
+                        reasoningEffort = if (explicit) ReasoningEffort.DEFAULT else requested) })
+                executeSubagent(executor, effort = if (explicit) requested.wireValue else null)
+                assertEquals(1, calls)
+            }
+        }
+    }
+
+    @Test
+    fun unknownEffortFailsBeforeCreatingASessionOrLoadingConfig() {
+        val key = UUID.randomUUID().toString()
+        val executor = subagentExecutor(key, provider { error("must not launch") },
+            configTransform = { error("must not load config") })
+        for (effort in listOf("turbo", "", JSONObject.NULL, 3)) {
+            val args = JSONObject().put("prompt", "task").put("description", "invalid effort").put("reasoning_effort", effort)
+            val result = JSONObject(executor.execute(1, toolCall("subagent", args.toString())).content)
+            assertEquals("INVALID_ARGUMENTS", result.getString("code"))
+        }
+        assertTrue(SubagentSessionStore.export(key).isEmpty())
+    }
+
+    @Test
+    fun nonBlankResumeIgnoresTheTypeAndRetainsTheOriginalToolPermissions() {
+        val key = UUID.randomUUID().toString()
+        val original = executeSubagent(subagentExecutor(key, provider { response() }),
+            type = SubagentProfile.TYPE_EXPLORE).getString("subagent_id")
+        val executor = subagentExecutor(key, provider { request ->
+            assertFalse("terminal" in request.tools.toolNames())
+            response()
+        }, terminalTools = true)
+        val resumed = executeSubagent(executor, type = SubagentProfile.TYPE_CODER, tools = listOf("*"), resume = " $original ")
+        assertEquals(original, resumed.getString("subagent_id"))
+        assertEquals(SubagentProfile.TYPE_EXPLORE, resumed.getString("subagent_type"))
+        assertFalse(session(key, original).profile.isToolAllowed("terminal"))
+        assertEquals(1, SubagentSessionStore.export(key).size)
+        val missing = JSONObject(executor.execute(1, toolCall("subagent", JSONObject().put("prompt", "task")
+            .put("description", "missing").put("resume", "missing").put("subagent_type", "coder").toString())).content)
+        assertEquals("SUBAGENT_NOT_FOUND", missing.getString("code"))
+        assertEquals(1, SubagentSessionStore.export(key).size)
+        val fresh = executeSubagent(subagentExecutor(key, provider { response() }),
+            type = "coder", resume = "  ")
+        assertFalse(original == fresh.getString("subagent_id"))
+        assertEquals("coder", fresh.getString("subagent_type"))
+    }
+
     @Test
     fun builtinProfilesEnforceReadOnlyAndForbidRecursiveOrGuiTools() {
         val fullCatalog = AgentToolCatalog.build(
@@ -70,6 +213,47 @@ class SubagentTest {
         assertTrue("write_file" in coderTools)
         assertTrue("edit_file" in coderTools)
         assertTrue("terminal" in coderTools)
+    }
+
+    @Test
+    fun exploreIncludesInspectionSkillsMemoryAndDeviceReadsWithoutSideEffects() {
+        val allowed = setOf("read_file", "stat_file", "list_directory", "glob_files", "grep_files",
+            "skills_list", "skills_read", "skills_read_resource", "memory_get", "character_memory_get",
+            "get_current_context", "device_status", "inspect_app")
+        val denied = setOf("write_file", "edit_file", "terminal", "terminal_job", "terminal_daemon",
+            "subagent", "subagent_profile", "observe_screen", "tap", "browser_use", "memory_write",
+            "character_memory_write", "skills_install_from_github", "scheduled_tasks", "mcp_server_read")
+        val profiles = listOf(SubagentProfile.EXPLORE, SubagentProfile.PLAN,
+            SubagentProfile.resolve("explore", catalog = SubagentProfile.BUILTIN_PROFILES, customTools = listOf("*")))
+        for (profile in profiles) {
+            allowed.forEach { assertTrue("${profile.name}: $it", profile.isToolAllowed(it)) }
+            denied.forEach { assertFalse("${profile.name}: $it", profile.isToolAllowed(it)) }
+        }
+        val narrowed = SubagentProfile.resolve("explore", catalog = SubagentProfile.BUILTIN_PROFILES,
+            customTools = listOf("read_file", "terminal", "write_file"))
+        assertTrue(narrowed.isToolAllowed("read_file"))
+        assertFalse(narrowed.isToolAllowed("grep_files"))
+        assertFalse(narrowed.isToolAllowed("terminal"))
+        assertFalse(narrowed.isToolAllowed("write_file"))
+        val prompt = SubagentProfile.EXPLORE.buildSystemPrompt()
+        for (guidance in listOf("grep_files / glob_files", "同一轮", "max_lines=2000", "max_bytes=51200",
+            "environment=linux", "partial=true", "cursor", "GUI")) assertTrue(guidance, prompt.contains(guidance))
+        assertTrue(AgentSubagentToolCatalog.schema().toString().contains("no shell or GUI"))
+    }
+
+    @Test
+    fun exploreCatalogFilteringCopiesSchemasAndNeverMutatesTheParentCatalog() {
+        val catalog = AgentToolCatalog.build(terminalTools = true, browserTools = true, memoryTools = true,
+            deviceDirectTools = true, capabilities = AgentToolCapabilities(rootAvailable = true))
+        val before = catalog.toString()
+        val child = SubagentProfile.EXPLORE.filterTools(catalog)
+        assertTrue(child.length() > 0)
+        child.getJSONObject(0).getJSONObject("function").put("description", "child only")
+        assertEquals(before, catalog.toString())
+        val wildcard = SubagentProfile.resolve("custom-worker", catalog = emptyList(), customTools = listOf("*"))
+        assertTrue(wildcard.isToolAllowed("terminal"))
+        assertTrue(wildcard.isToolAllowed("write_file"))
+        SubagentProfile.FORBIDDEN_TOOLS.forEach { assertFalse(it, wildcard.isToolAllowed(it)) }
     }
 
     @Test
@@ -118,6 +302,7 @@ class SubagentTest {
             tempDir.deleteRecursively()
         }
     }
+
 
     @Test
     fun agentLoopExecutesMultipleSubagentCallsInParallelAndPreservesOrder() {
@@ -254,6 +439,173 @@ class SubagentTest {
     }
 
     @Test
+    fun toolRoundLimitReturnsDeterministicEvidenceAndResumeRetainsFindings() {
+        val key = UUID.randomUUID().toString()
+        var rounds = 0
+        var executed = 0
+        val executor = subagentExecutor(key, provider { request ->
+            assertEquals(ProviderRequestPurpose.CHAT, request.purpose)
+            assertTrue("read_file" in request.tools.toolNames())
+            rounds++
+            response(toolCall("read_file", """{"path":"file-$rounds.kt"}"""))
+        }, AgentModelClient.ToolExecutor {
+            AgentModelClient.ToolResult("file-${++executed}.kt:42 expected_revision=hash-$executed")
+        }, maxToolRounds = 3, terminalTools = true)
+        val result = executeSubagent(executor, SubagentProfile.TYPE_EXPLORE)
+        assertEquals(3, rounds)
+        assertEquals(3, executed)
+        assertTrue(result.getBoolean("incomplete"))
+        assertEquals("SUBAGENT_ROUND_LIMIT", result.getString("wrap_up_reason"))
+        for (index in 1..3) assertTrue(result.getString("summary").contains("file-$index.kt:42"))
+        assertFalse(session(key).running.get())
+        for (index in 1..3) assertTrue(session(key).history.any { it.content.contains("file-$index.kt:42") })
+        val resumed = subagentExecutor(key, provider { request ->
+            assertTrue(request.messages.toString().contains("expected_revision=hash-3"))
+            response()
+        })
+        executeSubagent(resumed, type = null, resume = result.getString("subagent_id"))
+    }
+
+    @Test
+    fun longChildRunsPreserveFullReadsOnSuccessAndRoundLimitResumeForEveryProfile() {
+        for (type in listOf(SubagentProfile.TYPE_EXPLORE, SubagentProfile.TYPE_CODER, SubagentProfile.TYPE_PLAN, "custom-worker")) {
+            for (limit in listOf(20, 21)) {
+                val key = UUID.randomUUID().toString()
+                var rounds = 0
+                val outputs = linkedMapOf<String, String>()
+                var prefix = emptyList<String>()
+                val childProvider = provider { request ->
+                    assertEquals(ProviderRequestPurpose.CHAT, request.purpose)
+                    assertFalse("conversation_history" in request.tools.toolNames())
+                    val current = (0 until request.messages.length()).map { request.messages.getJSONObject(it).toString() }
+                    assertEquals(prefix, current.take(prefix.size))
+                    prefix = current
+                    assertFalse(request.messages.toString().contains("older_tool_output_folded"))
+                    rounds++
+                    if (rounds <= 20) response(toolCall("read_file", JSONObject().put("path", "file-$rounds.kt").toString()))
+                    else response()
+                }
+                val executor = subagentExecutor(key, childProvider,
+                    AgentModelClient.ToolExecutor { call ->
+                        val path = JSONObject(call.argumentsJson).getString("path")
+                        val content = "HEAD-$path\n" + "code".repeat(5_000) + "\nTAIL-$path"
+                        outputs[path] = content
+                        AgentModelClient.ToolResult(JSONObject().put("ok", true).put("tool", "read_file")
+                            .put("path", path).put("revision", "r-$path").put("content", content).toString())
+                    }, maxToolRounds = limit, terminalTools = true,
+                    configTransform = { it.copy(contextWindow = 575_000) })
+                val result = executeSubagent(executor, type)
+                assertEquals(limit == 20, result.optBoolean("incomplete"))
+                assertEquals(20, outputs.size)
+                val stored = session(key).history.filter { it.role == "tool" }
+                assertEquals(20, stored.size)
+                stored.forEach { message ->
+                    val body = JSONObject(message.content)
+                    assertEquals(outputs[body.getString("path")], body.getString("content"))
+                }
+                val resumed = subagentExecutor(key, provider { request ->
+                    assertEquals(20, request.toolContents().size)
+                    request.toolContents().forEach { raw ->
+                        val body = JSONObject(raw)
+                        assertEquals(outputs[body.getString("path")], body.getString("content"))
+                    }
+                    response()
+                }, terminalTools = true, configTransform = { it.copy(contextWindow = 575_000) })
+                executeSubagent(resumed, type = null, resume = result.getString("subagent_id"))
+            }
+        }
+    }
+
+    @Test
+    fun subagentCompactionFailureWrapsUpWithoutAnotherModelCallAndKeepsFallbackOnResume() {
+        val key = UUID.randomUUID().toString()
+        var chats = 0
+        var summaries = 0
+        val compactionToolCounts = mutableListOf<Int>()
+        val failingProvider = object : AgentProviderClient {
+            override val id = "failing-summary"
+            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, true, true, true, true, false, false)
+            override fun complete(request: ProviderRequest, runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit): ProviderResponse {
+                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                    summaries++
+                    compactionToolCounts += request.tools.length()
+                    return ProviderResponse(JSONObject().put("role", "assistant").put("content", "partial").put("finish_reason", "length"))
+                }
+                assertTrue("read_file" in request.tools.toolNames())
+                chats++
+                onEvent(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 120_000)))
+                return response(toolCall("read_file", """{"path":"evidence.kt"}"""))
+            }
+        }
+        val executor = subagentExecutor(key, failingProvider, AgentModelClient.ToolExecutor {
+            AgentModelClient.ToolResult("evidence.kt:10\n" + "code\n".repeat(20_000) + "expected_revision=retained-hash")
+        }, terminalTools = true)
+        val result = executeSubagent(executor, SubagentProfile.TYPE_EXPLORE)
+        assertTrue(result.getBoolean("incomplete"))
+        assertEquals("CONTEXT_SUMMARY_INVALID", result.getString("wrap_up_reason"))
+        assertEquals(1, chats)
+        // 缓存复用路径收到 CONTEXT_SUMMARY_INVALID 后退回一次无工具的隔离摘要重试，失败后不再发起新的对话模型请求。
+        assertEquals(2, summaries)
+        assertTrue(compactionToolCounts.first() > 0)
+        assertEquals(0, compactionToolCounts.last())
+        assertTrue(result.getString("summary").contains("evidence.kt:10"))
+        assertTrue(result.getString("summary").contains("expected_revision=retained-hash"))
+        assertTrue(session(key).history.any { it.contextSummary })
+        assertFalse(session(key).running.get())
+        assertTrue(session(key).history.sumOf { it.content.length } < 30_000)
+        executeSubagent(subagentExecutor(key, provider { request ->
+            assertTrue(request.messages.toString().contains("retained-hash"))
+            assertTrue(request.messages.toString().contains("本地应急整理"))
+            assertFalse(request.messages.toString().contains("可调用 conversation_history"))
+            response()
+        }), type = null, resume = result.getString("subagent_id"))
+    }
+
+    @Test
+    fun successfulCheckpointPlusOnlyNewTranscriptIsStoredOnSuccessAndLaterFailure() {
+        for (failLater in listOf(false, true)) {
+            val key = UUID.randomUUID().toString()
+            val entry = SubagentSessionStore.create(key, SubagentProfile.EXPLORE)
+            SubagentSessionStore.complete(key, entry.subagentId, listOf(
+                AgentModelClient.ConversationMessage("user", "old task"),
+                AgentModelClient.ConversationMessage("assistant", "OLD_UNCOMPRESSED_BODY".repeat(5_000)),
+            ))
+            var rounds = 0
+            val checkpointProvider = object : AgentProviderClient {
+                override val id = "checkpoint-test"
+                override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, true, true, true, true, false, false)
+                override fun complete(request: ProviderRequest, runController: AgentRunController,
+                    onEvent: (ProviderEvent) -> Unit): ProviderResponse {
+                    if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                        return ProviderResponse(JSONObject().put("role", "assistant").put("content", "OLD_SUMMARY").put("finish_reason", "stop"))
+                    }
+                    assertTrue("read_file" in request.tools.toolNames())
+                    rounds++
+                    if (rounds == 1) onEvent(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 120_000)))
+                    if (rounds <= 2) return response(toolCall("read_file", id = "read-$rounds"))
+                    if (failLater) throw AgentModelFailure("MODEL_TIMEOUT", false, "fixture")
+                    return response()
+                }
+            }
+            val executor = subagentExecutor(key, checkpointProvider,
+                AgentModelClient.ToolExecutor { call -> AgentModelClient.ToolResult("evidence-${call.id}") }, terminalTools = true)
+            val args = JSONObject().put("prompt", "continue").put("description", "checkpoint regression").put("resume", entry.subagentId)
+            val result = JSONObject(executor.execute(1, toolCall("subagent", args.toString())).content)
+            assertEquals(!failLater, result.getBoolean("ok"))
+            assertTrue(entry.history.any { it.contextSummary && it.content.contains("OLD_SUMMARY") })
+            assertFalse(entry.history.any { it.content.contains("OLD_UNCOMPRESSED_BODY") })
+            assertEquals(listOf("evidence-read-1", "evidence-read-2"), entry.history.filter { it.role == "tool" }.map { it.content })
+            assertFalse(entry.running.get())
+            executeSubagent(subagentExecutor(key, provider { request ->
+                assertFalse(request.messages.toString().contains("OLD_UNCOMPRESSED_BODY"))
+                assertTrue(request.messages.toString().contains("OLD_SUMMARY"))
+                response()
+            }), type = null, resume = entry.subagentId)
+        }
+    }
+
+    @Test
     fun subagentProgressEventRoundTripsThroughRuntimeWire() {
         val snapshot = SubagentActivitySnapshot(
             subagentId = "sub_1",
@@ -286,6 +638,98 @@ class SubagentTest {
         assertEquals(event, decoded)
         assertEquals(snapshot, SubagentActivitySnapshot.decode(decoded?.snapshotJson))
     }
+
+    private fun subagentExecutor(
+        conversationKey: String,
+        provider: AgentProviderClient,
+        baseToolExecutor: AgentModelClient.ToolExecutor = AgentModelClient.ToolExecutor { call ->
+            error("Unexpected base tool call: ${call.name}")
+        },
+        maxToolRounds: Int = 48,
+        terminalTools: Boolean = false,
+        parentController: AgentRunController = AgentRunController(),
+        onProgress: (AgentEvent.SubagentProgress) -> Unit = {},
+        onSessionChanged: () -> Unit = {},
+        configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },
+    ) = SubagentExecutor(
+        conversationKey = conversationKey,
+        parentController = parentController,
+        configProvider = {
+            AgentModelClient.ModelConfig(
+                baseUrl = "https://example.invalid/v1",
+                apiKey = "fixture",
+                model = "fixture",
+                systemPrompt = "fixed",
+                contextWindow = 128_000,
+                terminalTools = terminalTools,
+                browserTools = false,
+            ).let(configTransform)
+        },
+        capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+        baseToolExecutor = baseToolExecutor,
+        skillContext = SkillContext.EMPTY,
+        memoryContext = AgentMemoryContext.DISABLED,
+        mcpTools = JSONArray().also(mcpSnapshot::appendModelTools),
+        executionContext = null,
+        onProgress = onProgress,
+        providerFor = { provider },
+        maxToolRounds = maxToolRounds,
+        onSessionChanged = onSessionChanged,
+    )
+
+    private fun executeSubagent(
+        executor: SubagentExecutor,
+        type: String? = "custom-worker",
+        tools: List<String>? = null,
+        resume: String? = null,
+        effort: String? = null,
+    ): JSONObject {
+        val args = JSONObject().put("prompt", "use MCP").put("description", "MCP regression")
+        if (type != null) args.put("subagent_type", type)
+        if (tools != null) args.put("tools", JSONArray(tools))
+        if (resume != null) args.put("resume", resume)
+        if (effort != null) args.put("reasoning_effort", effort)
+        val result = JSONObject(executor.execute(1, toolCall("subagent", args.toString())).content)
+        assertTrue(result.toString(), result.optBoolean("ok"))
+        return result
+    }
+
+    private fun session(key: String, id: String = "sub_1"): SubagentSessionStore.Entry =
+        checkNotNull(SubagentSessionStore.get(key, id))
+
+    private fun mcpTool(server: String, label: String, name: String) = McpRunTool(
+        "mcp_${server}_${name}_12345678",
+        McpServerSetting(server, label, "https://example.invalid/mcp"),
+        McpToolDefinition(name, description = "Tool $name", inputSchemaJson = """{"type":"object"}"""),
+        null,
+    )
+
+    private fun toolCall(name: String, args: String = "{}", id: String = UUID.randomUUID().toString()) =
+        AgentModelClient.ToolCall(id, name, args)
+
+    private fun response(vararg calls: AgentModelClient.ToolCall) = ProviderResponse(JSONObject()
+        .put("role", "assistant").put("content", if (calls.isEmpty()) "done" else "")
+        .put("finish_reason", if (calls.isEmpty()) "stop" else "tool_calls")
+        .also { message ->
+            if (calls.isNotEmpty()) message.put("tool_calls", JSONArray(calls.map { call ->
+                JSONObject().put("id", call.id).put("type", "function")
+                    .put("function", JSONObject().put("name", call.name).put("arguments", call.argumentsJson))
+            }))
+        })
+
+    private fun provider(block: (ProviderRequest) -> ProviderResponse) = object : AgentProviderClient {
+        override val id = "subagent-mcp-fixture"
+        override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, true, true, true, true, false, false)
+        override fun complete(
+            request: ProviderRequest,
+            runController: AgentRunController,
+            onEvent: (ProviderEvent) -> Unit,
+        ) = block(request)
+    }
+
+
+    private fun ProviderRequest.toolContents() = (0 until messages.length()).map(messages::getJSONObject)
+        .filter { it.optString("role") == "tool" }.map { it.getString("content") }
 
     @Test
     fun subagentUsageSnapshotRoundTripsInsideActivitySnapshot() {

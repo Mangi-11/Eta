@@ -79,6 +79,14 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             .build()
 
         val requestJson = buildRequestJson(config, request.messages, request.effectiveTools, request.purpose).apply {
+            request.outputLimit?.let { limit ->
+                val modern = config.providerSourceType == ProviderSourceTypes.OPENAI ||
+                    config.baseUrl.contains("api.openai.com") ||
+                    has("max_completion_tokens") && !has("max_tokens")
+                val field = if (modern) "max_completion_tokens" else "max_tokens"
+                remove(if (modern) "max_tokens" else "max_completion_tokens")
+                put(field, limit.coerceIn(1, 16_384))
+            }
             if (request.purpose == ProviderRequestPurpose.COMPACTION) {
                 if (optJSONArray("tools")?.length()?.let { it > 0 } == true) {
                     put("tool_choice", "none")

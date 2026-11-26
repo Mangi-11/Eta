@@ -1,7 +1,11 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentContextTokenBaseline
+import io.github.mangi.eta.agent.model.AgentTokenEstimator
+import io.github.mangi.eta.agent.model.AgentUserWireReplay
 import io.github.mangi.eta.agent.model.AgentRequestContext
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.runtime.FrozenPrefixState
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
@@ -128,6 +132,10 @@ internal object AgentModelClient {
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
+        frozenPrefix: FrozenPrefixState? = null,
+        onFrozenPrefix: (FrozenPrefixState) -> Unit = {},
+        maxToolRounds: Int? = null,
+        initialTokenBaseline: AgentContextTokenBaseline? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
         requestContext: AgentRequestContext? = null,
@@ -139,6 +147,19 @@ internal object AgentModelClient {
     ): ModelResponse.Text {
         config.validate()
         val initialCapabilities = capabilitiesProvider()
+        val freezePrefix = roleplayContext == null && !rewriteReply
+        var epoch = FrozenPrefixState.Epoch(
+            modelKey = "${config.providerId}:${AgentTokenEstimator.modelKey(config)}",
+            configurationRevision = prefixRevision(config, memoryContext.enabled, openVikingEnabled,
+                openVikingToolNames, additionalTools, extraSystemContext),
+            compactionEpoch = history.lastOrNull { it.contextSummary }?.compactionEpochId.orEmpty(),
+        )
+        val restored = frozenPrefix?.takeIf {
+            freezePrefix && history.isNotEmpty() && it.epoch == epoch &&
+                it.capabilities.rootAvailable == initialCapabilities.rootAvailable
+        }
+        val restoredTools = restored?.let { runCatching { JSONArray(it.publishedToolsJson) }.getOrNull() }
+        val restoredSystem = restored?.let { runCatching { JSONArray(it.prompt.systemMessagesJson) }.getOrNull() }
         fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
             if (rewriteReply) return JSONArray()
             val tools = AgentToolCatalog.build(
@@ -161,7 +182,7 @@ internal object AgentModelClient {
             }
             return toolFilter?.invoke(tools) ?: tools
         }
-        val tools = toolsFor(initialCapabilities)
+        val tools = restoredTools ?: toolsFor(initialCapabilities)
         val useOpenVikingPrompt = openVikingEnabled && roleplayContext == null && !rewriteReply
         val activeOpenVikingTools = toolNames(tools).intersect(AgentOpenVikingToolCatalog.names)
         var openVikingPrompt = openVikingPrewarm?.takeIf { useOpenVikingPrompt }?.invoke(activeOpenVikingTools)
@@ -170,21 +191,24 @@ internal object AgentModelClient {
             config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
             extraSystemContext, useOpenVikingPrompt, activeOpenVikingTools, openVikingPrompt,
         )
-        val messages = AgentPromptBuilder.buildInitialMessages(
-            config,
-            prompt,
-            images,
-            history,
-            skillContext,
-            memoryContext,
-            rootAvailable = initialCapabilities.rootAvailable,
-            roleplayContext = roleplayContext,
-            executionContext = executionContext,
-            extraSystemContext = extraSystemContext,
-            openVikingEnabled = useOpenVikingPrompt,
-            openVikingTools = activeOpenVikingTools,
-            openVikingPrompt = openVikingPrompt,
-        )
+        // OpenViking's pinned persona stays in its encrypted epoch cache. Persist only
+        // the local system prefix and reattach the remote suffix at request time.
+        val freshSystem = systemMessages(initialCapabilities.rootAvailable)
+        val initialSystem = if (restoredSystem != null) {
+            JSONArray(restoredSystem.toString()).apply {
+                if (useOpenVikingPrompt) put(freshSystem.getJSONObject(freshSystem.length() - 1))
+            }
+        } else freshSystem
+        var systemCount = initialSystem.length()
+        val messages = initialSystem
+        val replayScope = AgentUserWireReplay.Scope(sessionId, epoch)
+        history.forEach { item ->
+            runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let { message ->
+                if (freezePrefix) AgentUserWireReplay.restore(replayScope, item, message)
+                messages.put(message)
+            }
+        }
+        messages.put(AgentConversationCodec.userMessage(prompt, images))
         if (rewriteReply) {
             messages.put(messages.length() - 1, AgentConversationCodec.userTextMessage(
                 "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
@@ -200,10 +224,30 @@ internal object AgentModelClient {
         }
         if (compactOnly) messages.remove(messages.length() - 1)
         val transcript = JSONArray()
-        val systemCount = systemMessages(initialCapabilities.rootAvailable).length()
+        var lastSavedPrefix = restored
+        fun publishPrefix(capabilities: AgentToolCapabilities, tools: JSONArray) {
+            if (!freezePrefix) return
+            val localCount = systemCount - if (useOpenVikingPrompt) 1 else 0
+            val localSystem = JSONArray((0 until localCount).map(messages::getJSONObject))
+            val next = FrozenPrefixState(epoch, capabilities,
+                FrozenPrefixState.Prompt(localSystem.toString()), tools.toString())
+            if (next != lastSavedPrefix) {
+                onFrozenPrefix(next)
+                lastSavedPrefix = next
+            }
+        }
+
         fun refreshSystemMessages(rootAvailable: Boolean) {
             val system = systemMessages(rootAvailable)
-            for (index in 0 until systemCount) messages.put(index, system.getJSONObject(index))
+            if (system.length() == systemCount) {
+                for (index in 0 until systemCount) messages.put(index, system.getJSONObject(index))
+                return
+            }
+            val history = (systemCount until messages.length()).map(messages::getJSONObject)
+            while (messages.length() > 0) messages.remove(messages.length() - 1)
+            for (index in 0 until system.length()) messages.put(system.getJSONObject(index))
+            history.forEach(messages::put)
+            systemCount = system.length()
         }
         onEvent(
             AgentEvent.RunStarted(
@@ -217,12 +261,14 @@ internal object AgentModelClient {
         // Root 授权真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
         var promptRootAvailable = initialCapabilities.rootAvailable
         var publishedTools = tools
+        publishPrefix(initialCapabilities, publishedTools)
         fun toolsForRound(): JSONArray {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
                 refreshSystemMessages(capabilities.rootAvailable)
                 promptRootAvailable = capabilities.rootAvailable
                 publishedTools = toolsFor(capabilities)
+                publishPrefix(capabilities, publishedTools)
                 return publishedTools
             }
             val published = toolNames(publishedTools)
@@ -231,6 +277,7 @@ internal object AgentModelClient {
             }
             if (added.isNotEmpty()) {
                 publishedTools = JSONArray(publishedTools.toString()).also { merged -> added.forEach(merged::put) }
+                publishPrefix(capabilities, publishedTools)
             }
             return publishedTools
         }
@@ -263,17 +310,22 @@ internal object AgentModelClient {
             traceFormatter = traceFormatter,
             onEvent = { event ->
                 onEvent(event)
-                if (useOpenVikingPrompt && event is AgentEvent.ContextCompaction &&
+                if (event is AgentEvent.ContextCompaction &&
                     event.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED
                 ) {
-                    val updated = openVikingPromptAfterCompaction?.invoke()
-                    if (updated != null && updated != openVikingPrompt) {
-                        openVikingPrompt = updated
-                        refreshSystemMessages(promptRootAvailable)
+                    epoch = epoch.copy(compactionEpoch = event.operationId)
+                    if (useOpenVikingPrompt) {
+                        openVikingPromptAfterCompaction?.invoke()?.let { openVikingPrompt = it }
                     }
+                    // Rebuild the stable inputs only when the context epoch changes.
+                    refreshSystemMessages(promptRootAvailable)
+                    publishPrefix(capabilitiesProvider(), publishedTools)
                 }
             },
             requestContext = requestContext,
+            maxToolRounds = maxToolRounds,
+            systemCountProvider = { systemCount },
+            initialTokenBaseline = initialTokenBaseline,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
             initialSupplementIndex = initialSupplementIndex,
@@ -282,6 +334,10 @@ internal object AgentModelClient {
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()
         } catch (throwable: Throwable) {
+            if (!rewriteReply && !compactOnly) {
+                runCatching { loop.checkpointContext() }.exceptionOrNull()?.takeIf { it !== throwable }
+                    ?.let(throwable::addSuppressed)
+            }
             throw AgentModelExecutionException(
                 cause = throwable,
                 contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
@@ -289,10 +345,10 @@ internal object AgentModelClient {
                 transcript = AgentToolBatchRecovery.completeInterrupted(AgentConversationCodec.transcript(
                     transcript,
                     0,
-                    loop.sensitiveToolCallIdsSnapshot(),
                 )),
             )
         }
+        if (freezePrefix) AgentUserWireReplay.remember(AgentUserWireReplay.Scope(sessionId, epoch), messages, systemCount)
         return ModelResponse.Text(
             content = result.content,
             contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
@@ -300,9 +356,25 @@ internal object AgentModelClient {
             transcript = AgentConversationCodec.transcript(
                 transcript,
                 0,
-                result.sensitiveToolCallIds,
             ),
         )
+    }
+
+    private fun prefixRevision(
+        config: ModelConfig,
+        memoryEnabled: Boolean,
+        openVikingEnabled: Boolean,
+        openVikingTools: Set<String>,
+        additionalTools: JSONArray,
+        extraSystemContext: String,
+    ): String {
+        val data = JSONArray(listOf(1, config.systemPrompt, config.terminalTools, config.browserTools,
+            config.deviceDirectTools, config.deviceSensitiveReadTools, config.deviceSensitiveActionTools,
+            config.subagentTools, config.usesHostedWebSearch, config.hostedWebSearchToolName,
+            memoryEnabled, openVikingEnabled, openVikingTools.sorted().joinToString(","),
+            Prefs.disabledTools().sorted().joinToString(","), additionalTools.toString(), extraSystemContext))
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     private fun toolName(tool: JSONObject): String? = tool.optJSONObject("function")?.optString("name")
@@ -460,10 +532,7 @@ internal object AgentModelClient {
     data class ToolResult(
         val content: String,
         val images: List<ModelImage> = emptyList(),
-        /**
-         * 敏感结果仍会供当前 Agent loop 使用，但工具参数与原始结果不会进入持久会话。
-         * 最终 assistant 自己组织的答复不受此标记影响。
-         */
+        /** Sensitivity metadata for callers and display. Durable replay preserves tool text. */
         val sensitive: Boolean = false,
         val command: String? = null,
     )

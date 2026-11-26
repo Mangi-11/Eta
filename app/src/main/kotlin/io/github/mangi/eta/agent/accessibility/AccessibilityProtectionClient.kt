@@ -98,10 +98,12 @@ internal object AccessibilityProtectionClient {
             .putExtra(AccessibilityProtectionProtocol.EXTRA_ENABLED, enabled)
         val resultReceiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context, intent: Intent?) {
-                val actualEnabled = getResultExtras(false)?.getBoolean(
-                    AccessibilityProtectionProtocol.EXTRA_ENABLED,
-                    isEnabled(context),
-                ) ?: isEnabled(context)
+                val extras = getResultExtras(false)
+                val actualEnabled = if (extras?.containsKey(AccessibilityProtectionProtocol.EXTRA_ENABLED) == true) {
+                    extras.getBoolean(AccessibilityProtectionProtocol.EXTRA_ENABLED)
+                } else {
+                    isEnabled(context)
+                }
                 onResult(
                     ControlResult(
                         status = resultCode.toControlStatus(),

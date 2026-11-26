@@ -51,7 +51,13 @@ internal object VertexGenerateContentProvider : AgentProviderClient {
         )
         val payload = VertexGenerateContentRequest.build(
             config, request.messages, request.effectiveTools, request.purpose, request.toolResultImages,
-        ).toString()
+        ).also { body ->
+            request.outputLimit?.let { limit ->
+                val generation = body.optJSONObject("generationConfig") ?: org.json.JSONObject()
+                generation.put("maxOutputTokens", limit.coerceIn(1, 16_384))
+                body.put("generationConfig", generation)
+            }
+        }.toString()
         val httpRequest = Request.Builder()
             .url(url)
             .headers(headers)

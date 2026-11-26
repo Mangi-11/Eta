@@ -49,7 +49,8 @@ internal object ProotCommandBuilder {
             "unset LD_PRELOAD; " + args.joinToString(" ", transform = ::shellQuote)
     }
     internal fun permittedSharedSource(path: String, publicStorageGranted: Boolean): Boolean {
-        val canonical = File(path).canonicalPath
+        // Resolve dot segments and symlinks before comparing Android storage roots.
+        val canonical = File(path).canonicalPath.replace('\\', '/').replace(Regex("^[A-Za-z]:"), "")
         val publicPath = canonical == "/sdcard" || canonical.startsWith("/sdcard/") ||
             canonical == "/storage" || canonical.startsWith("/storage/") ||
             canonical == "/mnt/media_rw" || canonical.startsWith("/mnt/media_rw/") ||

@@ -39,7 +39,7 @@ upstream files to check after a rebase. Paths in the hook table are relative to
 | `agent/runtime/AgentRuntimeRunExecutor.kt` | Create the per-run memory adapter, connect tools and provider hooks, and finish capture only after a committed successful run. Keep roleplay and scheduled runs outside OpenViking. |
 | `agent/model/provider/AgentModelClient.kt`, `agent/model/catalog/AgentToolCatalog.kt`, `agent/model/AgentPromptBuilder.kt` | Select the allowed tools, suppress local memory when OpenViking is active, and attach the opening prompt suffix, including any pinned persona files. |
 | `agent/model/AgentLoop.kt`, `agent/runtime/ipc/AgentRuntimeWire.kt` | Project remote context before provider calls and forward original text from consumed user steering with its stable message ID. |
-| `agent/model/AssistantScreenContextProjection.kt`, `agent/model/AgentSensitiveToolPolicy.kt`, `agent/model/provider/openai/OpenAiRequestMessages.kt` | Project remote memory only onto the wire, keep tool data in the upstream sensitive transcript policy, and remove the local epoch field from OpenAI requests. |
+| `agent/model/AssistantScreenContextProjection.kt`, `agent/model/provider/openai/OpenAiRequestMessages.kt` | Project remote memory only onto the wire and remove the local epoch field from OpenAI requests. |
 | `agent/model/AgentContextCompactor.kt`, `agent/model/AgentContextSession.kt`, `agent/model/AgentConversationCodec.kt`, `agent/runtime/AgentContinuationBuilder.kt` | Preserve the committed compaction epoch across snapshots and continuations. Strip remote sidecars from summary inputs and retain their budget information for the surviving turns. |
 | `agent/tool/AgentLocalTools.kt`, `agent/tool/AgentToolRequirements.kt`, `agent/subagent/SubagentExecutor.kt`, `agent/subagent/SubagentProfile.kt` | Dispatch the gated memory tools, prevent writes from subagents, and leave their allowed OpenViking reads subject to profile permissions. |
 | `agent/model/format/AgentPersonalResultFormatter.kt`, `agent/model/format/AgentTraceFormatter.kt`, `agent/overlay/AgentOverlayText.kt`, `ui/components/ToolIcons.kt`, `ui/state/AgentToolsCatalogUi.kt` | Render localized labels, tool summaries and icons without exposing raw remote content in traces. |
@@ -83,7 +83,75 @@ New test code is under `agent/memory/openviking/`, `agent/model/catalog/`,
 
 ## Phase 2 · Compaction and tool runtime
 
-Hook list pending the Phase 2 port.
+### Fork-owned code
+
+- `data/repository/AgentFeaturePreferences.kt` stores the optional provider/model
+  reference in the existing fork preferences format. The default follows the
+  conversation model. `agent/runtime/ConversationRuntimeConfigResolver.kt` resolves
+  the reference and the conversation model, reasoning effort and runtime permissions.
+- `agent/model/AgentTokenEstimator.kt`, `AgentToolOutputFolder.kt`,
+  `AgentReadRepeatGuard.kt` and `AgentUserWireReplay.kt` own token budgets, pressure
+  folding, repeated-read detection and bounded, in-memory attachment replay.
+- `agent/model/provider/ModelFeatureCompletion.kt` and `ModelFeatureJson.kt` own
+  bounded tool-free auxiliary completion and response parsing.
+- `agent/runtime/AgentConversationRuntimeState.kt` owns provider prefix, token
+  baseline and resumable subagent state. `AgentRunToolActivityState.kt` tracks
+  unfinished calls for the checkpoint recorder.
+- `agent/terminal/TerminalCommandDiagnostics.kt` classifies command exit and
+  timeout results and adds localized recovery guidance.
+- `ui/screens/settings/CompactionModelSettingsScreen.kt` uses the v4 model picker
+  and scaffold with lifecycle-aware state and off-main preference I/O.
+
+### Upstream hook points
+
+| Files | Hook to verify after rebasing |
+| --- | --- |
+| `data/repository/ProviderRepository.kt` | Resolve only enabled text models for custom summaries. |
+| `agent/runtime/AgentRuntimePolicy.kt`, `ui/state/AgentAppState.kt` | Share model and permission resolution without losing the official thinking fallback, roleplay setup or default reasoning preference. Clear warm replay on conversation deletion. |
+| `agent/model/AgentContextCompactor.kt`, `AgentContextSession.kt`, `AgentContextSnapshot.kt`, `AgentContextSummarizer.kt`, `AgentPromptBuilder.kt` | Resolve custom models only when a prefix can be summarized. Preserve current model trigger budgets, closed tool exchanges and OpenViking epochs. Record calibrated baseline and apply cooldown after repeated no-progress attempts. |
+| `agent/model/AgentLoop.kt`, `AgentConversationCodec.kt`, `AssistantScreenContextProjection.kt`, `SignedToolContext.kt` | Keep stable content across retries, fold older tool bodies under pressure and reject repeated reads. Preserve complete signed tool exchanges, steering, generated image observations and image-free durable screenshot history. |
+| `agent/model/provider/AgentModelClient.kt`, `AgentModelFailure.kt`, `AgentModelRetry.kt`, `AgentProvider.kt` | Restore the frozen prefix by model/configuration/compaction epoch, scope wire replay to that epoch and advance on committed compaction. Keep pinned OpenViking data in its encrypted cache. |
+| `agent/model/provider/AnthropicMessagesProvider.kt`, `provider/openai/{OpenAiChatCompletionsProvider,OpenAiResponsesProvider,ResponsesEphemeralState}.kt`, `provider/gemini/{GeminiInteractionsProvider,GeminiInteractionsRequest,VertexGenerateContentProvider}.kt` | Apply summary output limits and context-overflow handling with each provider's own request and ephemeral state. |
+| `agent/memory/openviking/OpenVikingContextProjection.kt`, `agent/runtime/AgentRuntimeRunExecutor.kt`, `agent/runtime/archive/AgentRunCheckpointRecorder.kt` | Carry OpenViking sidecars through candidate projection. Checkpoint per-conversation state from the worker and finalize interrupted tool entries without altering the run routing. |
+| `data/repository/ConversationBranchBoundary.kt`, `ConversationBranchRepository.kt`, `ui/state/{AgentConversationPersistence,AgentConversationRevisionReducer,AgentConversationStore}.kt`, `data/repository/backup/EtaBackupRepository.kt` | Keep valid summary prefixes on retry and branch. Inherit only a matching token baseline through the branch callback. Keep local runtime metadata out of backups. |
+| `agent/terminal/files/{AgentFileOperations,FileToolBackend,FileToolDispatcher,FileToolSearch,FileToolTextReader,LocalFileToolBackend,ShellFileToolBackend}.kt`, `agent/model/catalog/AgentFileToolCatalog.kt` | Share the 50 KiB read and scan limit, preserve complete UTF-8 byte cursor advancement and splice exact edits without re-encoding adjacent bytes. |
+| `agent/accessibility/AccessibilityProtectionClient.kt`, `agent/terminal/{RootShellTerminalController,ShellProcessSupervisor}.kt`, `agent/tool/{AgentLocalTools,AgentToolCapabilities,AgentToolRequirements}.kt` | Keep capability probes short-lived, report terminal failures with actionable diagnostics and retain the official privilege gates. |
+| `agent/terminal/TerminalPrivateStorage.kt`, `agent/terminal/linux/ProotCommandBuilder.kt`, `agent/terminal/RootShellTerminalController.kt` | Normalize host separators for PRoot detection and canonical storage-grant checks. Accept host-absolute working directories for ordinary Android user file operations. |
+| `agent/browser/{AgentBrowserSession,BrowserDomScripts}.kt`, `agent/model/catalog/{AgentBrowserToolCatalog,AgentWebToolCatalog}.kt`, `agent/web/AgentWebTools.kt` | Require visible and hittable click targets and keep scrolling and web data handling bounded. |
+| `agent/subagent/{AgentSubagentToolCatalog,SubagentActivitySnapshot,SubagentExecutor,SubagentProfile,SubagentSessionStore}.kt` | Persist and resume child tool sessions with safe wrap-up. Retain IPC snapshot truncation, concurrent archive locking and read-only enforcement. |
+| `agent/tool/chat/{AgentImageTools,ChatImageSearchTools}.kt`, `agent/tool/device/AgentStructuredDeviceTools.kt`, `agent/tool/personal/{AgentColorOsMemoryTools,AgentPersonalContextTools,AgentPrivateDatabaseTools}.kt` | Keep live tool results stable in transcripts. Existing sensitivity flags still govern presentation where applicable. |
+| `ui/navigation/AppRoute.kt`, `ui/app/{AgentAppRoot,AgentAppShell}.kt`, `ui/screens/settings/SettingsScreen.kt` | Register the Compaction Model page and its native row beside Automatic Compaction. |
+| `app/src/main/res/values*/strings.xml` | Keep three-locale settings, compaction and terminal diagnostics in sync. |
+
+### Rebase checks
+
+- Keep the Room version at 31. Reuse the existing chunked `runtime_state_json`
+  field. The branch repository accepts an inheritance callback so it adds no
+  dependency on agent-side estimation or runtime serialization.
+- Check custom compaction, summary validity and anti-spin, token budgeting,
+  frozen prefix, repeat and parallel reads, and pressure folding together.
+  The old transcript-rewriting policy and its old test are removed.
+- Check file cursor splits and raw-byte edits, browser interaction guards,
+  terminal diagnostics, subagent resume, checkpoint and branch persistence, and
+  native settings navigation on the Windows build.
+
+### Updated upstream tests
+
+Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
+
+- `agent/browser/` · `BrowserDomScriptsTest.kt`
+- `agent/model/` · `AgentContextCompactionTest.kt`, `AgentContextRecoveryTest.kt`, `AgentConversationCodecTest.kt`, `AgentModelClientLoopTest.kt`, `AgentRoleplayRuntimeTest.kt`
+- `agent/model/catalog/` · `AgentOpenVikingToolCatalogTest.kt`
+- `agent/model/provider/` · `AnthropicMessagesProviderTest.kt`
+- `agent/model/provider/gemini/` · `GeminiInteractionsTest.kt`, `GeminiRuntimeIntegrationTest.kt`
+- `agent/subagent/` · `SubagentTest.kt`
+- `agent/terminal/` · `RootlessTerminalAccessTest.kt`, `TerminalPrivateStorageTest.kt`
+- `agent/terminal/files/` · `AgentFileOperationsTest.kt`, `FileToolSearchTest.kt`
+- `agent/web/` · `AgentWebToolsTest.kt`
+- `data/repository/` · `ConversationBranchBoundaryTest.kt`
+- `ui/app/` · `AppThemeAndScreensTest.kt`, `LocaleResourcesTest.kt`
+- `ui/navigation/` · `AppRouteSerializationTest.kt`
+- `ui/state/` · `AgentConversationBranchPersistenceTest.kt`, `AgentConversationPersistenceTest.kt`, `AgentConversationRevisionReducerTest.kt`, `AgentConversationStoreTest.kt`
 
 ## Phase 3 · Terminal background jobs and wakeup
 

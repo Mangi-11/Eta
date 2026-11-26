@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.subagent
 
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
+import io.github.mangi.eta.data.model.ReasoningEffort
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +35,7 @@ internal object AgentSubagentToolCatalog {
             append("or use one of the preset types below. When multiple independent subtasks can run in parallel, issue multiple `subagent` tool calls in the same turn — the runtime executes them concurrently.\n\n")
             append("Writing the prompt:\n")
             append("- A fresh subagent starts with zero conversation history. State the goal clearly and include any known file paths, time ranges, package names, or constraints.\n")
+            append("- For explore, provide search roots/globs; use grep_files/glob_files and batch independent read_file calls in one turn. It has read-only inspection, skills and memory tools, but no shell or GUI.\n")
             append("- Prefer resuming an existing subagent (pass its `resume` id) when continuing earlier work so it retains its prior context.\n")
             append("- For ad-hoc specialized roles (e.g. `bill-analyzer`, `log-auditor`, `schedule-checker`), pass the role name in `subagent_type` and optionally specify `role` or `tools` — it runs immediately as an ephemeral subagent.\n")
             append("- The subagent's output is only returned to you; summarize relevant findings for the user in your own reply.\n\n")
@@ -64,7 +66,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 48)
                     .put(
                         "description",
-                        "Preset type (\"explore\", \"coder\", \"plan\", or a saved custom profile) OR any ad-hoc kebab-case role name (e.g. \"bill-analyzer\", \"apk-inspector\") to spawn an ephemeral specialized subagent on the fly. Defaults to \"explore\" when omitted. Do not set when `resume` is provided.",
+                        "Preset type (\"explore\", \"coder\", \"plan\", or a saved custom profile) OR any ad-hoc kebab-case role name (e.g. \"bill-analyzer\", \"apk-inspector\") to spawn an ephemeral specialized subagent on the fly. Defaults to \"explore\" when omitted. Ignored when non-blank `resume` is provided; the existing profile and tools are retained.",
                     ),
             )
             .put(
@@ -95,8 +97,14 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 64)
                     .put(
                         "description",
-                        "Optional subagent_id from a previous `subagent` result in this conversation to continue its existing context.",
+                        "Optional subagent_id from a previous `subagent` result in this conversation to continue its existing context. A non-blank resume takes precedence over subagent_type, role, and tools.",
                     ),
+            )
+            .put(
+                "reasoning_effort",
+                JSONObject().put("type", "string")
+                    .put("enum", JSONArray(ReasoningEffort.entries.map { it.wireValue }))
+                    .put("description", "Optional reasoning level for this call. Unsupported levels are downgraded to a supported level or provider default; models without reasoning capabilities use provider default. Omit to use the configured subagent effort."),
             )
         val parameters = JSONObject()
             .put("type", "object")

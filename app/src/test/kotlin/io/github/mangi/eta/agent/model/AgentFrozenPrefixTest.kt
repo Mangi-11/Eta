@@ -1,0 +1,92 @@
+package io.github.mangi.eta.agent.model
+
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
+import io.github.mangi.eta.agent.runtime.AgentConversationRuntimeState
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.FrozenPrefixState
+import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentFrozenPrefixTest {
+    private val config = AgentModelClient.ModelConfig(
+        baseUrl = "https://example.invalid/v1", apiKey = "fixture", model = "fixture",
+        systemPrompt = "base system prompt", terminalTools = true, autoCompactionEnabled = false,
+    )
+    private val history = listOf(AgentModelClient.ConversationMessage("user", "earlier turn"))
+
+    @Test
+    fun storedPrefixReplaysByteForByteUntilConfigurationOrCompactionChanges() {
+        val first = run(config)
+        val runtime = AgentConversationRuntimeState(frozenPrefix = first.prefix)
+        val restored = checkNotNull(AgentConversationRuntimeState.decode(runtime.encode()).frozenPrefix)
+        assertEquals(first.prefix, restored)
+
+        val replayed = run(config, restored, history)
+        assertEquals(first.system, replayed.system)
+        assertEquals(first.tools, replayed.tools)
+
+        val changed = run(config.copy(systemPrompt = "changed configuration"), restored, history)
+        assertNotEquals(first.prefix.epoch, changed.prefix.epoch)
+        assertTrue(changed.system.contains("changed configuration"))
+
+        val afterCompaction = run(config, restored, history + AgentModelClient.ConversationMessage(
+            "assistant", "summary", contextSummary = true, compactionEpochId = "completed-compaction",
+        ))
+        assertEquals("completed-compaction", afterCompaction.prefix.epoch.compactionEpoch)
+    }
+
+    @Test
+    fun remotePersonaComesFromTheEncryptedCachePathOnEveryRunAndStaysOutOfRuntimeMetadata() {
+        val persona = OpenVikingOpening.SystemPrompt(soul = "private soul", identity = "private identity")
+        val first = run(config, persona = persona)
+        assertTrue(first.system.contains("private identity"))
+        assertTrue(first.system.contains("private soul"))
+        val state = AgentConversationRuntimeState(frozenPrefix = first.prefix)
+        assertFalse(state.encode().contains("private soul"))
+        assertFalse(state.encode().contains("private identity"))
+        val replayed = run(config, first.prefix, history, persona)
+        assertEquals(first.system, replayed.system)
+        assertEquals(first.tools, replayed.tools)
+    }
+
+    private data class Result(val system: String, val tools: String, val prefix: FrozenPrefixState)
+
+    private fun run(
+        config: AgentModelClient.ModelConfig,
+        frozen: FrozenPrefixState? = null,
+        history: List<AgentModelClient.ConversationMessage> = emptyList(),
+        persona: OpenVikingOpening.SystemPrompt? = null,
+    ): Result {
+        var published = frozen
+        lateinit var captured: ProviderRequest
+        val provider = object : AgentProviderClient {
+            override val id = "fixture"
+            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, true, true, true, true, false, false)
+            override fun complete(request: ProviderRequest, runController: AgentRunController, onEvent: (ProviderEvent) -> Unit): ProviderResponse {
+                captured = request.copy(messages = JSONArray(request.messages.toString()))
+                return ProviderResponse(JSONObject().put("content", "answer").put("finish_reason", "stop"))
+            }
+        }
+        AgentModelClient.complete(config, "current turn", { error("Unexpected tool") },
+            provider = provider, history = history, frozenPrefix = frozen, onFrozenPrefix = { published = it },
+            capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
+            openVikingEnabled = persona != null, openVikingPrewarm = persona?.let { prompt -> { _ -> prompt } },
+        )
+        val systems = (0 until captured.messages.length()).map(captured.messages::getJSONObject)
+            .filter { it.optString("role") == "system" }
+        return Result(JSONArray(systems).toString(), captured.tools.toString(), checkNotNull(published))
+    }
+}

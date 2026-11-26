@@ -74,6 +74,14 @@ internal object ProviderRepository {
             .sortedBy(ProviderSetting::sortOrder)
             .also { cachedProviders = it }
 
+    suspend fun compactionModel(providerId: String, modelId: String): Pair<ProviderSetting, Model>? {
+        val provider = providerById(providerId)?.takeIf { it.isEnabled } ?: return null
+        val model = provider.models.firstOrNull {
+            it.id == modelId && it.isEnabled && AgentFeaturePreferences.isTextModel(it)
+        } ?: return null
+        return provider to model
+    }
+
     suspend fun providerById(id: String): ProviderSetting? =
         dao().providerById(id)?.toDomain()
 

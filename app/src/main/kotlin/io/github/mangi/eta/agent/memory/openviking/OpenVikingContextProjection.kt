@@ -34,6 +34,8 @@ internal object OpenVikingContextProjection {
         if (message.optString("role") == "user" && frozen.isNotBlank()) message.put(KEY, frozen)
     }
 
+    fun hasContext(message: JSONObject): Boolean = message.optString(KEY).isNotBlank()
+
     /** Retained compaction candidates must budget the exact sidecar, without serializing it
      * into durable chat history. The runtime rebinds candidates after epoch advancement. */
     fun copy(source: JSONObject, target: JSONObject) {

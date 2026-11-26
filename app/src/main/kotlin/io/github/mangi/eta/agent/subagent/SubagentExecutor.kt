@@ -1,5 +1,13 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentContextSummarizer
+import io.github.mangi.eta.agent.model.AgentContextSnapshot
+import io.github.mangi.eta.agent.model.AgentContextCompactor
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
@@ -32,6 +40,9 @@ internal class SubagentExecutor(
     private val onProgress: (AgentEvent.SubagentProgress) -> Unit,
     private val nanoTime: () -> Long = System::nanoTime,
     private val openVikingToolNames: Set<String> = emptySet(),
+    private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
+    private val maxToolRounds: Int = 48,
+    private val onSessionChanged: () -> Unit = {},
 ) {
     fun execute(
         parentRound: Int,
@@ -52,16 +63,15 @@ internal class SubagentExecutor(
             return errorResult("INVALID_ARGUMENTS", "description 不能为空")
         }
 
+        val requestedEffort = if (args.has("reasoning_effort")) {
+            val value = args.opt("reasoning_effort") as? String
+            ReasoningEffort.fromWireValue(value)
+                ?: return errorResult("INVALID_ARGUMENTS", "reasoning_effort 必须是 off/default/minimal/low/medium/high/xhigh/max")
+        } else null
+
         val resumeId = args.optString("resume").trim()
         val requestedType = args.optString("subagent_type").trim().lowercase()
         val isResume = resumeId.isNotEmpty()
-
-        if (isResume && requestedType.isNotEmpty()) {
-            return errorResult(
-                "RESUME_WITH_TYPE_UNAVAILABLE",
-                "resume 续接已有 Subagent 时不得同时指定 subagent_type；请仅传递 resume 与 prompt。",
-            )
-        }
 
         val entry: SubagentSessionStore.Entry
         val priorHistory: List<AgentModelClient.ConversationMessage>
@@ -166,41 +176,40 @@ internal class SubagentExecutor(
             }
         }
 
+        val effort = resolvedConfig.reasoningCapabilities
+            ?.normalize(requestedEffort ?: resolvedConfig.effectiveReasoningEffort)
+            ?: ReasoningEffort.DEFAULT
         val subagentConfig = resolvedConfig.copy(
             systemPrompt = profile.buildSystemPrompt(),
             subagentTools = false,
             supportsSearchSuggestions = false,
+            reasoningEffort = effort,
+            thinkingEnabled = effort.enablesReasoning,
         )
 
-        return try {
-            val response = AgentModelClient.complete(
-                config = subagentConfig,
-                prompt = prompt,
-                toolExecutor = childToolExecutor,
-                history = priorHistory,
-                runController = childController,
-                skillContext = skillContext,
-                memoryContext = memoryContext,
-                openVikingToolNames = openVikingToolNames.intersect(AgentOpenVikingToolCatalog.reads),
-                additionalTools = profile.filterTools(mcpTools),
-                executionContext = executionContext,
-                capabilitiesProvider = capabilitiesProvider,
-                sessionId = "$conversationKey-$subagentId",
-                operationId = "${toolCall.id}-$subagentId",
-                toolFilter = profile::filterTools,
-                onEvent = { childEvent ->
-                    val force = tracker.onChildEvent(childEvent)
-                    publishSnapshot(force = force)
-                },
-            )
-            val updatedHistory = priorHistory +
-                AgentModelClient.buildUserHistoryMessage(prompt, emptyList()) +
-                response.transcript
-            SubagentSessionStore.complete(conversationKey, subagentId, updatedHistory)
-            tracker.markCompleted(response.content)
+        val initialHistory = priorHistory + AgentModelClient.buildUserHistoryMessage(prompt, emptyList())
+            .copy(messageId = "user-${toolCall.id}-$subagentId")
+        var latestCheckpoint: AgentContextSnapshot? = null
+        var latestTranscript = emptyList<AgentModelClient.ConversationMessage>()
+        var compactionFailure: String? = null
+        var childProvider: AgentProviderClient? = null
+        var sessionReleased = false
+        entry.history = initialHistory
+        fun storeHistory(history: List<AgentModelClient.ConversationMessage>) {
+            SubagentSessionStore.complete(conversationKey, subagentId, history)
+            sessionReleased = true
+            onSessionChanged()
+        }
+        fun retainedHistory(
+            transcript: List<AgentModelClient.ConversationMessage>,
+            checkpoint: AgentContextSnapshot? = latestCheckpoint,
+        ): List<AgentModelClient.ConversationMessage> = if (checkpoint == null) initialHistory + transcript else {
+            checkpoint.messages + transcript.drop(checkpoint.consumedTranscriptMessages ?: transcript.size)
+        }
+        fun completeResult(summary: String, wrapUpReason: String? = null): AgentModelClient.ToolResult {
+            tracker.markCompleted(summary)
             val terminalSnapshot = publishSnapshot(force = true)
-
-            AgentModelClient.ToolResult(
+            return AgentModelClient.ToolResult(
                 content = JSONObject()
                     .put("ok", true)
                     .put("subagent_id", subagentId)
@@ -209,29 +218,94 @@ internal class SubagentExecutor(
                     .put("model", modelLabel)
                     .put("status", SubagentActivitySnapshot.STATUS_COMPLETED)
                     .put("tool_calls", tracker.toolCount())
-                    .put("summary", response.content)
-                    .put(
-                        "resume_hint",
-                        "如需在此 Subagent 已有上下文基础上继续追问或深挖，可调用 subagent(resume=\"$subagentId\", prompt=\"...\", description=\"...\")。",
-                    )
+                    .put("summary", summary)
+                    .apply {
+                        if (wrapUpReason != null) put("incomplete", true).put("wrap_up_reason", wrapUpReason)
+                    }
+                    .put("resume_hint", "如需继续，可调用 subagent(resume=\"$subagentId\", prompt=\"...\", description=\"...\")。")
                     .toString(),
                 command = terminalSnapshot,
             )
-        } catch (throwable: Throwable) {
-            val partial = (throwable as? AgentModelExecutionException)?.let { ex ->
-                val partialHistory = priorHistory +
-                    AgentModelClient.buildUserHistoryMessage(prompt, emptyList()) +
-                    ex.transcript
-                SubagentSessionStore.complete(conversationKey, subagentId, partialHistory)
-                tracker.partialOutput()
-            } ?: run {
-                SubagentSessionStore.releaseRunning(conversationKey, subagentId)
-                tracker.partialOutput()
+        }
+        fun fallbackHistory(history: List<AgentModelClient.ConversationMessage>): List<AgentModelClient.ConversationMessage> {
+            val provider = childProvider ?: return history.map { it.copy(reasoningContent = "") }
+            val messages = JSONArray(history.map(AgentConversationCodec::toJsonObject))
+            return try {
+                AgentConversationCodec.transcript(AgentContextCompactor(subagentConfig,
+                    provider, childController, historyToolAvailable = false,
+                ).fallbackCompact(messages, 0), 0)
+            } catch (failure: AgentModelFailure) {
+                if (failure.code !in setOf("CONTEXT_NO_REDUCTION", "CONTEXT_NOT_COMPACTABLE")) throw failure
+                history.map { it.copy(reasoningContent = "") }
             }
+        }
 
+        return try {
+            onSessionChanged()
+            val provider = providerFor(subagentConfig)
+            childProvider = provider
+            val response = AgentModelClient.complete(
+                config = subagentConfig,
+                prompt = prompt,
+                provider = provider,
+                toolExecutor = childToolExecutor,
+                history = priorHistory,
+                runController = childController,
+                skillContext = skillContext,
+                memoryContext = memoryContext,
+                openVikingToolNames = openVikingToolNames.intersect(AgentOpenVikingToolCatalog.reads),
+                executionContext = executionContext,
+                capabilitiesProvider = capabilitiesProvider,
+                sessionId = "$conversationKey-$subagentId",
+                operationId = "${toolCall.id}-$subagentId",
+                toolFilter = profile::filterTools,
+                additionalTools = profile.filterTools(mcpTools),
+                maxToolRounds = maxToolRounds.coerceAtLeast(1),
+                initialTokenBaseline = entry.tokenBaseline,
+                onContextSnapshot = { checkpoint ->
+                    latestCheckpoint = checkpoint
+                    entry.tokenBaseline = checkpoint.tokenBaseline
+                    entry.history = retainedHistory(latestTranscript)
+                    onSessionChanged()
+                },
+                onTranscript = { transcript ->
+                    latestTranscript = transcript
+                    // Keep the compacted checkpoint plus only its unconsumed delta.
+                    // A failed later round must not restore priorHistory + full transcript.
+                    entry.history = retainedHistory(transcript)
+                    onSessionChanged()
+                },
+                onEvent = { childEvent ->
+                    if (childEvent is AgentEvent.ContextCompaction && childEvent.phase == "failed") {
+                        compactionFailure = childEvent.reasonCode.ifBlank { "CONTEXT_SUMMARY_FAILED" }
+                    }
+                    val force = tracker.onChildEvent(childEvent)
+                    publishSnapshot(force = force)
+                },
+            )
+            val retained = retainedHistory(response.transcript, response.contextSnapshot ?: latestCheckpoint)
+            val updatedHistory = if (compactionFailure != null) fallbackHistory(retained) else retained
+            storeHistory(updatedHistory)
+            completeResult(response.content)
+        } catch (throwable: Throwable) {
             val cancelled = parentController.isCancelled ||
                 childController.isCancelled ||
                 throwable is AgentRunCancelledException
+            val execution = throwable as? AgentModelExecutionException
+            val history = if (execution != null) retainedHistory(execution.transcript,
+                execution.contextSnapshot ?: latestCheckpoint) else retainedHistory(latestTranscript)
+            val code = ((execution?.cause ?: throwable) as? AgentModelFailure)?.code
+            val wrapUpReason = if (code == "SUBAGENT_ROUND_LIMIT") code else compactionFailure
+            val partial = if (cancelled) tracker.partialOutput() else AgentContextSummarizer.fallbackSummary(history)
+            if (!cancelled && wrapUpReason != null) {
+                // A round cap is not context pressure. Keep already-read code for
+                // resume; only a real compaction failure needs an emergency summary.
+                val retained = if (compactionFailure != null) fallbackHistory(history) else history
+                val protected = retained + AgentModelClient.ConversationMessage("assistant", partial)
+                storeHistory(protected)
+                return completeResult(partial, wrapUpReason)
+            }
+            storeHistory(history)
             val errorMessage = if (cancelled) {
                 AppStrings.get(R.string.subagent_status_stopped, "已停止")
             } else {
@@ -278,6 +352,7 @@ internal class SubagentExecutor(
                 command = terminalSnapshot,
             )
         } finally {
+            if (!sessionReleased) SubagentSessionStore.releaseRunning(conversationKey, subagentId)
             controllerBinding.close()
         }
     }

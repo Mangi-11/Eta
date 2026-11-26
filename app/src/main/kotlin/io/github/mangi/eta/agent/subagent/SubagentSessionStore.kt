@@ -1,5 +1,9 @@
 package io.github.mangi.eta.agent.subagent
 
+import kotlinx.serialization.Serializable
+import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentContextTokenBaseline
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -17,6 +21,16 @@ internal object SubagentSessionStore {
         val profile: SubagentProfile,
         @Volatile var history: List<AgentModelClient.ConversationMessage> = emptyList(),
         val running: AtomicBoolean = AtomicBoolean(false),
+    ) {
+        @Volatile var tokenBaseline: AgentContextTokenBaseline? = null
+    }
+
+    @Serializable
+    data class StoredSession(
+        val subagentId: String,
+        val profile: SubagentProfile,
+        val history: List<AgentModelClient.ConversationMessage>,
+        val tokenBaseline: AgentContextTokenBaseline? = null,
     )
 
     private class ConversationBucket {
@@ -51,10 +65,10 @@ internal object SubagentSessionStore {
         subagentId: String,
         updatedHistory: List<AgentModelClient.ConversationMessage>,
     ) {
-        val boundedHistory = boundHistory(updatedHistory)
         synchronized(lock) {
             val entry = buckets[conversationKey]?.entries?.get(subagentId) ?: return
-            entry.history = boundedHistory
+            val history = if (entry.tokenBaseline == null) boundHistory(updatedHistory) else updatedHistory
+            entry.history = AgentToolBatchRecovery.completeInterrupted(history)
             entry.running.set(false)
         }
     }
@@ -64,6 +78,30 @@ internal object SubagentSessionStore {
             buckets[conversationKey]?.entries?.get(subagentId)?.running?.set(false)
         }
     }
+
+    fun export(conversationKey: String): List<StoredSession> = synchronized(lock) {
+        buckets[conversationKey]?.entries?.values.orEmpty().map { entry ->
+            val safe = AgentConversationCodec.decodeTranscript(AgentConversationCodec.encodeTranscriptForStorage(entry.history))
+            StoredSession(entry.subagentId, entry.profile, AgentToolBatchRecovery.completeInterrupted(safe),
+                entry.tokenBaseline)
+        }
+    }
+
+    fun restore(conversationKey: String, sessions: List<StoredSession>) = synchronized(lock) {
+        val bucket = buckets.getOrPut(conversationKey) { ConversationBucket() }
+        sessions.forEach { stored ->
+            if (stored.subagentId !in bucket.entries) {
+                bucket.entries[stored.subagentId] = Entry(stored.subagentId, stored.profile,
+                    AgentToolBatchRecovery.completeInterrupted(stored.history)).also {
+                    it.tokenBaseline = stored.tokenBaseline
+                }
+            }
+            val sequence = stored.subagentId.removePrefix("sub_").toIntOrNull() ?: 0
+            bucket.sequence.set(maxOf(bucket.sequence.get(), sequence))
+        }
+    }
+
+    internal fun clearForTests() = synchronized(lock) { buckets.clear() }
 
     fun clearConversation(conversationKey: String) {
         if (conversationKey.isBlank()) return

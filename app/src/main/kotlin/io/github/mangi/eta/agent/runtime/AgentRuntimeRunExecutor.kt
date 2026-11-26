@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.agent.tool.AgentToolCapabilitiesCache
 import android.content.Context
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingMemoryRun
 import io.github.mangi.eta.R
@@ -101,6 +102,7 @@ internal class AgentRuntimeRunExecutor(
         var cancelled = false
         var checkpointRecorder: AgentRunCheckpointRecorder? = null
         val timing = AgentRunTiming(AndroidAgentLogger)
+        val capabilities = AgentToolCapabilitiesCache({ AgentToolCapabilities.capture(appContext) })
 
         var openViking: OpenVikingMemoryRun? = null
         val result = try {
@@ -161,6 +163,7 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
+            val runtimeState = AgentRunConversationState(appContext, conversationId, browserKey)
             val inputId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}"
             val remoteMemory = if (roleplayContext == null && supportsHistoryTool(request.operation)) {
                 OpenVikingMemoryRun.start(appContext, request, conversationId ?: browserKey, inputId, runController, memoryEnabled)
@@ -322,12 +325,13 @@ internal class AgentRuntimeRunExecutor(
                     }
                     AgentRuntimePolicy.constrain(rawSubagentConfig, currentPermissions())
                 },
-                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
+                capabilitiesProvider = capabilities,
                 baseToolExecutor = routingExecutor,
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 openVikingToolNames = remoteMemory?.toolNames.orEmpty(),
                 mcpTools = mcpTools,
+                onSessionChanged = runtimeState::saveSubagents,
                 executionContext = executor.terminalExecutionContext,
                 onProgress = { progressEvent ->
                     acceptEvent(
@@ -460,16 +464,20 @@ internal class AgentRuntimeRunExecutor(
                 roleplayContext = roleplayContext,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
+                frozenPrefix = runtimeState.restored?.frozenPrefix,
+                onFrozenPrefix = runtimeState::saveFrozenPrefix,
+                initialTokenBaseline = runtimeState.restored?.tokenBaseline,
                 onContextSnapshot = { snapshot ->
                     val committed = snapshot.copy(operationId = request.runId)
                     AgentRunCheckpointStore.saveContext(appContext, request.runId, committed)
                     session.updateContext(committed)
+                    runtimeState.saveTokenBaseline(snapshot.tokenBaseline)
                 },
                 onTranscript = { transcript ->
                     AgentRunCheckpointStore.saveTranscript(appContext, request.runId, transcript)
                     session.updateTranscript(transcript)
                 },
-                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
+                capabilitiesProvider = capabilities,
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
                 extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
@@ -565,6 +573,9 @@ internal class AgentRuntimeRunExecutor(
 
         if (cancelled && session.isTerminal) {
             openViking?.finish(false)
+            checkpointRecorder?.let { recorder ->
+                runCatching { recorder.seal(cancelled = true) }
+            }
             runCatching {
                 persistArtifacts(snapshotRequest(request), result, snapshotArchivedEvents(archivedEvents))
             }.onFailure { throwable ->
@@ -588,7 +599,7 @@ internal class AgentRuntimeRunExecutor(
                 request
             }
         val committed = session.complete(result) {
-            runCatching { checkpointRecorder?.seal() }
+            runCatching { checkpointRecorder?.seal(cancelled = cancelled) }
                 .onFailure { throwable ->
                     AndroidAgentLogger.error(
                         "Agent runtime checkpoint seal failed: type=${throwable.safeLogType()}"

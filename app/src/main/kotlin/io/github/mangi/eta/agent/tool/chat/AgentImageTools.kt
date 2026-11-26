@@ -25,7 +25,7 @@ internal class AgentImageTools(
         val sourceKind = when {
             source.startsWith("content://") -> ImageSourceKind.ContentUri
             source.startsWith("/") && !source.contains('\u0000') -> ImageSourceKind.File
-            else -> return sensitive(error("IMAGE_PATH_DENIED", "图片路径必须是绝对路径、file URI 或已授权的 content URI"))
+            else -> return toolResult(error("IMAGE_PATH_DENIED", "图片路径必须是绝对路径、file URI 或已授权的 content URI"))
         }
         val budget = imageBudgetProvider()
 
@@ -37,7 +37,7 @@ internal class AgentImageTools(
                     file = directFile,
                     source = "tool_read_image",
                     budget = budget,
-                ) ?: return sensitive(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
+                ) ?: return toolResult(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
                 return successResult(source, image)
             }
         }
@@ -46,33 +46,33 @@ internal class AgentImageTools(
         val temporaryFile = runCatching {
             File.createTempFile("eta-read-image-", ".img", cacheDir)
         }.getOrElse {
-            return sensitive(error("IMAGE_TEMPORARY_FILE_FAILED", "无法创建图片临时文件"))
+            return toolResult(error("IMAGE_TEMPORARY_FILE_FAILED", "无法创建图片临时文件"))
         }
         return try {
             val staged = copyAsApp(source, sourceKind, temporaryFile, cacheDir)
             if (!staged) {
                 if (!rootAvailable()) {
-                    return sensitive(error("IMAGE_ACCESS_DENIED", "Eta 无法读取此图片；请先通过文件选择器导入或授予读取权限"))
+                    return toolResult(error("IMAGE_ACCESS_DENIED", "Eta 无法读取此图片；请先通过文件选择器导入或授予读取权限"))
                 }
                 val copyAllowance = BoundedFileCopy.availableWriteAllowance(cacheDir)
                 if (copyAllowance != null && copyAllowance <= 0L) {
-                    return sensitive(error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片"))
+                    return toolResult(error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片"))
                 }
                 val copyResult = root.execute(
                     imageCopyCommand(source, sourceKind, temporaryFile, copyAllowance),
                     timeoutMillis = READ_TIMEOUT_MS,
                     maxOutputBytes = 8 * 1024,
                 )
-                if (!copyResult.ok) return sensitive(copyFailure(copyResult))
+                if (!copyResult.ok) return toolResult(copyFailure(copyResult))
             }
             val image = AgentImageCodec.fromToolFile(
                 file = temporaryFile,
                 source = "tool_read_image",
                 budget = budget,
-            ) ?: return sensitive(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
+            ) ?: return toolResult(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
             successResult(source, image)
         } catch (_: BoundedFileCopy.InsufficientStorageException) {
-            sensitive(error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片"))
+            toolResult(error("IMAGE_INSUFFICIENT_STORAGE", "设备可用存储空间不足，无法暂存图片"))
         } finally {
             temporaryFile.delete()
         }
@@ -81,7 +81,7 @@ internal class AgentImageTools(
     private fun successResult(
         source: String,
         image: AgentModelClient.ModelImage,
-    ): AgentModelClient.ToolResult = sensitive(
+    ): AgentModelClient.ToolResult = toolResult(
         content = JSONObject()
             .put("ok", true)
             .put("tool", "read_image")
@@ -166,7 +166,7 @@ internal class AgentImageTools(
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun sensitive(
+    private fun toolResult(
         content: String,
         images: List<AgentModelClient.ModelImage> = emptyList(),
     ) = AgentModelClient.ToolResult(content = content, images = images, sensitive = true)

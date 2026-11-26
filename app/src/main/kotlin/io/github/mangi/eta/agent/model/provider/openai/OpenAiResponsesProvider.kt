@@ -79,7 +79,10 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         require(config.openAiEndpointMode == OpenAiEndpointMode.RESPONSES) {
             AppStrings.get(R.string.provider_err_not_responses_api, "当前 Provider 未配置为 Responses API")
         }
-        val body = buildRequestJson(config, request.messages, request.effectiveTools, request.purpose)
+        val body = buildRequestJson(config, request.messages, request.effectiveTools, request.purpose).also { body ->
+            request.outputLimit?.takeIf { config.authMode != io.github.mangi.eta.data.model.ProviderAuthModes.OPENAI_CHATGPT }
+                ?.let { body.put("max_output_tokens", it.coerceIn(1, 16_384)) }
+        }
             .toString()
             .toRequestBody(JSON_MEDIA_TYPE)
         val headers = okhttp3.Headers.Builder()

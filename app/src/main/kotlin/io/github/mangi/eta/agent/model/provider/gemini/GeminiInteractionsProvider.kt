@@ -45,8 +45,9 @@ internal object GeminiInteractionsProvider : AgentProviderClient {
             }.build()
         val httpRequest = Request.Builder().url(ProviderUrls.geminiInteractionsUrl(config.baseUrl))
             .headers(headers)
-            .post(GeminiInteractionsRequest.build(config, request.messages, request.effectiveTools, request.purpose)
-                .toString().toRequestBody(jsonMediaType))
+            .post(GeminiInteractionsRequest.build(
+                config, request.messages, request.effectiveTools, request.purpose, request.outputLimit,
+            ).toString().toRequestBody(jsonMediaType))
             .build()
         val call = AgentHttpClient.modelClient(request.purpose).newCall(httpRequest)
         val binding = runController.register { call.cancel() }

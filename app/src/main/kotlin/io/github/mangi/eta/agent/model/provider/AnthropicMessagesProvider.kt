@@ -57,7 +57,9 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
             .url(ProviderUrls.anthropicMessagesUrl(config.baseUrl))
             .headers(headers)
             .post(
-                buildRequestJson(config, request.messages, request.effectiveTools, request.purpose)
+                buildRequestJson(config, request.messages, request.effectiveTools, request.purpose).also { body ->
+                    request.outputLimit?.let { body.put("max_tokens", it.coerceIn(1, 16_384)) }
+                }
                     .toString()
                     .toRequestBody(JSON_MEDIA_TYPE)
             )

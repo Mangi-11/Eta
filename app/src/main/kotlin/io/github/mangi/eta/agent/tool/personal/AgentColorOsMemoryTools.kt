@@ -53,7 +53,7 @@ internal class AgentColorOsMemoryTools(
         query(ColorOsMemoryBridgeProtocol.OPERATION_PLACES, args)
 
     private fun query(operation: String, args: JSONObject): AgentModelClient.ToolResult {
-        queryHook(operation, args)?.let { return sensitive(it) }
+        queryHook(operation, args)?.let { return toolResult(it) }
         return querySnapshot { database ->
             ColorOsMemoryDatabaseQuery.execute(database, operation, args)
         }
@@ -80,12 +80,12 @@ internal class AgentColorOsMemoryTools(
     ): AgentModelClient.ToolResult = synchronized(snapshotLock) {
         val snapshotCreation = createSnapshot()
         val snapshot = snapshotCreation.file
-            ?: return@synchronized sensitive(
+            ?: return@synchronized toolResult(
                 error(snapshotCreation.errorCode, "ColorOS 系统记忆快照暂时不可用"),
             )
         try {
             if (!isPlaintextColorOsMemoryDatabase(snapshot)) {
-                return@synchronized sensitive(
+                return@synchronized toolResult(
                     error(
                         "COLOROS_MEMORY_ENCRYPTED_REQUIRES_HOOK",
                         "系统记忆已加密，需要启用小布记忆的 Xposed 作用域并重新启动小布记忆",
@@ -99,7 +99,7 @@ internal class AgentColorOsMemoryTools(
                     SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
                 )
             }.getOrElse { throwable ->
-                return@synchronized sensitive(
+                return@synchronized toolResult(
                     error(
                         if (throwable is SQLiteException) {
                             "COLOROS_MEMORY_SNAPSHOT_INVALID"
@@ -111,13 +111,13 @@ internal class AgentColorOsMemoryTools(
                 )
             }
             database.use { db ->
-                runCatching { sensitive(block(db)) }
+                runCatching { toolResult(block(db)) }
                     .getOrElse {
-                        sensitive(error("COLOROS_MEMORY_QUERY_FAILED", "ColorOS 系统记忆查询失败"))
+                        toolResult(error("COLOROS_MEMORY_QUERY_FAILED", "ColorOS 系统记忆查询失败"))
                     }
             }
         } catch (_: IOException) {
-            sensitive(error("COLOROS_MEMORY_SNAPSHOT_INVALID", "ColorOS 系统记忆快照无法读取"))
+            toolResult(error("COLOROS_MEMORY_SNAPSHOT_INVALID", "ColorOS 系统记忆快照无法读取"))
         } finally {
             deleteSnapshot(snapshot)
         }
@@ -183,7 +183,7 @@ internal class AgentColorOsMemoryTools(
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun sensitive(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
+    private fun toolResult(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 
     private data class SnapshotCreation(
         val file: File?,

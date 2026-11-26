@@ -28,6 +28,7 @@ internal object AgentConversationRevisionReducer {
         if (targetUserOrdinal < 0) return null
         val turnsFromEnd = userMessageIndices.size - targetUserOrdinal
 
+        // Keep valid summaries (including their compaction epoch) when the edited turn is outside their coverage.
         val historySlice = sliceBeforeTurnFromTail(state.history, turnsFromEnd)
         val journalSlice = sliceBeforeTurnFromTail(state.journal, turnsFromEnd)
 
