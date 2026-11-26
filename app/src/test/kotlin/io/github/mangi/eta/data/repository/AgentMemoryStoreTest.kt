@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.repository
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -16,6 +17,20 @@ import org.robolectric.annotation.Config
 class AgentMemoryStoreTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun readOnlySnapshotUsesTheLegacyBackupWithoutMovingIt() {
+        val root = temporaryFolder.newFolder()
+        val store = AgentMemoryStore(root)
+        store.replaceAll("unfinished memory")
+        val backup = File(root, "memory/MEMORY.md.bak").apply { writeText("last committed memory") }
+
+        assertEquals("last committed memory", store.snapshot(readOnly = true).content)
+        assertTrue(backup.exists())
+        assertEquals("unfinished memory", File(root, "memory/MEMORY.md").readText())
+        assertEquals("last committed memory", store.snapshot().content)
+        assertFalse(backup.exists())
+    }
 
     @Test
     fun utf8LimitIsMeasuredInBytesAndFailedWritePreservesOldFile() {

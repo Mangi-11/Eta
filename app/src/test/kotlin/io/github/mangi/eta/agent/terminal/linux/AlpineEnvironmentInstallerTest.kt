@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal.linux
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 
+@Category(PosixIntegrationTest::class)
 class AlpineEnvironmentInstallerTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()

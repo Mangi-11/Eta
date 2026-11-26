@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.format
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.overlay.toolDisplayNameResource
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
@@ -106,6 +108,8 @@ internal class AgentTraceFormatter {
             "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
+            in AgentOpenVikingToolCatalog.names ->
+                toolDisplayNameResource(toolCall.name)?.let { AppStrings.get(it, "OpenViking") } ?: "OpenViking"
             "skills_list" -> AppStrings.get(R.string.trace_arg_skills_list, "查看技能列表")
             "skills_read" -> AppStrings.get(R.string.trace_arg_skills_read, "读取技能")
             "skills_read_resource" -> AppStrings.get(R.string.trace_arg_skills_read_resource, "读取技能资源")

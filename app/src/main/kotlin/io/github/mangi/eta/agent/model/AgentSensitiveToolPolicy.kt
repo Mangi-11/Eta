@@ -1,11 +1,14 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 
 /** 标记原始参数或结果不得进入持久会话的工具。 */
 internal object AgentSensitiveToolPolicy {
     fun isSensitive(toolName: String): Boolean =
-        toolName.startsWith("mcp_") || toolName in sensitiveTools || toolName in io.github.mangi.eta.agent.context.PersonalSearchTools.names || toolName in AgentPhoneToolCatalog.names
+        toolName in AgentOpenVikingToolCatalog.names || toolName.startsWith("mcp_") ||
+            toolName in sensitiveTools || toolName in io.github.mangi.eta.agent.context.PersonalSearchTools.names ||
+            toolName in AgentPhoneToolCatalog.names
 
     private val sensitiveTools = setOf(
         "get_setting",

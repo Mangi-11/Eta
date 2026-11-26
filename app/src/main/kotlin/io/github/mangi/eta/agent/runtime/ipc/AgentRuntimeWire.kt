@@ -46,6 +46,7 @@ internal object AgentRuntimeWire {
 
     const val AGENT_UI_HANDOFF_SOURCE = "agent_ui"
     const val ETA_VOICE_HANDOFF_SOURCE = "eta_voice"
+    const val SUPPLEMENT_SOURCE_USER = "user"
     const val SCHEDULED_TASK_HANDOFF_SOURCE = "scheduled_task"
 
     internal class PayloadTooLargeException(sizeBytes: Int) : IllegalArgumentException(

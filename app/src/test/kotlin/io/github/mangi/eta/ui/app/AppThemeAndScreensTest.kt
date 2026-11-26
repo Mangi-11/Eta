@@ -5,7 +5,6 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.BroadcastFrameClock
@@ -26,6 +25,12 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.state.ToggleableState
+import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.data.model.OpenVikingSettings
+import io.github.mangi.eta.ui.screens.memory.OpenVikingSettingsPage
+import io.github.mangi.eta.ui.state.OpenVikingSettingsStore
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.window.Dialog
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
@@ -81,6 +86,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -182,7 +188,6 @@ class AppThemeAndScreensTest {
     fun primaryAndSecondaryScreensComposeAndInteract() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
-        val looper = shadowOf(Looper.getMainLooper())
         val appInfo = activity.application.applicationInfo
         val previousLocaleConfig = ReflectionHelpers.getField<Int>(appInfo, "localeConfigRes")
 
@@ -233,7 +238,10 @@ class AppThemeAndScreensTest {
             savedContent = "# Memory",
             draft = "# Memory",
         )
-        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val frameClock = BroadcastFrameClock()
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + frameClock)
+        val recomposer = Recomposer(storeScope.coroutineContext)
+        val view = ComposeView(activity)
         val characterStore = CharacterLibraryStore(activity, storeScope)
         val catalogStore = CommunityCatalogStore(activity, storeScope)
         val browserSession = BrowserSessionRegistry.get("test-session")
@@ -241,7 +249,9 @@ class AppThemeAndScreensTest {
         try {
             // Robolectric 的 ApplicationInfo 未载入 Manifest 引用的语言资源。
             ReflectionHelpers.setField(appInfo, "localeConfigRes", R.xml.locales_config)
-            activity.setContent {
+            storeScope.launch { recomposer.runRecomposeAndApplyChanges() }
+            view.setParentCompositionContext(recomposer)
+            view.setContent {
                 key(screenIndex) {
                     AgentAppTheme(appearance = AppearanceSettings()) {
                         pageDensity = LocalDensity.current.density
@@ -297,24 +307,25 @@ class AppThemeAndScreensTest {
                 }
             }
 
+            activity.setContentView(view)
             for (index in 0..29) {
                 screenIndex = index
-                looper.idle()
-                measureAndLayoutActivity(activity)
-                looper.idle()
+                repeat(3) { composeFrame(activity, frameClock) }
                 assertEquals(baseDensity, pageDensity, 0.001f)
                 val nodes = collectSemanticsNodes(activity.window.decorView)
                 assertTrue(
                     "Expected non-empty semantics tree for screenIndex=$index",
                     nodes.isNotEmpty(),
                 )
+                if (index == 1 || index == 12) {
+                    val openViking = showsText(activity, R.string.openviking_settings_title)
+                    assertEquals("OpenViking entry at screenIndex=$index", index == 12, openViking)
+                }
             }
 
             // 验证 AppearanceSettingsScreen 返回按钮语义点击可触发 onBack
             screenIndex = 0
-            looper.idle()
-            measureAndLayoutActivity(activity)
-            looper.idle()
+            repeat(3) { composeFrame(activity, frameClock) }
             val backLabel = activity.getString(R.string.action_back)
             val backButtons = collectSemanticsNodes(activity.window.decorView, merged = true).filter { node ->
                 node.config.contains(SemanticsActions.OnClick) &&
@@ -325,9 +336,75 @@ class AppThemeAndScreensTest {
             assertEquals(true, clicked)
             assertEquals(1, backPressedCount)
         } finally {
+            view.disposeComposition()
+            recomposer.cancel()
+            storeScope.cancel()
             controller.pause().stop().destroy()
             ReflectionHelpers.setField(appInfo, "localeConfigRes", previousLocaleConfig)
         }
+    }
+
+    @Test
+    fun openVikingRendersLoadingThenTheEnabledFormWithAdvancedFieldsCollapsed() {
+        val original = runBlocking { SettingsDataStore.openVikingSettings() }
+        runBlocking { SettingsDataStore.setOpenVikingSettings(OpenVikingSettings(enabled = true)) }
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val frameClock = BroadcastFrameClock()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + frameClock)
+        val recomposer = Recomposer(scope.coroutineContext)
+        val store = OpenVikingSettingsStore(activity, scope)
+        val view = ComposeView(activity)
+        try {
+            scope.launch { recomposer.runRecomposeAndApplyChanges() }
+            view.setParentCompositionContext(recomposer)
+            view.setContent {
+                AgentAppTheme(appearance = AppearanceSettings()) {
+                    OpenVikingSettingsPage(store, onBack = {})
+                }
+            }
+            activity.setContentView(view)
+            repeat(6) { composeFrame(activity, frameClock) }
+            assertTrue(showsText(activity, R.string.openviking_loading))
+
+            store.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!store.uiState.value.loaded && System.nanoTime() < deadline) {
+                composeFrame(activity, frameClock)
+                if (!store.uiState.value.loaded) Thread.sleep(5)
+            }
+            repeat(6) { composeFrame(activity, frameClock) }
+            assertTrue(showsText(activity, R.string.openviking_enabled))
+            assertFalse(showsText(activity, R.string.openviking_loading))
+            assertFalse(showsText(activity, R.string.openviking_deadline))
+            assertTrue(collectSemanticsNodes(activity.window.decorView).any { node ->
+                node.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
+            })
+        } finally {
+            view.disposeComposition()
+            store.close()
+            recomposer.cancel()
+            scope.cancel()
+            controller.pause().stop().destroy()
+            runBlocking { SettingsDataStore.setOpenVikingSettings(original) }
+        }
+    }
+
+    private fun showsText(activity: ComponentActivity, resource: Int): Boolean {
+        val expected = activity.getString(resource)
+        return collectSemanticsNodes(activity.window.decorView).any { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == expected } == true
+        }
+    }
+
+    private fun composeFrame(activity: ComponentActivity, frameClock: BroadcastFrameClock) {
+        Snapshot.sendApplyNotifications()
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idleFor(Duration.ofMillis(16))
+        frameClock.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)
+        forceLayoutTree(activity.window.decorView)
+        measureAndLayoutActivity(activity)
+        looper.idle()
     }
 
     private fun forceLayoutTree(view: View) {

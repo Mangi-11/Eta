@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal.files
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
@@ -13,6 +15,7 @@ import io.github.mangi.eta.agent.terminal.OneShotShellResult
 import io.github.mangi.eta.agent.terminal.SHELL_STDIN_FAILED_EXIT_CODE
 import io.github.mangi.eta.agent.terminal.shellQuote
 
+@Category(PosixIntegrationTest::class)
 class ShellFileToolBackendTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()

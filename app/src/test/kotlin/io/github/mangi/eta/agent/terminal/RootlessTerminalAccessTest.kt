@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import io.github.mangi.eta.core.AgentLogger
 import java.io.File
 import java.nio.file.Files
@@ -14,6 +16,7 @@ import org.junit.rules.TemporaryFolder
 class RootlessTerminalAccessTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Category(PosixIntegrationTest::class)
     @Test fun ordinaryCommandUsesAppIdentityWithoutGrant() {
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
         try {
@@ -35,6 +38,7 @@ class RootlessTerminalAccessTest {
         } finally { controller.closeAll() }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun ordinaryFileReadFollowsAccessibleLinksOutsideWorkspace() {
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
         val workspace = File(TerminalRuntime.userWorkspacePath).apply { mkdirs() }

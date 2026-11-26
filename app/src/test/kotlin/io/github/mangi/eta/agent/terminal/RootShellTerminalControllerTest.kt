@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import io.github.mangi.eta.core.AgentLogger
 import java.io.File
 import org.json.JSONObject
@@ -16,6 +18,7 @@ class RootShellTerminalControllerTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun sessionExecKeepsShellEnvironment() {
         val controller = RootShellTerminalController(NoopLogger)
@@ -55,6 +58,7 @@ class RootShellTerminalControllerTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun stoppingBackgroundJobDoesNotCloseTerminalSession() {
         val supervisor = DetachedTaskSupervisor(NoopLogger, File(temporaryFolder.root, "jobs.json"),
@@ -90,6 +94,7 @@ class RootShellTerminalControllerTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun terminalLogsDoNotContainCommandOrWorkingDirectory() {
         val logger = RecordingLogger()
@@ -120,6 +125,7 @@ class RootShellTerminalControllerTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun terminalExecAcceptsExtraFieldsAndUsesExecutionDefaults() {
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
@@ -135,6 +141,7 @@ class RootShellTerminalControllerTest {
         } finally { controller.closeAll() }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun sessionExecUsesStoredEnvironmentDespiteRedundantArguments() {
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
@@ -152,6 +159,7 @@ class RootShellTerminalControllerTest {
         } finally { controller.closeAll() }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun longCommandsCanWriteFiles() {
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
@@ -165,6 +173,7 @@ class RootShellTerminalControllerTest {
         } finally { controller.closeAll() }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun oneShotReturnsObservedRuntimeWithoutMixingMetadataIntoOutput() {
         val controller = RootShellTerminalController(NoopLogger)
@@ -186,6 +195,7 @@ class RootShellTerminalControllerTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun outputJustOverDisplayLimitIsMarkedTruncated() {
         val controller = RootShellTerminalController(NoopLogger)

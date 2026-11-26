@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.format
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
@@ -55,6 +56,11 @@ internal object AgentPersonalResultFormatter {
         if (json.opt("ok") == false || json.optString("status") in setOf("unconfirmed", "failed")) return null
 
         when (toolName) {
+            in AgentOpenVikingToolCatalog.names -> return when (toolName) {
+                "ov_memory_store" -> AppStrings.get(R.string.openviking_trace_queued, "Queued for OpenViking sync")
+                "ov_memory_forget" -> AppStrings.get(R.string.openviking_trace_deleted, "OpenViking deletion accepted")
+                else -> AppStrings.get(R.string.openviking_trace_read, "OpenViking reference data read")
+            }
             "memory_get", "character_memory_get" -> return summarizeMemoryGet(toolName, json)
             "memory_write", "character_memory_write" -> return summarizeMemoryWrite(toolName, json)
             "read_sms_code" -> {

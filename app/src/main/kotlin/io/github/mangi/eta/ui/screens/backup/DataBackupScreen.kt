@@ -143,7 +143,8 @@ internal fun DataBackupScreen(
                 show = showImportDialog,
                 backdrop = currentGlassOverlayBackdrop(),
                 title = stringResource(R.string.data_backup_import_confirm_title),
-                summary = stringResource(R.string.data_backup_import_confirm_summary),
+                summary = stringResource(R.string.data_backup_import_confirm_summary) + "\n\n" +
+                    stringResource(R.string.openviking_backup_restore_notice),
                 onDismissRequest = onDismissImport,
             ) {
                 DialogActions(

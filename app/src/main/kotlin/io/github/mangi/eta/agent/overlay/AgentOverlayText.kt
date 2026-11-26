@@ -99,6 +99,14 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "list_directory" -> R.string.tool_list_directory
     "memory_get" -> R.string.tool_memory_get
     "memory_write" -> R.string.tool_memory_write
+    "ov_memory_recall" -> R.string.tool_ov_memory_recall
+    "ov_memory_store" -> R.string.tool_ov_memory_store
+    "ov_memory_forget" -> R.string.tool_ov_memory_forget
+    "ov_read" -> R.string.tool_ov_read
+    "ov_list" -> R.string.tool_ov_list
+    "ov_search" -> R.string.tool_ov_search
+    "ov_grep" -> R.string.tool_ov_grep
+    "ov_glob" -> R.string.tool_ov_glob
     "subagent" -> R.string.tool_subagent
     "subagent_profile" -> R.string.tool_subagent_profile
     "set_alarm" -> R.string.tool_set_alarm

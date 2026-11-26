@@ -1,5 +1,7 @@
 package io.github.mangi.eta.data.repository.backup
 
+import io.github.mangi.eta.data.repository.OpenVikingBackupPolicy
+import io.github.mangi.eta.data.repository.OpenVikingSettingsRepository
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
@@ -94,7 +96,7 @@ internal object EtaBackupRepository {
                     val providers = database.providerDao().providers().map {
                         EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
                     }
-                    val memory = AgentMemoryRepository.snapshot().content
+                    val memory = AgentMemoryRepository.snapshot(readOnly = true).content
                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
                     writer.value("schemaVersion", Int.serializer(), EtaBackupDocument.SCHEMA_VERSION)
                     writer.value("exportedAt", Long.serializer(), System.currentTimeMillis())
@@ -148,6 +150,7 @@ internal object EtaBackupRepository {
         context: Context,
         input: InputStream,
         onCommitted: () -> Unit = {},
+        onOpenVikingDisabled: () -> Unit = {},
         forgetCredentials: (String) -> Unit = ProviderCredentialRepository::forget,
     ): EtaBackupSummary = withContext(Dispatchers.IO) {
         var phase = "stage_import"
@@ -156,6 +159,9 @@ internal object EtaBackupRepository {
             EtaBackupJsonStreams.stage(appContext, input) { phase = it }.use { staged ->
                 phase = "validate_import"
                 val summary = EtaBackupValidation.validate(staged)
+                OpenVikingSettingsRepository.disable()
+                onOpenVikingDisabled()
+
                 val document = staged.header
                 val database = EtaDatabase.get(appContext)
                 val previousMemory = AgentMemoryRepository.snapshot().content
@@ -174,6 +180,8 @@ internal object EtaBackupRepository {
                     try {
                         database.withTransaction {
                             cancellation.ensureActive()
+                            phase = "restore_openviking"
+                            OpenVikingBackupPolicy.clearForRestore(database)
                             phase = "restore_providers"
                             credentialIds += database.providerDao().providers().map { it.provider.id }
                             database.providerDao().replaceAll(document.providers.map {

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,7 +18,10 @@ internal object AssistantScreenContextProjection {
     }
 
     /** 仅投影到 Provider 请求，不把自动采集内容拼进用户原话或持久上下文。 */
-    fun project(messages: JSONArray): JSONArray {
+    fun project(messages: JSONArray): JSONArray =
+        OpenVikingContextProjection.project(projectScreen(messages))
+
+    private fun projectScreen(messages: JSONArray): JSONArray {
         if ((0 until messages.length()).none { messages.optJSONObject(it)?.has(KEY) == true }) return messages
         return JSONArray().also { projected ->
             for (index in 0 until messages.length()) {

@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +14,7 @@ import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 class TerminalPrivateStorageTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun ordinaryDirectoriesCanBeCreatedWhenLegacyParentIsNotWritable() {
         val files = temporary.newFolder("files")

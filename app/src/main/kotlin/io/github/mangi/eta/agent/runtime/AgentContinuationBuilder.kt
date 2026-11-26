@@ -47,6 +47,7 @@ internal object AgentContinuationBuilder {
             modelSessionId = request.effectiveModelSessionId,
             prompt = supplement,
             images = emptyList(),
+            assistantScreenContext = "",
             history = baseHistory,
             handoff = handoff,
         )

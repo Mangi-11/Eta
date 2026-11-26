@@ -62,9 +62,9 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<WorkspaceMessage?>(null) }
-    var publicAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
+    var publicAccess by remember { mutableStateOf(hasPublicStorageAccess()) }
     val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        publicAccess = Environment.isExternalStorageManager()
+        publicAccess = hasPublicStorageAccess()
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) scope.launch {
@@ -286,3 +286,6 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
 }
 
 private data class WorkspaceMessage(val text: String, val isError: Boolean)
+
+private fun hasPublicStorageAccess(): Boolean =
+    runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)

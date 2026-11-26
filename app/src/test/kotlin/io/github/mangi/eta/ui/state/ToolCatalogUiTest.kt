@@ -70,6 +70,18 @@ class ToolCatalogUiTest {
     }
 
     @Test
+    fun openVikingToolsHaveMemoryCardsAndLocalizedOverlayNames() {
+        val names = io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog.names
+        val tools = buildToolsState(RuntimeEnvironment.getApplication()).groups
+            .single { it.id == "memory" }.tools
+        assertTrue(tools.map { it.id }.containsAll(names))
+        for (name in names) {
+            assertTrue(toolDisplayNameResource(name) != null)
+            assertEquals(RootRequirement.NONE, toolCardRequirement(name).rootRequirement)
+        }
+    }
+
+    @Test
     fun terminalToolsExposeSeparateLifecyclesInTheSameGroup() {
         val terminal = buildToolsState(RuntimeEnvironment.getApplication()).groups.first { it.id == "terminal" }
         assertTrue(terminal.tools.map { it.id }.containsAll(listOf("terminal", "terminal_job", "terminal_daemon")))

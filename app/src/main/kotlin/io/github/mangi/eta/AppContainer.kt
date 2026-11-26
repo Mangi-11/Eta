@@ -2,6 +2,7 @@ package io.github.mangi.eta
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingSyncScheduler
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
@@ -63,6 +64,7 @@ internal class AppContainer(
     }
 
     private fun scheduleBackgroundWarmup() {
+        applicationScope.launch { OpenVikingSyncScheduler.observeSettings(appContext) }
         applicationScope.launch {
             TerminalRuntime.backgroundJobs(appContext).resume()
         }

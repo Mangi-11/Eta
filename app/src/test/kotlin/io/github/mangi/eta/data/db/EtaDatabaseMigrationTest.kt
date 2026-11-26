@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
-    fun migration6To23PreservesDataAndMovesCompleteConversationContext() {
+    fun migration6To31PreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"
         createVersion6Database(context, databaseName)
@@ -64,6 +64,7 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_27_28,
                 EtaDatabase.MIGRATION_28_29,
                 EtaDatabase.MIGRATION_29_30,
+                EtaDatabase.MIGRATION_30_31,
             )
             .build()
         try {
@@ -118,6 +119,19 @@ class EtaDatabaseMigrationTest {
             )
             assertEquals("[\"${"x".repeat(140_000)}\"]", oversizedCheckpoint?.historyJson)
             assertEquals(oversizedCheckpoint?.historyJson, oversizedCheckpoint?.journalJson)
+            assertEquals("", retainedCheckpoint?.runtimeStateJson)
+            runBlocking(Dispatchers.IO) {
+                val dao = database.conversationDao()
+                val runtimeState = "{\"state\":\"${"x".repeat(140_000)}\"}"
+                dao.updateRuntimeState("conv-1", runtimeState)
+                dao.updateContextCheckpoint("conv-1", null, "[]")
+                assertEquals(runtimeState, dao.contextCheckpoint("conv-1")?.runtimeStateJson)
+                assertEquals(retainedCheckpoint?.historyJson, dao.contextCheckpoint("conv-1")?.historyJson)
+                assertEquals(null, dao.conversationMetadataRow("deleted"))
+                dao.updateRuntimeState("deleted", runtimeState)
+                assertEquals(null, dao.contextCheckpoint("deleted"))
+                assertEquals(emptyList<String>(), database.openVikingDao().connectionIds())
+            }
             assertEquals("[]", clearedLegacyHistory)
             assertEquals("[]", conversations.first { it.id == "conv-1" }.appliedRuntimeRunIdsJson)
             assertEquals("", conversations.first { it.id == "conv-1" }.roleplayJson)
@@ -167,6 +181,56 @@ class EtaDatabaseMigrationTest {
         } finally {
             database.close()
             context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun migration30To31CalibratesOnlyLegacyBuiltInWindowsAndCanRunTwice() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .callback(object : SupportSQLiteOpenHelper.Callback(30) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE conversation_context_checkpoints (conversation_id TEXT PRIMARY KEY, history_json TEXT NOT NULL)")
+                    db.execSQL("INSERT INTO conversation_context_checkpoints VALUES ('kept', '[]')")
+                    db.execSQL("CREATE TABLE provider_models (id TEXT PRIMARY KEY, is_built_in INTEGER, " +
+                        "context_window INTEGER, context_window_override INTEGER)")
+                    db.execSQL("INSERT INTO provider_models VALUES " +
+                        "('builtin-deepseek-flash', 1, 1048576, 8192), " +
+                        "('builtin-deepseek-v4-pro', 1, 524288, NULL), " +
+                        "('builtin-bailian-deepseek-v4-1-flash', 1, 1000000, NULL), " +
+                        "('added-deepseek', 0, 1048576, NULL), " +
+                        "('builtin-gemini-4-neon', 1, 1000000, NULL)")
+                }
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }).build()
+        FrameworkSQLiteOpenHelperFactory().create(configuration).use { helper ->
+            val db = helper.writableDatabase
+            EtaDatabase.MIGRATION_30_31.migrate(db)
+            db.query("SELECT runtime_state_json FROM conversation_context_checkpoints").use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals("", cursor.getString(0))
+            }
+            db.execSQL("UPDATE conversation_context_checkpoints SET runtime_state_json = 'kept-state'")
+            EtaDatabase.MIGRATION_30_31.migrate(db)
+            db.query("SELECT history_json, runtime_state_json FROM conversation_context_checkpoints").use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals("[]", cursor.getString(0))
+                assertEquals("kept-state", cursor.getString(1))
+            }
+            db.query("SELECT id, context_window FROM provider_models").use { cursor ->
+                val windows = buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getInt(1)) }
+                assertEquals(mapOf(
+                    "builtin-deepseek-flash" to 131_072,
+                    "builtin-deepseek-v4-pro" to 524_288,
+                    "builtin-bailian-deepseek-v4-1-flash" to 131_072,
+                    "added-deepseek" to 1_048_576,
+                    "builtin-gemini-4-neon" to 1_000_000,
+                ), windows)
+            }
+            db.query("SELECT context_window_override FROM provider_models WHERE id = 'builtin-deepseek-flash'").use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals(8192, cursor.getInt(0))
+            }
         }
     }
 

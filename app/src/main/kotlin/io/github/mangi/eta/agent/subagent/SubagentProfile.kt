@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.subagent
 
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
@@ -110,6 +111,7 @@ internal data class SubagentProfile(
             "open_uri",
             "browser_use",
             "memory_write",
+            "ov_memory_store", "ov_memory_forget",
             "character_memory_write",
             "skills_install_from_github",
             "terminal_daemon",
@@ -173,7 +175,7 @@ internal data class SubagentProfile(
             "skills_list",
             "skills_read",
             "skills_read_resource",
-        )
+        ) + AgentOpenVikingToolCatalog.reads
 
         /**
          * 设备状态修改与动作类写工具。未显式点名授权时，通配 `*` 默认排除这些工具，

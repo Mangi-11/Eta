@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import io.github.mangi.eta.core.AgentLogger
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,6 +30,7 @@ class BackgroundTerminalJobsTest {
 
     @After fun closeHosts() { hosts.forEach { it.close() } }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun commandContinuesAfterReplyAndItsResultIsVisibleToTheNextRun() {
         val supervisor = supervisor()
         val jobs = host(supervisor)
@@ -53,6 +56,7 @@ class BackgroundTerminalJobsTest {
         } finally { second.closeAll() }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun fullOutputSurvivesPreviewTruncationAndHostRecreation() {
         val supervisor = supervisor()
         val jobs = host(supervisor)
@@ -75,6 +79,7 @@ class BackgroundTerminalJobsTest {
         assertEquals(1, notifications.get())
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun failureTimeoutAndStopRemainDistinguishable() {
         val supervisor = supervisor()
         val jobs = host(supervisor)
@@ -95,6 +100,7 @@ class BackgroundTerminalJobsTest {
         assertEquals(3, notifications.get())
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun workingDirectoryFailureIsPreservedInTheLog() {
         val supervisor = supervisor()
         val jobs = host(supervisor)
@@ -109,6 +115,7 @@ class BackgroundTerminalJobsTest {
         assertFalse(result.getString("output").contains("must-not-run"))
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun fastCommandsKeepTheirResultsAndNotifyOnce() {
         val supervisor = supervisor()
         val jobs = host(supervisor)
@@ -123,6 +130,7 @@ class BackgroundTerminalJobsTest {
         assertEquals(12, notifications.get())
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun cancellingOrTimingOutTheWaitDoesNotStopTheCommand() {
         val supervisor = supervisor()
         val jobs = host(supervisor)

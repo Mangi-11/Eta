@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal.files
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
@@ -147,6 +149,7 @@ class AgentFileOperationsTest {
         assertEquals("different", file.readText())
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test fun atomicOverwriteRetainsExistingPosixPermissions() {
         val file = temporary.newFile("permissions.txt").apply { writeText("original") }
         val permissions = PosixFilePermissions.fromString("rwxr-----")

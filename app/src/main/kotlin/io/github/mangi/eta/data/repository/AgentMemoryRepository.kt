@@ -1,12 +1,17 @@
 package io.github.mangi.eta.data.repository
 
+import java.nio.file.AtomicMoveNotSupportedException
 import android.content.Context
-import android.util.AtomicFile
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 
@@ -62,11 +67,13 @@ internal class AgentMemoryStore(
     rootDir: File,
 ) {
     private val memoryDir = File(rootDir, DIRECTORY_NAME)
-    private val atomicFile = AtomicFile(File(memoryDir, FILE_NAME))
+    private val memoryFile = File(memoryDir, FILE_NAME).toPath()
+    private val pendingFile = memoryFile.resolveSibling("$FILE_NAME.new")
+    private val legacyBackup = memoryFile.resolveSibling("$FILE_NAME.bak")
     private val lock = Any()
 
-    fun snapshot(): AgentMemorySnapshot = synchronized(lock) {
-        snapshotLocked()
+    fun snapshot(readOnly: Boolean = false): AgentMemorySnapshot = synchronized(lock) {
+        snapshotLocked(readOnly)
     }
 
     fun read(
@@ -109,11 +116,16 @@ internal class AgentMemoryStore(
         AgentMemoryWriteResult.Success(snapshotOf(content))
     }
 
-    private fun snapshotLocked(): AgentMemorySnapshot {
-        val file = atomicFile.baseFile
-        if (!file.exists()) return snapshotOf("")
+    private fun snapshotLocked(readOnly: Boolean = false): AgentMemorySnapshot {
         val bytes = try {
-            atomicFile.openRead().use { it.readBytes() }
+            if (!readOnly) restoreLegacyBackup()
+            val source = if (readOnly && !Files.notExists(legacyBackup)) legacyBackup else memoryFile
+            val input = try {
+                Files.newInputStream(source)
+            } catch (_: NoSuchFileException) {
+                return snapshotOf("")
+            }
+            input.use { it.readBytes() }
         } catch (throwable: IOException) {
             throw AgentMemoryException(
                 code = "MEMORY_READ_FAILED",
@@ -158,7 +170,8 @@ internal class AgentMemoryStore(
             )
         }
         val output = try {
-            atomicFile.startWrite()
+            restoreLegacyBackup()
+            pendingFile.toFile().outputStream()
         } catch (throwable: IOException) {
             throw AgentMemoryException(
                 code = "MEMORY_WRITE_FAILED",
@@ -170,18 +183,38 @@ internal class AgentMemoryStore(
             )
         }
         try {
-            output.write(bytes)
-            atomicFile.finishWrite(output)
-        } catch (throwable: Throwable) {
-            atomicFile.failWrite(output)
+            output.use {
+                it.write(bytes)
+                it.fd.sync()
+            }
+            replaceMemoryFile(pendingFile)
+        } catch (failure: IOException) {
+            try {
+                Files.deleteIfExists(pendingFile)
+            } catch (cleanupFailure: IOException) {
+                failure.addSuppressed(cleanupFailure)
+            }
             throw AgentMemoryException(
                 code = "MEMORY_WRITE_FAILED",
                 message = AppStrings.get(
                     R.string.repo_err_memory_save_failed,
                     "无法保存记忆文件",
                 ),
-                cause = throwable,
+                cause = failure,
             )
+        }
+    }
+
+    private fun restoreLegacyBackup() {
+        // Older AtomicFile implementations preserve the last committed contents in .bak.
+        if (!Files.notExists(legacyBackup)) replaceMemoryFile(legacyBackup)
+    }
+
+    private fun replaceMemoryFile(source: Path) {
+        try {
+            Files.move(source, memoryFile, ATOMIC_MOVE, REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source, memoryFile, REPLACE_EXISTING)
         }
     }
 
@@ -335,9 +368,9 @@ internal object AgentMemoryRepository {
         }
     }
 
-    fun snapshot(): AgentMemorySnapshot {
+    fun snapshot(readOnly: Boolean = false): AgentMemorySnapshot {
         ensureInitialized()
-        return store.snapshot()
+        return store.snapshot(readOnly)
     }
 
     fun read(
@@ -362,6 +395,9 @@ internal object AgentMemoryRepository {
     fun enabledFlow(): Flow<Boolean> = SettingsDataStore.memoryEnabledFlow()
 
     suspend fun isEnabled(): Boolean = SettingsDataStore.settings().memoryEnabled
+
+    suspend fun isLocalMemoryEnabled(context: Context): Boolean =
+        isEnabled() && !OpenVikingSettingsRepository.isActive(context)
 
     suspend fun setEnabled(enabled: Boolean) = SettingsDataStore.setMemoryEnabled(enabled)
 

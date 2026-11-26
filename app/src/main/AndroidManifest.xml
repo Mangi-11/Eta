@@ -110,6 +110,11 @@
         </activity>
 
         <service
+            android:name=".agent.memory.openviking.OpenVikingSyncJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
             android:name=".agent.voice.EtaVoiceInteractionService"
             android:exported="true"
             android:label="@string/voice_interaction_service_label"

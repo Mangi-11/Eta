@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingSyncScheduler
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 
 import android.content.Context
@@ -466,7 +467,10 @@ internal class AgentAppState(
             pendingPersistence?.join()
             return conversationLoadMutex.withLock {
                 try {
-                    val summary = EtaBackupRepository.import(appContext, input, onCommitted = { imported = true })
+                    val summary = EtaBackupRepository.import(
+                        appContext, input, onCommitted = { imported = true },
+                        onOpenVikingDisabled = { OpenVikingSyncScheduler.cancel(appContext) },
+                    )
                     reloadConversationsAfterBackup()
                     reloaded = true
                     summary

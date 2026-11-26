@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.media
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
@@ -186,6 +188,7 @@ class AgentImageCodecTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun chatPreviewIsIndependentFromTheOriginalFile() {
         val context = RuntimeEnvironment.getApplication()
@@ -272,6 +275,7 @@ class AgentImageCodecTest {
         }
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun stageAttachmentPersistsLocalFileOutsidePickerLifecycleAndGeneratesPreview() {
         val context = RuntimeEnvironment.getApplication()

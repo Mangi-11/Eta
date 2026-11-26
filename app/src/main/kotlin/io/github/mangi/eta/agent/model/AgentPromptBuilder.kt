@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingPrompt
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
@@ -22,6 +24,9 @@ internal object AgentPromptBuilder {
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
+        openVikingEnabled: Boolean = false,
+        openVikingTools: Set<String> = emptySet(),
+        openVikingPrompt: OpenVikingOpening.SystemPrompt = OpenVikingOpening.SystemPrompt(),
     ): JSONArray {
         val messages = buildSystemMessages(
             config,
@@ -31,6 +36,9 @@ internal object AgentPromptBuilder {
             roleplayContext,
             executionContext,
             extraSystemContext,
+            openVikingEnabled,
+            openVikingTools,
+            openVikingPrompt,
         )
         history.forEach { item ->
             runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let(messages::put)
@@ -52,6 +60,9 @@ internal object AgentPromptBuilder {
         roleplayContext: RoleplayRunContext? = null,
         executionContext: TerminalExecutionContext? = null,
         extraSystemContext: String = "",
+        openVikingEnabled: Boolean = false,
+        openVikingTools: Set<String> = emptySet(),
+        openVikingPrompt: OpenVikingOpening.SystemPrompt = OpenVikingOpening.SystemPrompt(),
     ): JSONArray {
         val messages = JSONArray()
         if (roleplayContext == null && config.systemPrompt.isNotBlank()) {
@@ -184,10 +195,15 @@ internal object AgentPromptBuilder {
             )
         }
         roleplayContext?.personaMessage()?.let(messages::put)
-        buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(messages::put)
+        if (!openVikingEnabled || roleplayContext != null) {
+            buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(messages::put)
+        }
         buildSkillSystemMessage(skillContext)?.let(messages::put)
         if (extraSystemContext.isNotBlank()) {
             messages.put(systemMessage(extraSystemContext))
+        }
+        if (openVikingEnabled && roleplayContext == null) {
+            messages.put(systemMessage(OpenVikingPrompt.instructions(openVikingTools, openVikingPrompt)))
         }
         return messages
     }

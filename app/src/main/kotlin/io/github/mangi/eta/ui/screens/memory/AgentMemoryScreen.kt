@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -206,14 +207,22 @@ private fun MemorySettingsGroup(
     ) {
         SwitchPreference(
             title = stringResource(R.string.ui_enable_memory_4b69b7),
-            summary = stringResource(R.string.ui_after_closing_no_memory_will_be_injected_and_the_mod_db3d23),
+            summary = stringResource(R.string.openviking_memory_master_summary),
             checked = state.enabled,
             enabled = !state.isLoading,
             onCheckedChange = { onAction(AgentMemoryAction.ToggleEnabled(it)) },
         )
-        BasicComponent(
-            title = stringResource(R.string.ui_core_memory_injection_budget_48b5d5),
-            summary = stringResource(R.string.memory_budget_summary, formatNumber(state.coreBudgetChars)),
+        if (!state.openVikingActive) {
+            BasicComponent(
+                title = stringResource(R.string.ui_core_memory_injection_budget_48b5d5),
+                summary = stringResource(R.string.memory_budget_summary, formatNumber(state.coreBudgetChars)),
+            )
+        }
+        ArrowPreference(
+            title = stringResource(R.string.openviking_settings_title),
+            summary = if (state.openVikingActive) stringResource(R.string.openviking_memory_replacement_notice)
+                else state.openVikingSummary.ifBlank { stringResource(R.string.openviking_status_disabled) },
+            onClick = { onAction(AgentMemoryAction.OpenOpenVikingSettings) },
         )
     }
 }

@@ -28,6 +28,7 @@ internal object OpenAiRequestMessages {
                     remove("_eta_compacted_users")
                     remove("_eta_summary_through_user")
                     remove("_eta_compaction_archive_id")
+                    remove("_eta_compaction_epoch_id")
                     remove("_eta_compaction_prompt")
                     remove("_eta_observation")
                     remove("_eta_steering")

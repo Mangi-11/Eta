@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
@@ -93,6 +94,7 @@ internal class AgentContextCompactor(
                 if (item.optBoolean("_eta_observation")) continue
                 rawPrefix.put(JSONObject(item.toString()).apply {
                     remove("_eta_assistant_screen_context")
+                    OpenVikingContextProjection.attach(this, "")
                 })
             }
             messageProjector?.invoke(rawPrefix) ?: rawPrefix
@@ -155,11 +157,11 @@ internal class AgentContextCompactor(
             val withoutResponsesItems = if (ResponsesEphemeralState.outputItems(message) != null) {
                 AgentConversationCodec.toJsonObject(AgentConversationCodec.fromJsonObject(message))
             } else message
-            result.put(
-                GeminiEphemeralState.withoutState(
-                    AnthropicEphemeralState.withoutContentBlocks(withoutResponsesItems),
-                ),
+            val retained = GeminiEphemeralState.withoutState(
+                AnthropicEphemeralState.withoutContentBlocks(withoutResponsesItems),
             )
+            if (retained !== message) OpenVikingContextProjection.copy(message, retained)
+            result.put(retained)
         }
         if (result.toString().length >= messages.toString().length) {
             throw failure(

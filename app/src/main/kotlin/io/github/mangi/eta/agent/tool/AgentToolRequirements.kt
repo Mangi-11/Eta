@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -45,6 +46,7 @@ internal object AgentToolRequirements {
             "skills_inspect_github", "skills_install_from_github",
             "generate_image",
         )
+        register(RootRequirement.NONE, *AgentOpenVikingToolCatalog.names.toTypedArray())
         register(
             RootRequirement.PARTIAL,
             "press_key", "network_info", "get_setting", "recent_notifications",

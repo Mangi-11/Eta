@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import java.io.File
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -10,6 +12,7 @@ import org.junit.Test
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
 
 class ShellProcessSupervisorTest {
+    @Category(PosixIntegrationTest::class)
     @Test
     fun missingSetsidFailsClosedWhenTreeFallbackIsDisabled() {
         val supervisor = ShellProcessSupervisor(
@@ -103,6 +106,7 @@ class ShellProcessSupervisorTest {
         )
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun interactiveRootConsoleAvoidsBusyBoxAshWithSigwinchBug() {
         val supervisor = ShellProcessSupervisor()

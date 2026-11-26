@@ -27,8 +27,14 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        OpenVikingSessionEntity::class,
+        OpenVikingOutboxEntity::class,
+        OpenVikingOperationEntity::class,
+        OpenVikingInjectionEntity::class,
+        OpenVikingCacheEntity::class,
+        OpenVikingSyncStateEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -39,6 +45,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun openVikingDao(): OpenVikingDao
 
     companion object {
         @Volatile
@@ -76,6 +83,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_27_28,
                         MIGRATION_28_29,
                         MIGRATION_29_30,
+                        MIGRATION_30_31,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -218,6 +226,25 @@ internal abstract class EtaDatabase : RoomDatabase() {
         internal val MIGRATION_29_30 = Migration(29, 30) { database ->
             database.execSQL(
                 "ALTER TABLE scheduled_tasks ADD COLUMN show_running_notification INTEGER NOT NULL DEFAULT 0"
+            )
+        }
+
+        internal val MIGRATION_30_31 = Migration(30, 31) { database ->
+            OpenVikingSchema.create(database)
+            val hasRuntimeState = database.query("PRAGMA table_info(conversation_context_checkpoints)").use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("name")
+                generateSequence { if (cursor.moveToNext()) cursor.getString(nameIndex) else null }
+                    .any { it == "runtime_state_json" }
+            }
+            if (!hasRuntimeState) {
+                database.execSQL(
+                    "ALTER TABLE conversation_context_checkpoints ADD COLUMN runtime_state_json TEXT NOT NULL DEFAULT ''"
+                )
+            }
+            database.execSQL(
+                "UPDATE provider_models SET context_window = 131072 WHERE is_built_in = 1 " +
+                    "AND id IN ('builtin-deepseek-flash', 'builtin-deepseek-v4-pro', 'builtin-bailian-deepseek-v4-1-flash') " +
+                    "AND context_window IN (1048576, 1000000)"
             )
         }
 

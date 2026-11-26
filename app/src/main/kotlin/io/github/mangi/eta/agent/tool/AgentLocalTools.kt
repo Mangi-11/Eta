@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.data.repository.OpenVikingSettingsRepository
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingTools
 import android.content.Context
 import android.view.Display
 import io.github.mangi.eta.EtaApp
@@ -80,6 +83,7 @@ internal class AgentLocalTools(
         runBlocking { AgentMemoryRepository.isEnabled() }
     },
     private val memoryWritable: Boolean = true,
+    private val openVikingAllowed: Boolean = true,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val screenObservationProvider: (
         (AgentScreenObservationContract.Options) -> RootShellDeviceController.Observation
@@ -181,11 +185,14 @@ internal class AgentLocalTools(
         isClosed = closed::get,
     )
 
+    private val remoteTools = OpenVikingTools(context) { openVikingAllowed && memoryWritable }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         guiTools.clearObservation()
         if (browserSessionRef.isInitialized()) browserSessionRef.value.interruptAgentAction(browserRunId)
         webTools.close()
+        remoteTools.close()
         terminalController.interruptAll()
         deviceController.close()
         rootCommandExecutor.close()
@@ -314,6 +321,7 @@ internal class AgentLocalTools(
                 in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
+                in AgentOpenVikingToolCatalog.names -> remoteTools.execute(toolCall)
                 "skills_list" -> textResult(skillTools.list(args))
                 "skills_read" -> textResult(skillTools.read(args))
                 "skills_read_resource" -> textResult(skillTools.readResource(args))
@@ -329,6 +337,12 @@ internal class AgentLocalTools(
             }
         }.getOrElse { throwable ->
             if (throwable is AgentRunCancelledException) throw throwable
+            if (toolCall.name in AgentOpenVikingToolCatalog.names) {
+                return@getOrElse AgentModelClient.ToolResult(
+                    errorResult("OPENVIKING_FAILED", "OpenViking operation failed"),
+                    sensitive = true,
+                )
+            }
             textResult(
                 errorResult(
                     code = when (throwable) {
@@ -400,13 +414,32 @@ internal class AgentLocalTools(
     }
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
+        if (toolName in AgentOpenVikingToolCatalog.names) {
+            if (openVikingAllowed && memoryWritable) {
+                return if (memoryToolsEnabled()) null else AgentModelClient.ToolResult(
+                    errorResult("MEMORY_DISABLED", "Memory is disabled"),
+                    sensitive = true,
+                )
+            }
+            return AgentModelClient.ToolResult(
+                errorResult("OPENVIKING_ROLEPLAY_BLOCKED", "OpenViking is unavailable in this session"),
+                sensitive = true,
+            )
+        }
         if (toolName == "memory_write" && !memoryWritable) {
             return AgentModelClient.ToolResult(
                 content = errorResult("REAL_MEMORY_READ_ONLY", "角色会话的现实记忆只读；剧情请使用角色记忆工具"),
                 sensitive = true,
             )
         }
-        if (toolName !in MEMORY_TOOL_NAMES || memoryToolsEnabled()) return null
+        if (toolName !in MEMORY_TOOL_NAMES) return null
+        if (memoryToolsEnabled()) {
+            if (!runBlocking { OpenVikingSettingsRepository.isActive(context) }) return null
+            return AgentModelClient.ToolResult(
+                errorResult("MEMORY_REPLACED_BY_OPENVIKING", "OpenViking is the active memory system"),
+                sensitive = true,
+            )
+        }
         return AgentModelClient.ToolResult(
             content = errorResult("MEMORY_DISABLED", "记忆已在设置中关闭"),
             sensitive = true,

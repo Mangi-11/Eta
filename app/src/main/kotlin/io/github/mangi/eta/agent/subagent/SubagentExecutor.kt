@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -30,6 +31,7 @@ internal class SubagentExecutor(
     private val executionContext: TerminalExecutionContext?,
     private val onProgress: (AgentEvent.SubagentProgress) -> Unit,
     private val nanoTime: () -> Long = System::nanoTime,
+    private val openVikingToolNames: Set<String> = emptySet(),
 ) {
     fun execute(
         parentRound: Int,
@@ -140,6 +142,14 @@ internal class SubagentExecutor(
 
         val childToolExecutor = AgentModelClient.ToolExecutor { subCall ->
             childController.throwIfCancelled()
+            if (subCall.name in AgentOpenVikingToolCatalog.names &&
+                (subCall.name !in openVikingToolNames || subCall.name in AgentOpenVikingToolCatalog.writes)
+            ) {
+                return@ToolExecutor AgentModelClient.ToolResult(
+                    org.json.JSONObject().put("ok", false).put("code", "OPENVIKING_SUBAGENT_BLOCKED").toString(),
+                    sensitive = true,
+                )
+            }
             if (!profile.isToolAllowed(subCall.name)) {
                 AgentModelClient.ToolResult(
                     content = JSONObject()
@@ -171,6 +181,7 @@ internal class SubagentExecutor(
                 runController = childController,
                 skillContext = skillContext,
                 memoryContext = memoryContext,
+                openVikingToolNames = openVikingToolNames.intersect(AgentOpenVikingToolCatalog.reads),
                 additionalTools = profile.filterTools(mcpTools),
                 executionContext = executionContext,
                 capabilitiesProvider = capabilitiesProvider,

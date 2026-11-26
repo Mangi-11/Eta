@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.screens.memory.OpenVikingSettingsScreen
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -754,15 +755,20 @@ fun AgentAppRoot(
                             onImport = agentState::importBackup,
                         )
                     }
+                    entry<AppRoute.OpenVikingSettings>(swipeDismiss = activeSwipeDismiss) {
+                        OpenVikingSettingsScreen(onBack = ::popRoute)
+                    }
                     entry<AppRoute.Memory>(swipeDismiss = activeSwipeDismiss) {
                         LaunchedEffect(Unit) {
                             memory.refreshMemory()
+                            memory.observeOpenViking()
                         }
                         AgentMemoryScreen(
                             state = memory.memoryState,
                             onAction = { action ->
                                 when (action) {
                                     AgentMemoryAction.NavigateBack -> popRoute()
+                                    AgentMemoryAction.OpenOpenVikingSettings -> pushRoute(AppRoute.OpenVikingSettings)
                                     is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
                                     is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
                                     AgentMemoryAction.Save -> memory.saveMemory()

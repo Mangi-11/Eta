@@ -52,9 +52,10 @@ internal object AgentRuntimeConnection {
     private val idleUnbind = Runnable { unbindIfIdle() }
 
     private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val connected = service?.let(::Messenger) ?: return resetDeadBinding()
             synchronized(lock) {
-                messenger = Messenger(service)
+                messenger = connected
                 binding = false
                 bound = true
                 connectionLatch.countDown()
@@ -66,7 +67,7 @@ internal object AgentRuntimeConnection {
             }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) {
+        override fun onServiceDisconnected(name: ComponentName?) {
             synchronized(lock) {
                 messenger = null
                 // 普通断线由系统自动重连当前 binding；不要叠加第二次 bindService。
@@ -76,11 +77,11 @@ internal object AgentRuntimeConnection {
             }
         }
 
-        override fun onBindingDied(name: ComponentName) {
+        override fun onBindingDied(name: ComponentName?) {
             resetDeadBinding()
         }
 
-        override fun onNullBinding(name: ComponentName) {
+        override fun onNullBinding(name: ComponentName?) {
             resetDeadBinding()
         }
     }
@@ -189,7 +190,7 @@ internal object AgentRuntimeConnection {
 
     private fun resetDeadBinding() {
         val context = synchronized(lock) {
-            val currentContext = appContext.takeIf { bound }
+            val currentContext = appContext.takeIf { bound || binding }
             messenger = null
             binding = false
             bound = false

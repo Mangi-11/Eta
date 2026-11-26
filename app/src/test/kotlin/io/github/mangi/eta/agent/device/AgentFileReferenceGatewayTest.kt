@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.device
 
+import io.github.mangi.eta.testing.PosixIntegrationTest
+import org.junit.experimental.categories.Category
 import android.net.Uri
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
@@ -23,6 +25,7 @@ class AgentFileReferenceGatewayTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun appReadableFilesAndDirectoriesNeverAskForRoot() {
         val file = temporaryFolder.newFile("report.txt").apply { writeText("ordinary file") }
@@ -43,6 +46,7 @@ class AgentFileReferenceGatewayTest {
         )
     }
 
+    @Category(PosixIntegrationTest::class)
     @Test
     fun documentWithNoFilesystemPathIsImportedIntoPersistentWorkspace() {
         val context = RuntimeEnvironment.getApplication()

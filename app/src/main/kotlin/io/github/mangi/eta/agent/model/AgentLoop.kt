@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -53,6 +54,7 @@ internal class AgentLoop(
     private val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     private val roleplayContext: RoleplayRunContext? = null,
     initialSupplementIndex: Int = 0,
+    private val requestContext: AgentRequestContext? = null,
 ) {
     data class Result(
         val content: String,
@@ -155,6 +157,7 @@ internal class AgentLoop(
             }
             publishTranscript()
             if (purpose.allowsTools) context.compact()
+            if (roleplayContext == null) requestContext?.prepare(messages)
             val requestMessages = AssistantScreenContextProjection.project(
                 roleplayContext?.projectMessages(messages) ?: messages,
             )
@@ -418,10 +421,15 @@ internal class AgentLoop(
     private fun steeringPrompt(supplement: String): String =
         "用户补充指令：$supplement\n\n请基于当前任务上下文继续执行，不要从头重复已经完成或已经验证过的操作。"
 
-    private fun steeringMessage(supplement: String): JSONObject =
-        AgentConversationCodec.userTextMessage(steeringPrompt(supplement))
-            .put("_eta_message_id", "user-$operationId-supplement-${++supplementIndex}")
+    private fun steeringMessage(supplement: String): JSONObject {
+        val messageId = "user-$operationId-supplement-${++supplementIndex}"
+        if (roleplayContext == null) {
+            requestContext?.userInput(messageId, supplement, AgentRuntimeWire.SUPPLEMENT_SOURCE_USER)
+        }
+        return AgentConversationCodec.userTextMessage(steeringPrompt(supplement))
+            .put("_eta_message_id", messageId)
             .put("_eta_steering", true)
+    }
 
     private fun executeToolBatch(
         round: Int,

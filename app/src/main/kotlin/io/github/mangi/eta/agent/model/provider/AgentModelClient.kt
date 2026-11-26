@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentRequestContext
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -127,10 +130,46 @@ internal object AgentModelClient {
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
+        requestContext: AgentRequestContext? = null,
+        openVikingToolNames: Set<String> = emptySet(),
+        openVikingEnabled: Boolean = false,
+        openVikingPrewarm: ((Set<String>) -> OpenVikingOpening.SystemPrompt)? = null,
+        openVikingPromptAfterCompaction: (() -> OpenVikingOpening.SystemPrompt?)? = null,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
         val initialCapabilities = capabilitiesProvider()
+        fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
+            if (rewriteReply) return JSONArray()
+            val tools = AgentToolCatalog.build(
+                terminalTools = config.terminalTools,
+                browserTools = config.browserTools,
+                deviceDirectTools = config.deviceDirectTools,
+                deviceSensitiveReadTools = config.deviceSensitiveReadTools,
+                deviceSensitiveActionTools = config.deviceSensitiveActionTools,
+                skillGitHubDiscovery = true,
+                skillGitHubInstall = true,
+                memoryTools = memoryContext.enabled && !openVikingEnabled,
+                openVikingTools = openVikingToolNames,
+                memoryWritable = roleplayContext == null,
+                capabilities = capabilities,
+                localWebSearch = !config.usesHostedWebSearch,
+                disabledTools = Prefs.disabledTools(),
+            )
+            for (index in 0 until additionalTools.length()) {
+                tools.put(additionalTools.opt(index))
+            }
+            return toolFilter?.invoke(tools) ?: tools
+        }
+        val tools = toolsFor(initialCapabilities)
+        val useOpenVikingPrompt = openVikingEnabled && roleplayContext == null && !rewriteReply
+        val activeOpenVikingTools = toolNames(tools).intersect(AgentOpenVikingToolCatalog.names)
+        var openVikingPrompt = openVikingPrewarm?.takeIf { useOpenVikingPrompt }?.invoke(activeOpenVikingTools)
+            ?: OpenVikingOpening.SystemPrompt()
+        fun systemMessages(rootAvailable: Boolean): JSONArray = AgentPromptBuilder.buildSystemMessages(
+            config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
+            extraSystemContext, useOpenVikingPrompt, activeOpenVikingTools, openVikingPrompt,
+        )
         val messages = AgentPromptBuilder.buildInitialMessages(
             config,
             prompt,
@@ -142,6 +181,9 @@ internal object AgentModelClient {
             roleplayContext = roleplayContext,
             executionContext = executionContext,
             extraSystemContext = extraSystemContext,
+            openVikingEnabled = useOpenVikingPrompt,
+            openVikingTools = activeOpenVikingTools,
+            openVikingPrompt = openVikingPrompt,
         )
         if (rewriteReply) {
             messages.put(messages.length() - 1, AgentConversationCodec.userTextMessage(
@@ -158,38 +200,11 @@ internal object AgentModelClient {
         }
         if (compactOnly) messages.remove(messages.length() - 1)
         val transcript = JSONArray()
-        // 旧 history 中的无效消息可能在组装时被跳过，系统边界不能由 history 条数倒推。
-        val systemCount = AgentPromptBuilder.buildSystemMessages(
-            config,
-            skillContext,
-            memoryContext,
-            initialCapabilities.rootAvailable,
-            roleplayContext,
-            executionContext,
-            extraSystemContext,
-        ).length()
-        fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
-            if (rewriteReply) return JSONArray()
-            val tools = AgentToolCatalog.build(
-                terminalTools = config.terminalTools,
-                browserTools = config.browserTools,
-                deviceDirectTools = config.deviceDirectTools,
-                deviceSensitiveReadTools = config.deviceSensitiveReadTools,
-                deviceSensitiveActionTools = config.deviceSensitiveActionTools,
-                skillGitHubDiscovery = true,
-                skillGitHubInstall = true,
-                memoryTools = memoryContext.enabled,
-                memoryWritable = roleplayContext == null,
-                capabilities = capabilities,
-                localWebSearch = !config.usesHostedWebSearch,
-                disabledTools = Prefs.disabledTools(),
-            )
-            for (index in 0 until additionalTools.length()) {
-                tools.put(additionalTools.opt(index))
-            }
-            return toolFilter?.invoke(tools) ?: tools
+        val systemCount = systemMessages(initialCapabilities.rootAvailable).length()
+        fun refreshSystemMessages(rootAvailable: Boolean) {
+            val system = systemMessages(rootAvailable)
+            for (index in 0 until systemCount) messages.put(index, system.getJSONObject(index))
         }
-        val tools = toolsFor(initialCapabilities)
         onEvent(
             AgentEvent.RunStarted(
                 initialImages = images.size,
@@ -205,18 +220,7 @@ internal object AgentModelClient {
         fun toolsForRound(): JSONArray {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
-                val systemMessages = AgentPromptBuilder.buildSystemMessages(
-                    config,
-                    skillContext,
-                    memoryContext,
-                    capabilities.rootAvailable,
-                    roleplayContext,
-                    executionContext,
-                    extraSystemContext,
-                )
-                for (index in 0 until systemMessages.length()) {
-                    messages.put(index, systemMessages.getJSONObject(index))
-                }
+                refreshSystemMessages(capabilities.rootAvailable)
                 promptRootAvailable = capabilities.rootAvailable
                 publishedTools = toolsFor(capabilities)
                 return publishedTools
@@ -257,7 +261,19 @@ internal object AgentModelClient {
             },
             runController = runController,
             traceFormatter = traceFormatter,
-            onEvent = onEvent,
+            onEvent = { event ->
+                onEvent(event)
+                if (useOpenVikingPrompt && event is AgentEvent.ContextCompaction &&
+                    event.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED
+                ) {
+                    val updated = openVikingPromptAfterCompaction?.invoke()
+                    if (updated != null && updated != openVikingPrompt) {
+                        openVikingPrompt = updated
+                        refreshSystemMessages(promptRootAvailable)
+                    }
+                }
+            },
+            requestContext = requestContext,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
             initialSupplementIndex = initialSupplementIndex,
@@ -427,6 +443,7 @@ internal object AgentModelClient {
         val summaryThroughUserTurn: Int = 0,
         val messageId: String = "",
         val compactionArchiveId: String = "",
+        val compactionEpochId: String = "",
     )
 
     fun interface ToolExecutor {

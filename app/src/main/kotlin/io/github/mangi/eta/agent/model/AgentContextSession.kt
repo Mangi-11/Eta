@@ -105,6 +105,14 @@ internal class AgentContextSession(
             )
             val candidate = outcome.messages
             runController.throwIfCancelled()
+            for (index in systemCount until candidate.length()) {
+                val message = candidate.getJSONObject(index)
+                if (message.optBoolean("_eta_context_summary") &&
+                    message.optString("_eta_compaction_archive_id") == outcome.archiveId
+                ) {
+                    message.put("_eta_compaction_epoch_id", operation)
+                }
+            }
             val wasCompacted = compacted
             compacted = true
             try {

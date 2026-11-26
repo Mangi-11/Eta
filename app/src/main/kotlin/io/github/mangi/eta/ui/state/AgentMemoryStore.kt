@@ -1,6 +1,19 @@
 package io.github.mangi.eta.ui.state
 
 import android.content.Context
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
+import io.github.mangi.eta.ui.model.openVikingSummaryText
+import io.github.mangi.eta.data.repository.OpenVikingSecretStore
+import io.github.mangi.eta.data.repository.OpenVikingCredentialState
+import io.github.mangi.eta.data.repository.OpenVikingSettingsRepository
+import io.github.mangi.eta.data.model.OpenVikingLocalStatus
+import io.github.mangi.eta.data.datastore.SettingsDataStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,6 +41,41 @@ internal class AgentMemoryStore(
     var memoryState by mutableStateOf(AgentMemoryUiState())
         private set
 
+    suspend fun observeOpenViking() {
+        try {
+            combine(OpenVikingSettingsRepository.settingsFlow(), SettingsDataStore.memoryEnabledFlow()) { settings, enabled ->
+                settings to enabled
+            }.distinctUntilChanged()
+                .collectLatest { (settings, enabled) ->
+                    val (available, connection) = withContext(Dispatchers.IO) {
+                        val available = settings.enabled &&
+                            OpenVikingSecretStore(appContext).credential(settings.secretRevision) is OpenVikingCredentialState.Available
+                        val connection = runCatching { settings.validate(); settings.connectionId() }.getOrNull()
+                        available to connection
+                    }
+                    val active = enabled && available && connection != null
+                    fun publish(status: OpenVikingLocalStatus) {
+                        memoryState = memoryState.copy(
+                            openVikingActive = active,
+                            openVikingSummary = openVikingSummaryText(appContext, settings, status, available, enabled),
+                        )
+                    }
+                    publish(OpenVikingLocalStatus())
+                    if (active) {
+                        flow { emitAll(OpenVikingSettingsRepository.statusFlow(appContext, connection)) }
+                            .flowOn(Dispatchers.IO)
+                            .collect { publish(it) }
+                    }
+                }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            AndroidAgentLogger.warnThrottled("openviking_memory_status_failed") {
+                "OpenViking status unavailable: type=${failure.safeLogType()}"
+            }
+        }
+    }
+
     fun refreshMemory() {
         if (!hasLoadedOnce) {
             memoryState = memoryState.copy(isLoading = true, notice = null)
@@ -45,7 +93,7 @@ internal class AgentMemoryStore(
                         val nextDraft = if (keepDraft) memoryState.draft else snapshot.content
                         val nextBytes = if (keepDraft) memoryState.draftBytes else snapshot.byteSize
                         hasLoadedOnce = true
-                        memoryState = AgentMemoryUiState(
+                        memoryState = memoryState.copy(
                             enabled = enabled,
                             isLoading = false,
                             draft = nextDraft,

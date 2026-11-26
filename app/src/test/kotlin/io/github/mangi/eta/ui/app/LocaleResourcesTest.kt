@@ -28,6 +28,9 @@ class LocaleResourcesTest {
 
     @Test
     fun supportedLocalesSelectExpectedResourcesAndOthersFallBackToEnglish() {
+        assertEquals("OpenViking Enhancement", localizedString("en-US", R.string.openviking_settings_title))
+        assertEquals("OpenViking 增强", localizedString("zh-CN", R.string.openviking_settings_title))
+        assertEquals("OpenViking 增強", localizedString("zh-TW", R.string.openviking_settings_title))
         assertEquals("Settings", localizedString("en-US", R.string.route_settings))
         assertEquals("设置", localizedString("zh-CN", R.string.route_settings))
         assertEquals("设置", localizedString("zh-SG", R.string.route_settings))
