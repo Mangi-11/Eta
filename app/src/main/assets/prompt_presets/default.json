@@ -1,0 +1,7 @@
+{
+  "schema": 3,
+  "name": "系统默认（Eta 原始）",
+  "description": "使用 Eta 与当前模型配置的系统提示词。",
+  "enabled": false,
+  "segment_overrides": {}
+}

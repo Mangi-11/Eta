@@ -3,6 +3,7 @@ package io.github.mangi.eta
 import io.github.mangi.eta.agent.runtime.AgentJobNotice
 import io.github.mangi.eta.agent.runtime.AgentJobWakeCoordinator
 import android.content.Context
+import io.github.mangi.eta.agent.prompt.AgentRequestSnapshot
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingSyncScheduler
 import io.github.mangi.eta.agent.skill.SkillRuntime
@@ -66,6 +67,7 @@ internal class AppContainer(
     }
 
     private fun scheduleBackgroundWarmup() {
+        applicationScope.launch { AgentRequestSnapshot.init(appContext) }
         applicationScope.launch { OpenVikingSyncScheduler.observeSettings(appContext) }
         applicationScope.launch {
             val jobs = TerminalRuntime.backgroundJobs(appContext)

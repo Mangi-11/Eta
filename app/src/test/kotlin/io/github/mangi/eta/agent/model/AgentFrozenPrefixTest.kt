@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
+import io.github.mangi.eta.agent.prompt.PromptCustomization
 import io.github.mangi.eta.agent.runtime.AgentConversationRuntimeState
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.FrozenPrefixState
@@ -83,6 +84,29 @@ class AgentFrozenPrefixTest {
         assertFalse(AgentToolDirectory.schemas(JSONArray(resumed.tools)).containsKey("fetch_url"))
     }
 
+    @Test
+    fun customizationInvalidatesTheFrozenPrefixAndItsMetadataRoundTrips() {
+        val first = run(config)
+        val customization = PromptCustomization(true, mapOf("base" to "edited identity", "core" to "edited core"))
+        val edited = run(config, frozen = first.prefix, history = history, customization = customization)
+        assertNotEquals(first.prefix.epoch, edited.prefix.epoch)
+        assertTrue(edited.system.contains("edited core"))
+        assertEquals(listOf("base", "core"), edited.prefix.prompt.segmentMetadata.values
+            .filter { it.overridden }.map { it.id })
+        val stored = checkNotNull(AgentConversationRuntimeState.decode(
+            AgentConversationRuntimeState(frozenPrefix = edited.prefix).encode(),
+        ).frozenPrefix)
+        val replayed = run(config, frozen = stored, history = history, customization = customization)
+        assertEquals(edited.prefix, replayed.prefix)
+        assertEquals(edited.system, replayed.system)
+        assertEquals(edited.tools, replayed.tools)
+
+        val reset = run(config, frozen = edited.prefix, history = history)
+        assertEquals(first.prefix.epoch, reset.prefix.epoch)
+        assertEquals(first.system, reset.system)
+        assertEquals(first.tools, reset.tools)
+    }
+
     private data class Result(val system: String, val tools: String, val prefix: FrozenPrefixState)
 
     private fun run(
@@ -91,6 +115,7 @@ class AgentFrozenPrefixTest {
         history: List<AgentModelClient.ConversationMessage> = emptyList(),
         mode: String = "off",
         persona: OpenVikingOpening.SystemPrompt? = null,
+        customization: PromptCustomization = PromptCustomization(),
     ): Result {
         var published = frozen
         lateinit var captured: ProviderRequest
@@ -105,6 +130,7 @@ class AgentFrozenPrefixTest {
         AgentModelClient.complete(config, "current turn", { error("Unexpected tool") },
             provider = provider, history = history, frozenPrefix = frozen, onFrozenPrefix = { published = it },
             toolLoadingMode = mode,
+            promptCustomization = customization,
             capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
             openVikingEnabled = persona != null, openVikingPrewarm = persona?.let { prompt -> { _ -> prompt } },
         )

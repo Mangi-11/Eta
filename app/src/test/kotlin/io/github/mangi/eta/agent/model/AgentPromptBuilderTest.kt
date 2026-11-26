@@ -3,6 +3,8 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
+import io.github.mangi.eta.agent.prompt.PromptCustomization
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.skill.SkillIndexEntry
 import io.github.mangi.eta.agent.device.RootAccessState
@@ -16,6 +18,24 @@ import org.junit.Test
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
 class AgentPromptBuilderTest {
+    @Test
+    fun fullPromptStillIncludesRunGuidanceAndCurrentOpenVikingPersona() {
+        val system = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("provider default", terminalTools = true, browserTools = false),
+            skillContext = SkillContext.EMPTY, memoryContext = AgentMemoryContext.DISABLED,
+            rootAvailable = false, extraSystemContext = "scheduled run guidance",
+            openVikingEnabled = true, openVikingTools = setOf("ov_read"),
+            openVikingPrompt = OpenVikingOpening.SystemPrompt(identity = "mounted identity"),
+            customization = PromptCustomization(true, mapOf("full" to "my complete local prompt")),
+        )
+        val messages = (0 until system.length()).map { system.getJSONObject(it).getString("content") }
+        assertEquals("my complete local prompt", messages.first())
+        assertEquals("scheduled run guidance", messages[1])
+        assertTrue(messages.any { it.contains("mounted identity") })
+        assertTrue(messages.any { it.contains("ov_read") })
+        assertFalse(messages.any { it.contains("provider default") })
+    }
+
     @Test
     fun rootPromptOnlyDependsOnGrantSoTransientProbeStatesKeepThePrefixStable() {
         fun prompt(state: RootAccessState) = AgentPromptBuilder.buildSystemMessages(

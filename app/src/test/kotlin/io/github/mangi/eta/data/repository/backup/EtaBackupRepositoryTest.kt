@@ -1,6 +1,11 @@
 package io.github.mangi.eta.data.repository.backup
 
+import io.github.mangi.eta.agent.prompt.PromptCustomization
+import io.github.mangi.eta.agent.prompt.PromptCustomizationStore
+import io.github.mangi.eta.agent.prompt.SystemPromptSegment
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.data.repository.PromptCustomizationRepository
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
@@ -56,6 +61,7 @@ class EtaBackupRepositoryTest {
     fun setUp() {
         EtaDatabase.closeForTests()
         context.deleteDatabase("eta.db")
+        Prefs.initLocal(context)
         SettingsDataStore.init(context)
         runBlocking {
             SettingsDataStore.setSelection(null, null)
@@ -63,6 +69,43 @@ class EtaBackupRepositoryTest {
         }
         ProviderRepository.init(context)
         AgentMemoryRepository.init(context)
+    }
+
+    @Test
+    fun promptProfileBackupRestoresOverridesAndHistoryAndOlderBackupsKeepLocalEdits() = runBlocking {
+        val original = PromptCustomizationRepository.read()
+        val base = SystemPromptSegment.BASE.id
+        val customization = PromptCustomization()
+            .edit(enabled = true, segmentOverrides = mapOf(base to "第一版"))
+            .edit(segmentOverrides = mapOf(base to "Second version", SystemPromptSegment.SKILLS.id to ""))
+        val local = customization.resetToDefault()
+        val output = ByteArrayOutputStream()
+        try {
+            assertTrue(PromptCustomizationStore.save(customization))
+            EtaBackupRepository.export(context, output)
+            val backup = output.toByteArray()
+            assertTrue(PromptCustomizationStore.save(local))
+            val updateBeforeRestore = PromptCustomizationStore.updates.value
+
+            EtaBackupRepository.inspect(context, ByteArrayInputStream(backup))
+            EtaBackupRepository.import(context, ByteArrayInputStream(backup))
+            assertEquals(customization, PromptCustomizationStore.load())
+            assertTrue(PromptCustomizationStore.updates.value > updateBeforeRestore)
+
+            val legacy = Json.encodeToString(EtaBackupDocument(schemaVersion = 3, exportedAt = 0))
+            EtaBackupRepository.import(context, ByteArrayInputStream(legacy.toByteArray()))
+            assertEquals(customization, PromptCustomizationStore.load())
+        } finally {
+            assertTrue(PromptCustomizationRepository.write(original))
+        }
+    }
+
+    @Test(expected = EtaBackupException::class)
+    fun inspectRejectsMalformedPromptProfile() = runBlocking {
+        val input = """{"format":"eta-backup","schemaVersion":4,"exportedAt":0,
+            "promptCustomization":{"segment_overrides":{"base":42}}}"""
+        EtaBackupRepository.inspect(context, ByteArrayInputStream(input.toByteArray()))
+        Unit
     }
 
     @Test

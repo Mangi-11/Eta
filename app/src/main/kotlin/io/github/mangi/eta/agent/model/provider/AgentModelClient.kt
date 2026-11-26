@@ -10,6 +10,10 @@ import io.github.mangi.eta.agent.model.AgentTokenEstimator
 import io.github.mangi.eta.agent.model.AgentUserWireReplay
 import io.github.mangi.eta.agent.model.AgentRequestContext
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.prompt.PromptCustomization
+import io.github.mangi.eta.agent.prompt.PromptCustomizationStore
+import io.github.mangi.eta.agent.prompt.SystemPromptSegment
+import io.github.mangi.eta.agent.model.EditableSystemMessage
 import io.github.mangi.eta.agent.runtime.FrozenPrefixState
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingOpening
 import io.github.mangi.eta.R
@@ -159,6 +163,7 @@ internal object AgentModelClient {
         openVikingEnabled: Boolean = false,
         openVikingPrewarm: ((Set<String>) -> OpenVikingOpening.SystemPrompt)? = null,
         openVikingPromptAfterCompaction: (() -> OpenVikingOpening.SystemPrompt?)? = null,
+        promptCustomization: PromptCustomization = PromptCustomizationStore.load(),
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
@@ -177,6 +182,7 @@ internal object AgentModelClient {
 
         var directRecipes = if (!progressiveMode) JSONArray(recipeSchemas(initialCapabilities).values) else JSONArray()
         val prefixInputs = JSONArray(additionalTools.toString()).apply {
+            if (promptCustomization.active) put(promptCustomization.revision)
             if (progressiveMode && mcpDeferred) put(JSONArray(dynamicGroups.map { it.id }.sorted()))
             else put(mcpTools)
             if (!progressiveMode) put(directRecipes)
@@ -193,7 +199,17 @@ internal object AgentModelClient {
                 it.capabilities.rootAvailable == initialCapabilities.rootAvailable
         }
         val restoredTools = restored?.let { runCatching { JSONArray(it.publishedToolsJson) }.getOrNull() }
-        val restoredSystem = restored?.let { runCatching { JSONArray(it.prompt.systemMessagesJson) }.getOrNull() }
+        val restoredSystem = restored?.let { state ->
+            runCatching {
+                JSONArray(state.prompt.systemMessagesJson).apply {
+                    for ((index, metadata) in state.prompt.segmentMetadata) {
+                        val segment = SystemPromptSegment.entries.firstOrNull { it.id == metadata.id } ?: continue
+                        val text = optJSONObject(index)?.optString("content") ?: continue
+                        put(index, EditableSystemMessage(segment, metadata.overridden, text))
+                    }
+                }
+            }.getOrNull()
+        }
         fun fullDirectory(capabilities: AgentToolCapabilities): JSONArray =
             AgentToolDirectory.buildForRun(
                 config = config,
@@ -232,21 +248,25 @@ internal object AgentModelClient {
         val activeOpenVikingTools = toolNames(tools).intersect(AgentOpenVikingToolCatalog.names)
         var openVikingPrompt = openVikingPrewarm?.takeIf { useOpenVikingPrompt }?.invoke(activeOpenVikingTools)
             ?: OpenVikingOpening.SystemPrompt()
-        fun systemMessages(rootAvailable: Boolean): JSONArray = AgentPromptBuilder.buildSystemMessages(
+        fun localSystemMessages(rootAvailable: Boolean): JSONArray = AgentPromptBuilder.buildLocalSystemMessages(
             config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
-            extraSystemContext, useOpenVikingPrompt, activeOpenVikingTools, openVikingPrompt,
-            deferredToolIndex = progressive?.indexMessage(),
+            extraSystemContext, useOpenVikingPrompt, progressive?.indexMessage(), promptCustomization,
         )
-        // OpenViking's pinned persona stays in its encrypted epoch cache. Persist only
-        // the local system prefix and reattach the remote suffix at request time.
-        val freshSystem = systemMessages(initialCapabilities.rootAvailable)
-        val initialSystem = if (restoredSystem != null) {
-            JSONArray(restoredSystem.toString()).apply {
-                if (useOpenVikingPrompt) put(freshSystem.getJSONObject(freshSystem.length() - 1))
+
+        fun appendRemotePrompt(messages: JSONArray) {
+            if (useOpenVikingPrompt) {
+                AgentPromptBuilder.appendOpenVikingSystemMessages(
+                    messages, activeOpenVikingTools, openVikingPrompt, promptCustomization,
+                )
             }
-        } else freshSystem
-        var systemCount = initialSystem.length()
-        val messages = initialSystem
+        }
+
+        // Only the local system prefix is stored in the conversation checkpoint.
+        // OpenViking persona text is attached from its encrypted cache on every run.
+        val messages = restoredSystem ?: localSystemMessages(initialCapabilities.rootAvailable)
+        var localSystemCount = messages.length()
+        appendRemotePrompt(messages)
+        var systemCount = messages.length()
         val replayScope = AgentUserWireReplay.Scope(sessionId, epoch)
         history.forEach { item ->
             runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let { message ->
@@ -275,12 +295,15 @@ internal object AgentModelClient {
         var reselectNativeGroupsOnResume = false
         fun publishPrefix(capabilities: AgentToolCapabilities, tools: JSONArray) {
             if (!freezePrefix) return
-            val localCount = systemCount - if (useOpenVikingPrompt) 1 else 0
-            val localSystem = JSONArray((0 until localCount).map(messages::getJSONObject))
+            val localSystem = JSONArray((0 until localSystemCount).map(messages::getJSONObject))
+            val segmentMetadata = (0 until localSystem.length()).mapNotNull { index ->
+                val message = localSystem.optJSONObject(index) as? EditableSystemMessage ?: return@mapNotNull null
+                index to FrozenPrefixState.SegmentMetadata(message.segment.id, message.overridden)
+            }.toMap()
             val next = FrozenPrefixState(
                 epoch = epoch,
                 capabilities = capabilities,
-                prompt = FrozenPrefixState.Prompt(localSystem.toString()),
+                prompt = FrozenPrefixState.Prompt(localSystem.toString(), segmentMetadata),
                 publishedToolsJson = tools.toString(),
                 nativeGroups = nativeGroups,
                 toolLoadingMode = toolLoadingMode,
@@ -293,7 +316,9 @@ internal object AgentModelClient {
         }
 
         fun refreshSystemMessages(rootAvailable: Boolean) {
-            val system = systemMessages(rootAvailable)
+            val system = localSystemMessages(rootAvailable)
+            localSystemCount = system.length()
+            appendRemotePrompt(system)
             if (system.length() == systemCount) {
                 for (index in 0 until systemCount) messages.put(index, system.getJSONObject(index))
                 return
@@ -389,6 +414,13 @@ internal object AgentModelClient {
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
             roleplayContext = roleplayContext,
             initialSupplementIndex = initialSupplementIndex,
+            omittedSystemSegments = promptCustomization.takeIf { it.active }?.let { edits ->
+                val blank = edits.segmentOverrides.filterValues(String::isBlank).keys
+                if (edits.overrideFor(SystemPromptSegment.FULL) == null) blank
+                else blank + SystemPromptSegment.entries.filterNot {
+                    it == SystemPromptSegment.FULL || it.remotePersona
+                }.map { it.id }
+            },
             toolsForRound = ::toolsForRound,
         )
         val result = try {

@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.roleplay
 import android.content.Context
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.agent.model.EditableSystemMessage
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
@@ -37,7 +38,11 @@ internal data class RoleplayRunContext(
             estimateTokens = { CharacterWorldbook.estimateEntryTokens(expand(it)) },
         )
         val projected = (0 until source.length()).map { index ->
-            JSONObject(source.getJSONObject(index).toString()).apply {
+            val message = source.getJSONObject(index)
+            if (message is EditableSystemMessage) {
+                return@map EditableSystemMessage(message.segment, message.overridden, message.getString("content"))
+            }
+            JSONObject(message.toString()).apply {
                 if (optBoolean(PERSONA_MARKER)) {
                     put("content", personaPrompt(worldbook.beforeCharacter, worldbook.afterCharacter))
                     remove(PERSONA_MARKER)

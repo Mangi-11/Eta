@@ -53,6 +53,15 @@ import io.github.mangi.eta.ui.model.SkillItemUi
 import io.github.mangi.eta.ui.model.ToolGroupUi
 import io.github.mangi.eta.ui.model.ToolItemUi
 import io.github.mangi.eta.ui.navigation.NewProviderType
+import io.github.mangi.eta.ui.screens.prompts.PromptStudioScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEditorScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptVersionsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptPresetsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptSnapshotsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptSnapshotDetailScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEffectiveScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEffectiveItemScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptIntegrityScreen
 import io.github.mangi.eta.ui.screens.providers.CommunityCatalogScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderDetailScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderListScreen
@@ -256,7 +265,7 @@ class AppThemeAndScreensTest {
             view.setParentCompositionContext(recomposer)
             view.setContent {
                 key(screenIndex) {
-                    AgentAppTheme(appearance = AppearanceSettings()) {
+                    AgentAppTheme(appearance = AppearanceSettings(), provideGlassHost = true) {
                         pageDensity = LocalDensity.current.density
                         when (screenIndex) {
                             0 -> AppearanceSettingsScreen(onBack = { backPressedCount++ })
@@ -308,13 +317,23 @@ class AppThemeAndScreensTest {
                             30 -> CompactionModelSettingsScreen(onBack = { backPressedCount++ })
                             31 -> ToolRecipesScreen(onEdit = {}, onBack = { backPressedCount++ })
                             32 -> ToolRecipeEditScreen(name = "fixture_recipe", onBack = { backPressedCount++ })
+                            33 -> PromptStudioScreen(onBack = {}, onNavigate = {})
+                            34 -> PromptEditorScreen(onBack = {})
+                            35 -> PromptVersionsScreen(onBack = {})
+                            36 -> PromptPresetsScreen(onBack = {}, onEditPreset = { _, _ -> })
+                            37 -> PromptEditorScreen(onBack = {}, presetMode = true)
+                            38 -> PromptSnapshotsScreen(onBack = {}, onOpen = {})
+                            39 -> PromptSnapshotDetailScreen(fileName = "snapshot-test.json", onBack = {})
+                            40 -> PromptEffectiveScreen(onBack = {}, onOpenSegment = { _, _ -> })
+                            41 -> PromptEffectiveItemScreen(segment = -1, fileName = "snapshot-test.json", onBack = {})
+                            42 -> PromptIntegrityScreen(onBack = {})
                         }
                     }
                 }
             }
 
             activity.setContentView(view)
-            for (index in 0..32) {
+            for (index in 0..42) {
                 screenIndex = index
                 repeat(3) { composeFrame(activity, frameClock) }
                 assertEquals(baseDensity, pageDensity, 0.001f)
@@ -323,6 +342,22 @@ class AppThemeAndScreensTest {
                     "Expected non-empty semantics tree for screenIndex=$index",
                     nodes.isNotEmpty(),
                 )
+                val promptTitle = when (index) {
+                    33 -> R.string.prompt_studio_title
+                    34 -> R.string.prompt_studio_editor_title
+                    35 -> R.string.prompt_studio_versions_title
+                    36 -> R.string.prompt_preset_title
+                    38 -> R.string.prompt_snapshot_title
+                    39 -> R.string.prompt_snapshot_detail_title
+                    40, 41 -> R.string.prompt_effective_title
+                    42 -> R.string.prompt_integrity_title
+                    else -> null
+                }
+                if (promptTitle != null) assertTrue("Expected prompt title for screenIndex=$index", showsText(activity, promptTitle))
+                if (index == 37) {
+                    assertTrue(showsText(activity, R.string.prompt_preset_editor_new) ||
+                        showsText(activity, R.string.prompt_preset_editor_title))
+                }
                 if (index == 30) assertTrue(showsText(activity, R.string.compaction_model_custom))
                 if (index == 31) assertTrue(showsText(activity, R.string.recipe_import))
                 if (index == 1 || index == 8) {

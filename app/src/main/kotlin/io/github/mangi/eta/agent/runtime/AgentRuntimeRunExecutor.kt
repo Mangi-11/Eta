@@ -22,6 +22,7 @@ import io.github.mangi.eta.agent.memory.ConversationMemoryPins
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
+import io.github.mangi.eta.agent.prompt.PromptCustomizationStore
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
@@ -482,6 +483,7 @@ internal class AgentRuntimeRunExecutor(
                 roleplayContext = roleplayContext,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
                 compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
+                promptCustomization = PromptCustomizationStore.load(),
                 frozenPrefix = runtimeState.restored?.frozenPrefix,
                 onFrozenPrefix = runtimeState::saveFrozenPrefix,
                 initialTokenBaseline = runtimeState.restored?.tokenBaseline,

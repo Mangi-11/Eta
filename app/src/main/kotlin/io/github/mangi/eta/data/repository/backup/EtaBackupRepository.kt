@@ -30,12 +30,20 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.InputStream
 import java.io.OutputStream
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
 import io.github.mangi.eta.data.repository.ProviderCredentialRepository
+import io.github.mangi.eta.data.repository.PromptCustomizationRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 
 /** Eta 用户数据备份；旧备份没有角色字段时保留设备上的角色库。 */
@@ -55,6 +63,7 @@ internal data class EtaBackupDocument(
     val memoryMd: String = "",
     val roleplay: CharacterBackupData? = null,
     val toolRecipes: List<String>? = null,
+    val promptCustomization: JsonObject? = null,
 ) {
     companion object {
         const val FORMAT = "eta-backup"
@@ -142,6 +151,9 @@ internal object EtaBackupRepository {
                     phase = "export_tool_recipes"
                     writer.value("toolRecipes", ListSerializer(String.serializer()),
                         AgentToolRecipeRepository.get(appContext).backupEntries())
+                    phase = "export_prompt_customization"
+                    val prompt = PromptCustomizationRepository.read()?.let(::decodeStoredPrompt) ?: emptyPrompt
+                    writer.value("promptCustomization", JsonObject.serializer(), prompt)
                     EtaBackupSummary(providers.size, providers.sumOf { it.models.size }, conversationCount,
                         messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size)
                 }
@@ -165,6 +177,7 @@ internal object EtaBackupRepository {
             EtaBackupJsonStreams.stage(appContext, input) { phase = it }.use { staged ->
                 phase = "validate_import"
                 val summary = EtaBackupValidation.validate(staged)
+                val backupPrompt = staged.header.promptCustomization?.also(::validatePrompt)?.toString()
                 val recipeStore = AgentToolRecipeRepository.get(appContext)
                 val backupRecipes = staged.header.toolRecipes?.let(recipeStore::decodeBackup)
                 val previousRecipes = backupRecipes?.let { recipeStore.all() }
@@ -187,6 +200,8 @@ internal object EtaBackupRepository {
                 withContext(NonCancellable) {
                     var memoryWriteStarted = false
                     var recipesRestored = false
+                    var promptWriteStarted = false
+                    var previousPrompt: String? = null
                     try {
                         database.withTransaction {
                             cancellation.ensureActive()
@@ -235,6 +250,12 @@ internal object EtaBackupRepository {
                                 recipeStore.restoreBackup(backupRecipes)
                                 recipesRestored = true
                             }
+                            if (backupPrompt != null) {
+                                phase = "restore_prompt_customization"
+                                previousPrompt = PromptCustomizationRepository.read()
+                                promptWriteStarted = true
+                                check(PromptCustomizationRepository.write(backupPrompt))
+                            }
                             cancellation.ensureActive()
                         }
                     } catch (failure: Throwable) {
@@ -250,6 +271,13 @@ internal object EtaBackupRepository {
                         }
                         if (recipesRestored) {
                             try { recipeStore.restoreBackup(checkNotNull(previousRecipes)) } catch (restoreFailure: Throwable) {
+                                failure.addSuppressed(restoreFailure)
+                            }
+                        }
+                        if (promptWriteStarted) {
+                            try {
+                                check(PromptCustomizationRepository.rollback(checkNotNull(backupPrompt), previousPrompt))
+                            } catch (restoreFailure: Throwable) {
                                 failure.addSuppressed(restoreFailure)
                             }
                         }
@@ -305,8 +333,42 @@ internal object EtaBackupRepository {
         EtaBackupJsonStreams.stage(context.applicationContext, input).use { staged ->
             val summary = EtaBackupValidation.validate(staged)
             staged.header.toolRecipes?.let { AgentToolRecipeRepository.get(context).decodeBackup(it) }
+            staged.header.promptCustomization?.let(::validatePrompt)
             summary
         }
+    }
+
+    private val emptyPrompt = JsonObject(mapOf("enabled" to JsonPrimitive(false)))
+
+    private fun decodeStoredPrompt(raw: String): JsonObject? =
+        runCatching { Json.decodeFromString(JsonObject.serializer(), raw).also(::validatePrompt) }.getOrNull()
+
+    private fun validatePrompt(prompt: JsonObject) {
+        val history = prompt["history"]
+        if (!validPromptRecord(prompt) ||
+            (history != null && (history !is JsonArray || history.any { it !is JsonObject || !validPromptRecord(it) }))
+        ) {
+            throw EtaBackupException(
+                AppStrings.get(
+                    R.string.backup_err_invalid_prompt_customization,
+                    "Invalid system prompt customization in the backup.",
+                ),
+            )
+        }
+    }
+
+    private fun validPromptRecord(record: JsonObject): Boolean {
+        fun validPrimitive(key: String, valid: (JsonPrimitive) -> Boolean): Boolean =
+            record[key]?.let { it is JsonPrimitive && valid(it) } ?: true
+
+        val overrides = record["segment_overrides"]
+        return validPrimitive("enabled") { !it.isString && it.booleanOrNull != null } &&
+            validPrimitive("version") { !it.isString && it.intOrNull != null } &&
+            validPrimitive("updated_at") { !it.isString && it.longOrNull != null } &&
+            validPrimitive("revision") { it.isString } &&
+            validPrimitive("base") { it.isString } &&
+            validPrimitive("base_system_prompt") { it.isString } &&
+            (overrides == null || (overrides is JsonObject && overrides.values.all { it is JsonPrimitive && it.isString }))
     }
 
     private suspend fun <T> exportRows(load: suspend (Int) -> List<T>, write: suspend (T) -> Unit) {

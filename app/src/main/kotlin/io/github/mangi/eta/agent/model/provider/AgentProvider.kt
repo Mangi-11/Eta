@@ -49,7 +49,10 @@ internal data class ProviderRequest(
     val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     val toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     val outputLimit: Int? = null,
+    val omittedSystemSegments: Set<String>? = null,
 ) {
+    val snapshotCaptured = java.util.concurrent.atomic.AtomicBoolean(false)
+
     val effectiveConfig: AgentModelClient.ModelConfig get() {
         val connected = ProviderConnectionProfile.forAuthMode(config.authMode)?.let { profile ->
             config.copy(

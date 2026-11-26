@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Info
@@ -529,6 +530,12 @@ private fun SettingsPageContent(
                     key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
                     icon = Icons.Rounded.Compress,
                     history = enhancementHistory,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.prompt_studio_title),
+                    summary = stringResource(R.string.prompt_studio_section_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.EditNote) },
+                    onClick = { onNavigate(AppRoute.PromptStudio) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.compaction_model_title),

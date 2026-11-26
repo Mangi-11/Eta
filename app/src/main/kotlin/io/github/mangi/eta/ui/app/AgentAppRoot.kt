@@ -101,6 +101,15 @@ import io.github.mangi.eta.ui.screens.terminal.TerminalEntryScreen
 import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenGalleryScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenSettingsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEditorScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEffectiveItemScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptEffectiveScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptIntegrityScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptPresetsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptSnapshotDetailScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptSnapshotsScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptStudioScreen
+import io.github.mangi.eta.ui.screens.prompts.PromptVersionsScreen
 import io.github.mangi.eta.ui.screens.tools.AgentToolsScreen
 import io.github.mangi.eta.ui.screens.tools.ToolRecipeEditScreen
 import io.github.mangi.eta.ui.screens.tools.ToolRecipesScreen
@@ -758,6 +767,69 @@ fun AgentAppRoot(
                     }
                     entry<AppRoute.AppearanceSettings>(swipeDismiss = activeSwipeDismiss) {
                         AppearanceSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.PromptStudio>(swipeDismiss = activeSwipeDismiss) {
+                        PromptStudioScreen(
+                            onBack = ::popRoute,
+                            onNavigate = { route -> pushRoute(route) },
+                        )
+                    }
+
+                    entry<AppRoute.PromptEditor> {
+                        PromptEditorScreen(
+                            onBack = ::popRoute,
+                        )
+                    }
+
+                    entry<AppRoute.PromptVersions>(swipeDismiss = activeSwipeDismiss) {
+                        PromptVersionsScreen(onBack = ::popRoute)
+                    }
+
+                    entry<AppRoute.PromptPresets>(swipeDismiss = activeSwipeDismiss) {
+                        PromptPresetsScreen(
+                            onBack = ::popRoute,
+                            onEditPreset = { name, builtin -> pushRoute(AppRoute.PromptPresetEditor(name, builtin)) },
+                        )
+                    }
+
+                    entry<AppRoute.PromptPresetEditor> { route ->
+                        PromptEditorScreen(
+                            onBack = ::popRoute,
+                            presetMode = true,
+                            presetName = route.name,
+                            builtinPreset = route.builtin,
+                        )
+                    }
+
+                    entry<AppRoute.PromptSnapshots>(swipeDismiss = activeSwipeDismiss) {
+                        PromptSnapshotsScreen(
+                            onBack = ::popRoute,
+                            onOpen = { fileName -> pushRoute(AppRoute.PromptSnapshotDetail(fileName)) },
+                        )
+                    }
+
+                    entry<AppRoute.PromptSnapshotDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        PromptSnapshotDetailScreen(
+                            fileName = route.fileName,
+                            onBack = ::popRoute,
+                        )
+                    }
+
+                    entry<AppRoute.PromptEffective>(swipeDismiss = activeSwipeDismiss) {
+                        PromptEffectiveScreen(
+                            onBack = ::popRoute,
+                            onOpenSegment = { fileName, index -> pushRoute(AppRoute.PromptEffectiveItem(index, fileName)) },
+                        )
+                    }
+                    entry<AppRoute.PromptEffectiveItem>(swipeDismiss = activeSwipeDismiss) { route ->
+                        PromptEffectiveItemScreen(
+                            segment = route.segment,
+                            fileName = route.fileName,
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.PromptIntegrity>(swipeDismiss = activeSwipeDismiss) {
+                        PromptIntegrityScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.DataBackup>(swipeDismiss = activeSwipeDismiss) {
                         DataBackupScreen(

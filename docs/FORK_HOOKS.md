@@ -260,4 +260,50 @@ Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
 
 ## Phase 5 · PromptStudio
 
-Hook list pending the Phase 5 port.
+### Fork-owned code
+
+- `agent/prompt/` owns the segment IDs, editable profile and five-entry history,
+  preset import and export, conflict analysis, opt-in provider snapshots,
+  snapshot diffs, and the read-only integrity report. The seven bundled presets
+  live in `app/src/main/assets/prompt_presets/`.
+- `data/repository/PromptCustomizationRepository.kt` owns the serialized profile
+  in private agent preferences. The typed agent store and backup repository use
+  the same storage and update signal.
+- `ui/screens/prompts/` owns the overview, editor (including preset editing),
+  versions, presets, snapshots and snapshot details, effective prompt and its
+  inspector, and integrity page. The list pages use the v4 Miuix scaffold,
+  keyed rows, lifecycle-aware loading and debounced editor analysis.
+
+### Upstream hook points
+
+| Files | Hook to verify after rebasing |
+| --- | --- |
+| `AppContainer.kt` | Initialize local snapshot storage on the background warmup scope. |
+| `agent/model/AgentPromptBuilder.kt`, `agent/memory/openviking/OpenVikingPrompt.kt` | Expose default segments and apply enabled overrides at assembly time. Keep roleplay projection, preserve the disabled profile’s provider message grouping, and attach the OpenViking suffix separately. |
+| `agent/runtime/{AgentRuntimeRunExecutor,AgentConversationRuntimeState}.kt`, `agent/model/provider/AgentModelClient.kt` | Load one profile per run, include its active revision in frozen-prefix identity, and preserve local segment metadata in checkpoint state. Older checkpoints decode without segment metadata. OpenViking persona files stay outside the frozen local prefix. |
+| `agent/roleplay/RoleplayRunContext.kt`, `agent/model/AgentLoop.kt`, `agent/model/provider/AgentProvider.kt` | Carry segment metadata through roleplay projection and into snapshot capture without serializing it onto the provider wire. |
+| `agent/model/provider/AnthropicMessagesProvider.kt`, `agent/model/provider/gemini/{GeminiInteractionsProvider,VertexGenerateContentProvider}.kt`, `agent/model/provider/openai/{OpenAiChatCompletionsProvider,OpenAiResponsesProvider}.kt` | Capture the system segments and active tool descriptions at each supported provider entry point. Snapshots omit credentials and non-system message content. |
+| `agent/skill/SkillRuntime.kt` | Build the preview skill index without writing management metadata. |
+| `data/repository/backup/EtaBackupRepository.kt` | Stream the optional `promptCustomization` object in schema v4, including history. Validate it during inspection and before import, preserve the local profile when absent, and restore the previous value if the database transaction fails. Saved preset collections, request snapshots and integrity logs stay local. |
+| `ui/screens/settings/SettingsScreen.kt`, `ui/navigation/AppRoute.kt`, `ui/app/{AgentAppRoot,AgentAppShell}.kt` | Expose the native Settings entry and register all ten destinations and pane titles. Route editor Back through the unsaved-changes dialog. |
+| `ui/components/ScaffoldPage.kt` | Allow the editor’s single-row bottom action bar to reserve space below its scrolling content. |
+| `app/src/main/res/values*/strings.xml` | Keep PromptStudio labels, formatted statistics and backup validation messages aligned in English, Simplified Chinese and Traditional Chinese. |
+
+### Rebase checks
+
+- Keep the official application ID, release version and Miuix version. Keep
+  OpenViking under Memory and the MCP exposure switch under MCP Servers.
+- Exercise a disabled profile, a blank segment override, full prompt mode,
+  roleplay projection, OpenViking persona refresh and frozen-prefix restore.
+- Cover all routes and screen titles, profile backup and older backup imports,
+  preset round trips, request snapshot privacy and diff classification in the
+  Windows test gate.
+
+### Tests
+
+- `agent/prompt/` · `PromptConflictAnalyzerTest.kt`, `PromptCustomizationTest.kt`,
+  `PromptPresetCodecTest.kt`, `PromptStudioIntegrationTest.kt`
+- `agent/model/` · `AgentFrozenPrefixTest.kt`, `AgentPromptBuilderTest.kt`
+- `data/repository/backup/` · `EtaBackupRepositoryTest.kt`
+- `ui/app/` · `AppThemeAndScreensTest.kt`, `LocaleResourcesTest.kt`
+- `ui/navigation/` · `AppRouteSerializationTest.kt`

@@ -79,7 +79,13 @@ internal data class FrozenPrefixState(
     )
 
     @Serializable
-    data class Prompt(val systemMessagesJson: String)
+    data class Prompt(
+        val systemMessagesJson: String,
+        val segmentMetadata: Map<Int, SegmentMetadata> = emptyMap(),
+    )
+
+    @Serializable
+    data class SegmentMetadata(val id: String, val overridden: Boolean)
 
 }
 

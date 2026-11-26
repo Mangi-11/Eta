@@ -50,6 +50,7 @@ fun ScaffoldPage(
     listState: LazyListState = rememberLazyListState(),
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
     compactTitle: Boolean = false,
+    bottomBar: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -90,6 +91,7 @@ fun ScaffoldPage(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        bottomBar = { bottomBar?.invoke() },
         topBar = {
             AdaptiveTopAppBar(
                 title = title,
@@ -120,12 +122,13 @@ fun ScaffoldPage(
                     contentPadding = PaddingValues(
                         start = sidePadding,
                         top = innerPadding.calculateTopPadding(),
+                        bottom = if (bottomBar == null) 0.dp else innerPadding.calculateBottomPadding(),
                         end = sidePadding,
                     ),
                 ) {
                     content()
                     item(key = "bottom_spacer") {
-                        PageBottomSpacer()
+                        if (bottomBar == null) PageBottomSpacer() else Spacer(Modifier.height(12.dp))
                     }
                 }
             }
