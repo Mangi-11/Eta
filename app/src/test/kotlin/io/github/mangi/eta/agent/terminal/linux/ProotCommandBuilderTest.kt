@@ -42,6 +42,7 @@ class ProotCommandBuilderTest {
     @Test fun publicSharesRequireExplicitAndroidStorageGrant() {
         assertFalse(ProotCommandBuilder.permittedSharedSource("/storage/emulated/0/Documents", false))
         assertFalse(ProotCommandBuilder.permittedSharedSource("/sdcard/Documents", false))
+        assertFalse(ProotCommandBuilder.permittedSharedSource("/storage/emulated/0/../0/Documents", false))
         assertTrue(ProotCommandBuilder.permittedSharedSource("/storage/emulated/0/Documents", true))
         assertTrue(ProotCommandBuilder.permittedSharedSource(temporary.root.path, false))
     }

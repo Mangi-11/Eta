@@ -119,7 +119,7 @@ internal class AgentContextCompactor(
         val windowCapChars = config.knownContextWindow?.let { (it.toLong() * 12L) / 10L } ?: 96_000L
         val targetChars = minOf(maxOf(96_000L, windowCapChars), 480_000L, suffixChars[0] * 4 / 10)
         val budgetSplit = splits.first { suffixChars[it] <= targetChars || it == splits.last() }
-        val users = history.indices.filter { history[it].optString("role") == "user" && !history[it].optBoolean("_eta_observation") }
+        val users = history.indices.filter { AgentConversationCodec.isHumanUser(history[it]) }
         val closedUsers = users.filterIndexed { index, start ->
             val next = users.getOrNull(index + 1) ?: history.size
             val found = allSplits.binarySearch(next)
@@ -187,7 +187,7 @@ internal class AgentContextCompactor(
                         contextSummary = true,
                         compactedUserTurns = covered,
                         compactionArchiveId = archiveId,
-                        summaryThroughUserTurn = maxOf(covered + if (protectedUser != null) 1 else 0,
+                        summaryThroughUserTurn = maxOf(covered + if (protectedUser?.let(AgentConversationCodec::isHumanUser) == true) 1 else 0,
                             durable.maxOfOrNull { it.summaryThroughUserTurn } ?: 0),
                     )))
                     protectedUser?.let { result.put(retainedMessage(it)) }

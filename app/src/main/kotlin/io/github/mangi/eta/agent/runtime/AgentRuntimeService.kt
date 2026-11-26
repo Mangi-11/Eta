@@ -1,5 +1,10 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointStore
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import android.annotation.SuppressLint
@@ -49,6 +54,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -141,7 +150,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_KEEP_ALIVE || runs.all().isEmpty()) {
+        if (intent?.action != ACTION_KEEP_ALIVE || (runs.all().isEmpty() && pendingJobWakes.isEmpty())) {
             stopSelf(startId)
         }
         return START_NOT_STICKY
@@ -295,6 +304,13 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         thread(name = "agent-runtime-image-ingest") {
             val prepared = runCatching {
                 run.session.controller.throwIfCancelled()
+                val uiPayload = incoming.request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+                    ?.let { AgentUiHandoffPayload.from(it.payload) }
+                if (incoming.request.operation == AgentRuntimeWire.OP_CHAT && uiPayload != null &&
+                    uiPayload.origin != AgentUiHandoffPayload.ORIGIN_JOB_WAKEUP) {
+                    runCatching { AgentConversationRuntimeStore.resetJobWakes(this, uiPayload.conversationId) }
+                        .onFailure { AndroidAgentLogger.warn("重置后台唤醒预算失败：${it.javaClass.simpleName}") }
+                }
                 run.awaitPredecessors()
                 val request = AgentRuntimeRequestConfigResolver.constrainPresentation(
                     AgentRuntimeImageTransfer.materialize(incoming), isEtaProcess,
@@ -363,10 +379,13 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     private fun startRun(
         request: AgentRuntimeWire.RunRequest,
         replyTo: Messenger? = null,
-    ) {
-        val run = admitRun(request, replyTo) ?: return
+        onStarted: () -> Unit = {},
+    ): Boolean {
+        val run = admitRun(request, replyTo) ?: return false
         run.prepared(request)
+        onStarted()
         executePreparedRun(run)
+        return true
     }
 
     private fun admitRun(
@@ -585,6 +604,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     "Agent runtime archive persistence failed: type=${throwable.safeLogType()}"
                 )
             }
+        runCatching { AgentJobWakePolicy.saveCompletedTurn(this, request, result) }
+            .onFailure { AndroidAgentLogger.warn("Background continuation save failed: type=${it.safeLogType()}") }
+        val payload = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+            ?.let { AgentUiHandoffPayload.from(it.payload) }
+        if (payload?.origin == AgentUiHandoffPayload.ORIGIN_JOB_WAKEUP) publishRun(request, started = false)
     }
 
     private fun postTerminalOverlay(
@@ -899,6 +923,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             sendSteerResponse(runId, replyTo, accepted = false)
             return
         }
+        resetJobWakeBudget(run.conversationId)
         AndroidAgentLogger.info(
             "Agent runtime supplement received: index=${event.index}, chars=${event.text.length}"
         )
@@ -934,10 +959,37 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         guiControl.resumeForUser()
     }
 
+    /** Select and enqueue on Main, then checkpoint the accepted notice on the delivery worker. */
+    internal fun deliverJobNotice(conversationId: String, notice: String, jobId: String): Boolean {
+        val accepted = onMain(mainHandler) {
+            val active = runs.all().firstOrNull { run ->
+                !run.session.isTerminal && run.request.config.terminalTools && run.conversationId == conversationId &&
+                    run.request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
+            }
+            if (destroyed || active == null || "terminal_job" in Prefs.disabledTools() ||
+                !AgentRuntimePolicy.permissions(Prefs.localAgentPreferences()).terminalTools
+            ) return@onMain null
+            if (active.supplement(notice, AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB, jobId) == null) {
+                return@onMain null
+            }
+            active.snapshotRequest()
+        } ?: return false
+
+        runCatching { AgentRunCheckpointStore.saveSupplements(this, accepted) }
+            .onFailure { AndroidAgentLogger.warn("Background job checkpoint failed: type=${it.safeLogType()}") }
+        return true
+    }
+
+    private fun resetJobWakeBudget(conversationId: String) {
+        runCatching { AgentConversationRuntimeStore.resetJobWakes(this, conversationId) }
+            .onFailure { AndroidAgentLogger.warn("重置后台唤醒预算失败：${it.javaClass.simpleName}") }
+    }
+
     private fun requestSupplement(runId: String?, text: String) {
         val supplementText = text.trim()
         if (supplementText.isBlank()) return
         val run = displayedRun?.takeIf { it.runId == runId } ?: return
+        resetJobWakeBudget(run.conversationId)
         if (guiControl.state.value.userPaused && guiControl.state.value.ownerRunId == null) return
         overlayHost.setCapsuleInputMode(focusable = false)
         runs.get(run.runId)?.let { active ->
@@ -1240,11 +1292,171 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             Prefs.localAgentPreferences()
         )
 
+    internal data class RunPublication(val conversationId: String?, val runId: String, val started: Boolean)
+
+    internal enum class WakeRejectReason(private val resId: Int, private val fallback: String) {
+        EXECUTION_SERVICE_REJECTED(R.string.job_wake_rejected_service, "系统限制后台启动，本次仅通知"),
+        POLICY_DISABLED(R.string.job_wake_rejected_policy, "会话配置或工具权限不允许继续，本次仅通知"),
+        STALE_BASE(R.string.job_wake_rejected_stale, "会话已变更或基座已过期，本次仅通知"),
+        DELIVERY_TIMEOUT(R.string.job_wake_rejected_timeout, "服务启动超时，本次仅通知"),
+        RUNTIME_BUSY(R.string.job_wake_rejected_busy, "会话忙或运行队列已满，本次仅通知"),
+        INTERNAL_ERROR(R.string.job_wake_rejected_error, "后台唤醒异常，本次仅通知");
+
+        val userMessage: String get() = AppStrings.get(resId, fallback)
+    }
+
+    internal sealed interface WakeResult {
+        data object Accepted : WakeResult
+        data class Rejected(val reason: WakeRejectReason) : WakeResult
+    }
+
     companion object {
         @Volatile
         private var activeInstance: AgentRuntimeService? = null
 
-        // 有活跃任务且开启常亮开关时为 true；同步投影到 App 前台窗口、悬浮窗并持有屏幕唤醒锁。
+        private val publicationEvents = MutableSharedFlow<RunPublication>(
+            extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        val runPublications: SharedFlow<RunPublication> = publicationEvents.asSharedFlow()
+        private val pendingJobWakes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private const val JOB_WAKE_ADMISSION_TIMEOUT_MS = 5_000L
+
+        private fun publishRun(request: AgentRuntimeWire.RunRequest, started: Boolean) {
+            runCatching {
+                val id = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+                    ?.let { AgentUiHandoffPayload.from(it.payload).conversationId }
+                publicationEvents.tryEmit(RunPublication(id, request.runId, started))
+            }
+        }
+
+        internal fun deliverToActiveRun(conversationId: String, notice: String, jobId: String): Boolean =
+            activeInstance?.deliverJobNotice(conversationId, notice, jobId) ?: false
+
+        private enum class WakeAdmission { Waiting, Accepted, Abandoned }
+
+        /** Prepare on the delivery worker. Main only admits the already prepared request. */
+        internal fun wakeForJobCompletionDetailed(
+            context: Context,
+            base: AgentContinuationBaseStore.Base,
+            notice: String,
+            jobId: String,
+        ): WakeResult {
+            if (Looper.myLooper() == Looper.getMainLooper()) return WakeResult.Rejected(WakeRejectReason.RUNTIME_BUSY)
+            val newRunId = "run-${UUID.randomUUID()}"
+            val main = Handler(Looper.getMainLooper())
+            val stopped = AtomicBoolean(false)
+            if (!AgentExecutionService.acquire(context, "run:$newRunId", allowBoundFallback = true) {
+                    stopped.set(true)
+                    main.post { activeInstance?.cancelRun(newRunId) }
+                }) return WakeResult.Rejected(WakeRejectReason.EXECUTION_SERVICE_REJECTED)
+
+            var handedOver = false
+            try {
+                pendingJobWakes += newRunId
+                val app = context.applicationContext
+                val store = AgentContinuationBaseStore.default(app)
+                val fence = store.wakeFence(base.conversationId)
+                val latest = store.load(base.conversationId)
+                if (latest == null || latest.runId != base.runId || latest.savedAt != base.savedAt) {
+                    return WakeResult.Rejected(WakeRejectReason.STALE_BASE)
+                }
+                val history = runBlocking(Dispatchers.IO) { AgentJobWakePolicy.loadHistory(app, base.conversationId) }
+                    ?: return WakeResult.Rejected(WakeRejectReason.STALE_BASE)
+                val resolved = runBlocking(Dispatchers.IO) {
+                    ConversationRuntimeConfigResolver.resolve(
+                        history.first, preferences = Prefs.localAgentPreferences(), supportsSearchSuggestions = true,
+                    )
+                }
+                if (resolved == null || !resolved.canWakeForTerminalJob || "terminal_job" in Prefs.disabledTools()) {
+                    return WakeResult.Rejected(WakeRejectReason.POLICY_DISABLED)
+                }
+                if (!AgentJobWakePolicy.isFresh(latest, history.second)) return WakeResult.Rejected(WakeRejectReason.STALE_BASE)
+
+                val request = AgentContinuationBuilder.buildJobNotice(
+                    latest, AgentJobWakePolicy.notice(latest, resolved, notice), jobId, newRunId,
+                ).copy(config = resolved.config)
+
+                if (!fence.isCurrent()) return WakeResult.Rejected(WakeRejectReason.STALE_BASE)
+                app.startService(Intent(app, AgentRuntimeService::class.java).setAction(ACTION_KEEP_ALIVE))
+                val deadline = android.os.SystemClock.uptimeMillis() + JOB_WAKE_ADMISSION_TIMEOUT_MS
+                while (activeInstance == null && !stopped.get()) {
+                    val remaining = deadline - android.os.SystemClock.uptimeMillis()
+                    if (remaining <= 0) return WakeResult.Rejected(WakeRejectReason.DELIVERY_TIMEOUT)
+                    Thread.sleep(minOf(25L, remaining))
+                }
+                if (stopped.get()) return WakeResult.Rejected(WakeRejectReason.EXECUTION_SERVICE_REJECTED)
+
+                val admission = java.util.concurrent.atomic.AtomicReference(WakeAdmission.Waiting)
+                val rejected = java.util.concurrent.atomic.AtomicReference(WakeRejectReason.RUNTIME_BUSY)
+                val completed = CountDownLatch(1)
+                val attempt = Runnable {
+                    try {
+                        if (admission.get() != WakeAdmission.Waiting) return@Runnable
+                        val instance = activeInstance?.takeUnless { it.destroyed } ?: return@Runnable
+                        when {
+                            stopped.get() -> rejected.set(WakeRejectReason.EXECUTION_SERVICE_REJECTED)
+                            !fence.isCurrent() -> rejected.set(WakeRejectReason.STALE_BASE)
+                            else -> instance.startRun(request, onStarted = {
+                                if (!stopped.get() && admission.compareAndSet(WakeAdmission.Waiting, WakeAdmission.Accepted)) {
+                                    publishRun(request, true)
+                                } else {
+                                    // Use the existing cancellation path before execution is dispatched.
+                                    rejected.set(WakeRejectReason.EXECUTION_SERVICE_REJECTED)
+                                    instance.cancelRun(newRunId)
+                                }
+                            })
+                        }
+                    } catch (failure: Exception) {
+                        rejected.set(WakeRejectReason.INTERNAL_ERROR)
+                        AndroidAgentLogger.warn("后台唤醒投递失败：${failure.javaClass.simpleName}")
+                    } finally {
+                        completed.countDown()
+                    }
+                }
+                if (!main.post(attempt)) return WakeResult.Rejected(WakeRejectReason.DELIVERY_TIMEOUT)
+                val finished = try {
+                    completed.await(JOB_WAKE_ADMISSION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+                if (!finished && admission.compareAndSet(WakeAdmission.Waiting, WakeAdmission.Abandoned)) {
+                    main.removeCallbacks(attempt)
+                    return WakeResult.Rejected(WakeRejectReason.DELIVERY_TIMEOUT)
+                }
+                handedOver = admission.get() == WakeAdmission.Accepted
+                return if (handedOver) WakeResult.Accepted else WakeResult.Rejected(rejected.get())
+            } catch (failure: Exception) {
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                AndroidAgentLogger.warn("后台唤醒失败：${failure.javaClass.simpleName}")
+                return WakeResult.Rejected(WakeRejectReason.INTERNAL_ERROR)
+            } finally {
+                pendingJobWakes -= newRunId
+                if (!handedOver) {
+                    AgentExecutionService.release("run:$newRunId")
+                    main.post {
+                        activeInstance?.let { instance ->
+                            if (pendingJobWakes.isEmpty() && instance.runs.all().isEmpty() && instance.displayedRun == null &&
+                                !instance.guiControl.state.value.userPaused) instance.stopSelf()
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun <T> onMain(handler: Handler, action: () -> T?): T? {
+            if (Looper.myLooper() == Looper.getMainLooper()) return runCatching(action).getOrNull()
+            val task = java.util.concurrent.FutureTask<T?> { runCatching(action).getOrNull() }
+            handler.post(task)
+            return try { task.get(5, TimeUnit.SECONDS) } catch (failure: Exception) {
+                task.cancel(false)
+                handler.removeCallbacks(task)
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                null
+            }
+        }
+
+        // 有活跃任务且开启常亮开关时，投影到可见窗口并持有屏幕唤醒锁。
         private val keepScreenOnState = MutableStateFlow(false)
         val keepScreenOn = keepScreenOnState.asStateFlow()
 

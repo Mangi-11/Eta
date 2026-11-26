@@ -102,7 +102,11 @@ class AgentAppStateConversationTitleTest {
         awaitCondition { !state.homeState.isStreaming }
 
         // 首轮回复完成后生成主题标题。
-        state.maybeGenerateConversationTitle(conversationId, "柜台后的少女抬起头，取出一本泛黄的星图笔记本。")
+        state.maybeGenerateConversationTitle(
+            conversationId,
+            "柜台后的少女抬起头，取出一本泛黄的星图笔记本。",
+            runId = latestUserRunId(state),
+        )
         awaitCondition { state.currentConversationTitle == "雨夜书店初遇" }
         assertEquals(1, generationCalls.get())
         val updatedSummary = summaryFor(state, conversationId)
@@ -117,7 +121,11 @@ class AgentAppStateConversationTitleTest {
         // 后续轮次完成后不再改写标题。
         state.sendCurrentMessage("我翻开第一页仔细查看里面的批注")
         awaitCondition { !state.homeState.isStreaming }
-        state.maybeGenerateConversationTitle(conversationId, "书页边缘用银墨水写着一段关于钟楼的坐标。")
+        state.maybeGenerateConversationTitle(
+            conversationId,
+            "书页边缘用银墨水写着一段关于钟楼的坐标。",
+            runId = latestUserRunId(state),
+        )
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
         assertEquals(1, generationCalls.get())
         assertEquals("雨夜书店初遇", state.currentConversationTitle)
@@ -142,7 +150,11 @@ class AgentAppStateConversationTitleTest {
 
         state.sendCurrentMessage("先聊聊今天的计划")
         awaitCondition { !state.homeState.isStreaming }
-        state.maybeGenerateConversationTitle(conversationId, "好的，我们从最重要的事项开始整理。")
+        state.maybeGenerateConversationTitle(
+            conversationId,
+            "好的，我们从最重要的事项开始整理。",
+            runId = latestUserRunId(state),
+        )
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
 
         assertEquals(0, generationCalls.get())
@@ -168,7 +180,11 @@ class AgentAppStateConversationTitleTest {
 
         state.sendCurrentMessage("今晚能看到木星吗")
         awaitCondition { !state.homeState.isStreaming }
-        state.maybeGenerateConversationTitle(conversationId, "今晚大气视宁度很好，木星的四颗伽利略卫星非常清晰。")
+        state.maybeGenerateConversationTitle(
+            conversationId,
+            "今晚大气视宁度很好，木星的四颗伽利略卫星非常清晰。",
+            runId = latestUserRunId(state),
+        )
         awaitCondition { generationCalls.get() == 1 }
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
         assertEquals("今晚能看到木星吗", state.currentConversationTitle)
@@ -176,7 +192,11 @@ class AgentAppStateConversationTitleTest {
         // 首轮失败或未启用后，第二轮完成不能消耗残留标记去改写标题。
         state.sendCurrentMessage("帮我调整望远镜焦距")
         awaitCondition { !state.homeState.isStreaming }
-        state.maybeGenerateConversationTitle(conversationId, "已经微调好了目镜焦距，现在可以清楚看到条纹。")
+        state.maybeGenerateConversationTitle(
+            conversationId,
+            "已经微调好了目镜焦距，现在可以清楚看到条纹。",
+            runId = latestUserRunId(state),
+        )
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
 
         assertEquals(1, generationCalls.get())
@@ -214,7 +234,11 @@ class AgentAppStateConversationTitleTest {
             titleGenerator = fakeTitleGenerator(generationCalls) { "日落海边照片分享" },
         )
 
-        state.maybeGenerateConversationTitle("conv-img", "这片日落海滩的晚霞太美了，海面全都是橘金色的倒影。")
+        state.maybeGenerateConversationTitle(
+            "conv-img",
+            "这片日落海滩的晚霞太美了，海面全都是橘金色的倒影。",
+            runId = latestUserRunId(state),
+        )
         awaitCondition { state.currentConversationTitle == "日落海边照片分享" }
         assertEquals(1, generationCalls.get())
     }
@@ -248,7 +272,7 @@ class AgentAppStateConversationTitleTest {
             titleGenerator = fakeTitleGenerator(generationCalls) { "不该覆盖分页长对话" },
         )
 
-        state.maybeGenerateConversationTitle("conv-paged", "我们去港口看看。")
+        state.maybeGenerateConversationTitle("conv-paged", "我们去港口看看。", runId = latestUserRunId(state))
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
 
         assertEquals(0, generationCalls.get())
@@ -390,6 +414,9 @@ class AgentAppStateConversationTitleTest {
         state.renameConversation(conversationId, "平行线 A")
         assertEquals("平行线 A", state.currentConversationTitle)
     }
+
+    private fun latestUserRunId(state: AgentAppState): String =
+        state.homeState.messages.filterIsInstance<UserMessageUi>().last().id.removePrefix("user-")
 
     private fun summaryFor(state: AgentAppState, conversationId: String) =
         state.conversationPaneState.conversations.first { it.id == conversationId }

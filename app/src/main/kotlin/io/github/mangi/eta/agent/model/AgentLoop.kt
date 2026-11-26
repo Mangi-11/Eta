@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.runtime.SteeringMessage
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -446,33 +447,30 @@ internal class AgentLoop(
         }
     }
 
-    private fun appendPendingSteeringMessage(): Boolean {
-        val supplement = runController.pollSteeringMessage() ?: return false
-        appendMessageBeforePendingObservation(steeringMessage(supplement))
-        context.userAppended()
-        turnMetrics.reset()
-        return true
-    }
+    private fun appendPendingSteeringMessage(): Boolean =
+        runController.pollSteeringMessage()?.let(::appendSteeringMessage) ?: false
 
-    private fun appendPendingSteeringOrSeal(): Boolean {
-        val supplement = runController.pollSteeringOrSeal() ?: return false
-        appendMessageBeforePendingObservation(steeringMessage(supplement))
-        context.userAppended()
-        turnMetrics.reset()
-        return true
-    }
+    private fun appendPendingSteeringOrSeal(): Boolean =
+        runController.pollSteeringOrSeal()?.let(::appendSteeringMessage) ?: false
 
-    private fun steeringPrompt(supplement: String): String =
-        "用户补充指令：$supplement\n\n请基于当前任务上下文继续执行，不要从头重复已经完成或已经验证过的操作。"
-
-    private fun steeringMessage(supplement: String): JSONObject {
+    private fun appendSteeringMessage(supplement: SteeringMessage): Boolean {
+        val human = supplement.source != AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB
         val messageId = "user-$operationId-supplement-${++supplementIndex}"
-        if (roleplayContext == null) {
-            requestContext?.userInput(messageId, supplement, AgentRuntimeWire.SUPPLEMENT_SOURCE_USER)
+        if (human && roleplayContext == null) {
+            requestContext?.userInput(messageId, supplement.text, AgentRuntimeWire.SUPPLEMENT_SOURCE_USER)
         }
-        return AgentConversationCodec.userTextMessage(steeringPrompt(supplement))
+        val message = if (human) AgentConversationCodec.userTextMessage(
+            "$USER_STEERING_PREFIX${supplement.text}\n\n请基于当前任务上下文继续执行，不要从头重复已经完成或已经验证过的操作。",
+        ) else AgentConversationCodec.jobNoticeMessage(supplement.text)
+        appendMessageBeforePendingObservation(message
             .put("_eta_message_id", messageId)
-            .put("_eta_steering", true)
+            .put("_eta_steering", true))
+        context.supplementAppended(human)
+        if (human) {
+            turnMetrics.reset()
+            readRepeatGuard.reset()
+        }
+        return true
     }
 
     private fun executeToolBatch(
@@ -818,7 +816,9 @@ internal class AgentLoop(
 
     private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 
-    private companion object {
+    companion object {
+        const val USER_STEERING_PREFIX = "用户补充指令："
+        const val JOB_STEERING_PREFIX = "后台命令完成通知（系统注入，不是用户发言）："
         // Explicit opt-in only: shell, GUI, images, mutable memory/tasks and MCP remain barriers.
         private val PARALLEL_READ_TOOLS = setOf(
             "read_file", "stat_file", "list_directory", "glob_files", "grep_files",

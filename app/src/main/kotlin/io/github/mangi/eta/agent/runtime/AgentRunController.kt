@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.ArrayDeque
@@ -7,6 +8,8 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+internal data class SteeringMessage(val text: String, val source: String)
 
 internal class AgentRunController {
     private val resources = CopyOnWriteArraySet<CancellableResource>()
@@ -19,7 +22,7 @@ internal class AgentRunController {
 
     private val lock = ReentrantLock()
     private val pauseCondition = lock.newCondition()
-    private val steeringMessages = ArrayDeque<String>()
+    private val steeringMessages = ArrayDeque<SteeringMessage>()
     private var acceptingSteering = true
     @Volatile
     private var paused = false
@@ -43,25 +46,25 @@ internal class AgentRunController {
     /**
      * 将补充指令排入下一个 turn。steering 不取消当前模型请求或工具批次。
      */
-    fun steer(text: String): Boolean {
+    fun steer(text: String, source: String = AgentRuntimeWire.SUPPLEMENT_SOURCE_USER): Boolean {
         val prompt = text.trim()
         if (prompt.isBlank()) return false
         lock.withLock {
             if (cancelled || !acceptingSteering) return false
-            steeringMessages.addLast(prompt)
+            steeringMessages.addLast(SteeringMessage(prompt, source))
         }
         return true
     }
 
     /** 默认逐条消费，避免后来的补充指令越过前一条的模型回合。 */
-    fun pollSteeringMessage(): String? =
+    fun pollSteeringMessage(): SteeringMessage? =
         lock.withLock { steeringMessages.pollFirst() }
 
     /**
      * 自然结束前原子地消费最后一条 steering；若队列为空则永久关闭本 run 的接收入口。
      * 这样 Service 不会在 loop 已返回后仍把补充指令误报为已接收。
      */
-    fun pollSteeringOrSeal(): String? =
+    fun pollSteeringOrSeal(): SteeringMessage? =
         lock.withLock {
             steeringMessages.pollFirst()?.let { return it }
             acceptingSteering = false

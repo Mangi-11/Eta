@@ -116,7 +116,7 @@ internal class OpenVikingRuntimeContext(
             runBlocking {
                 val all = (0 until messages.length()).map(messages::getJSONObject)
                 val users = all.filter {
-                    it.optString("role") == "user" && !it.optBoolean("_eta_observation") && !it.optBoolean("_eta_context_summary")
+                    io.github.mangi.eta.agent.model.AgentConversationCodec.isHumanUser(it) && !it.optBoolean("_eta_context_summary")
                 }
                 if (closed || !stillEnabled()) {
                     users.forEach { OpenVikingContextProjection.attach(it, "") }

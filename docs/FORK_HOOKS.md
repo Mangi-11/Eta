@@ -155,7 +155,65 @@ Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
 
 ## Phase 3 · Terminal background jobs and wakeup
 
-Hook list pending the Phase 3 port.
+### Fork-owned code
+
+- `agent/terminal/JobOutputRing.kt` keeps a bounded UTF-8 tail while preserving
+  output offsets. `JobCompletionSink.kt` carries delivery outcomes and fallback
+  reasons from the runtime to the terminal host.
+- `agent/runtime/AgentContinuationBaseStore.kt` dual-reads Gzip and legacy JSON.
+  It saves at most 4 MiB compressed and reads at most 32 MiB decoded. Snapshot
+  slices are deduplicated and oversized tool bodies are trimmed in the stored
+  copy. Pending invalidation is checked by identity so a queued removal cannot
+  delete a newer save. Wake admission uses a separate in-memory fence.
+- `agent/runtime/AgentJobNotice.kt`, `AgentJobWakeCoordinator.kt` and
+  `AgentJobWakePolicy.kt` build bounded notices, validate the latest human turn
+  and retry transient failures after 1, 3 and 5 seconds. Each job consumes at
+  most one slot in the eight-wake budget. A human turn or accepted Steer resets
+  the counter.
+- `ui/state/AgentToolActivityTermination.kt` closes projected tool states during
+  interrupted result recovery.
+
+### Upstream hook points
+
+| Files | Hook to verify after rebasing |
+| --- | --- |
+| `AppContainer.kt` | Install the completion sink before resuming job monitoring. Pass the host output lookup and recheck delivery eligibility during retries. |
+| `agent/terminal/{BackgroundTerminalJobs,BackgroundCommandNotification,DetachedTask,DetachedTaskSupervisor}.kt` | Own the timeout monitor, spill file, delivery state and foreground lease. Deliver from a separate worker, keep the lease through handoff and show the full fallback reason in an expanded notification. |
+| `agent/terminal/{RootShellTerminalController,ShellProcessSupervisor,SessionStatusProtocol,TerminalExecutionContext,TerminalRuntime}.kt`, `agent/model/catalog/AgentTerminalToolCatalog.kt`, `agent/tool/AgentLocalTools.kt` | Attach the source conversation to a background job, promote opted-in timeouts, retain output offsets, propagate Root loss and default explicit background starts to 30 minutes. Zero remains unlimited. |
+| `agent/runtime/{AgentRuntimeService,AgentRuntimeRunExecutor,AgentContinuationBuilder,AgentConversationRuntimeState,ConversationRuntimeConfigResolver,AgentRuntimePolicy}.kt` | Save completed continuations against the latest human message. Resolve current model and permissions off Main, then fence and admit a prepared wake on Main. Lease ownership transfers only upon acceptance. |
+| `agent/runtime/{AgentRuntimeSession,AgentRunController,RuntimeRunRegistry}.kt`, `agent/runtime/ipc/{AgentEvent,AgentRuntimeWire,AgentUiHandoffPayload}.kt` | Preserve supplement index and source during live delivery, steering and replay. Legacy messages default to human supplements. |
+| `agent/runtime/ipc/AgentRuntimeConnection.kt`, `ui/state/AgentAppState.kt` | Scope each bind and its callbacks to the application context and current main looper. Retire timed-out waits and abandoned binds, keep recovery IPC interruptible, and acknowledge only results with a runtime ID. |
+| `agent/runtime/archive/AgentRunCheckpointStore.kt`, `data/db/{ConversationDao,RuntimeRunDao}.kt` | Checkpoint accepted job supplements on the delivery worker. Query the latest human message separately from job notices. No schema change. |
+| `agent/model/{AgentLoop,AgentContextSession,AgentContextCompactor,AgentConversationCodec,AgentPromptBuilder}.kt`, `agent/model/provider/AgentModelClient.kt`, `agent/model/provider/openai/OpenAiRequestMessages.kt` | Project notices onto the provider wire as user-role payloads with distinct internal provenance. Keep notices out of human turn counters and strip their internal metadata before sending. |
+| `agent/memory/openviking/{OpenVikingMemoryRun,OpenVikingRuntimeContext}.kt` | Keep initial and live job notices out of human-input recall and capture while leaving normal turns eligible. |
+| `ui/state/{AgentAppState,AgentConversationStore,AgentConversationRevisionReducer,AgentPendingResultRecovery,AgentRunMessageProjector,AgentRuntimeHistoryReducer}.kt`, `ui/model/AgentChatUiState.kt` | Fence continuation invalidation before saving or deleting human history, observe runtime publications, and persist and recover job notices without changing title generation or human branching semantics. |
+| `ui/components/chat/{AgentChatBody,ChatMessageItem}.kt`, `ui/screens/terminal/DaemonTasksDialog.kt`, `ui/state/UserTerminalStore.kt` | Render background notices as native Miuix blocks and display terminal Root loss. Load task logs from an effect scoped to the expanded row. |
+| `app/src/main/res/values*/strings.xml` | Match wake rejection reasons, background notices and terminal status strings across English, Simplified Chinese and Traditional Chinese. |
+
+### Rebase checks
+
+- Retain the existing execution service lease, same-UID runtime boundary, official
+  scheduling and keep-screen-on logic. A completion may inject into an active
+  turn or start a prepared continuation. Quiet jobs and permanent rejections
+  take the notification path.
+- Verify large and legacy continuation files, the invalidate/save race, retries
+  against a replacement base, the single-slot budget, spill cursors and
+  independent timeout monitoring. Use the Windows POSIX selection for tests
+  that require real shell or filesystem semantics.
+- Run `AgentRuntimeConnectionTest` with the conversation loading, title, and
+  default reasoning suites to cover timeout, interruption, and null callbacks.
+
+### Updated upstream tests
+
+Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
+
+- `agent/model/` · `AgentContextRecoveryTest.kt`
+- `agent/model/catalog/` · `AgentToolCatalogTest.kt`
+- `agent/runtime/` · `AgentContinuationBuilderTest.kt`, `AgentRunControllerTest.kt`, `AgentRuntimeSessionTest.kt`, `RuntimeRunRegistryTest.kt`
+- `agent/runtime/ipc/` · `AgentRuntimeWireTest.kt`
+- `agent/terminal/` · `BackgroundCommandNotificationTest.kt`, `BackgroundTerminalJobsTest.kt`, `DetachedTaskSupervisorTest.kt`, `RootShellTerminalControllerCancellationTest.kt`, `RootShellTerminalControllerTest.kt`, `TerminalExecutionContextTest.kt`
+- `agent/terminal/linux/` · `ProotCommandBuilderTest.kt`
+- `ui/state/` · `AgentAppStateConversationLoadingTest.kt`, `AgentConversationRevisionReducerTest.kt`, `AgentPendingResultRecoveryTest.kt`, `AgentRunMessageProjectorTest.kt`
 
 ## Phase 4 · Tool loading and recipes
 

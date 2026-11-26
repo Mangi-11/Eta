@@ -141,8 +141,8 @@ internal object AgentPromptBuilder {
             messages.put(systemMessage(
                 "Eta 内置文件与终端工具。文件和命令共用本次运行的默认身份与工作区；已知路径可直接读取或写入，不必先查目录。" +
                     rootInstructions(rootAvailable) +
-                    "普通命令调用 terminal，只需 command；单次命令结束后进程会回收，不要用 & 起后台进程；持续 Shell 工作可 action=open 后用 session_id 复用，目录变化用会话内的 cd。" +
-                    "希望回复后继续运行的命令使用 terminal_job：start 提交任务，完成时会通知用户；list/read 查看进度，确实依赖结果时再 wait，stop 终止。日志路径可用于分页读取完整输出。跨任务服务使用 terminal_daemon。" +
+                    "普通命令调用 terminal，只需 command；不要用 & 起后台进程。长命令可显式启用 promote_on_timeout 超时后继续运行；持续 Shell 工作可 action=open 后用 session_id 复用，目录变化用会话内的 cd。" +
+                    "希望回复后继续运行的命令使用 terminal_job：start 提交，默认 wakeup 完成后继续当前对话；用户明确要求不唤醒时用 quiet，仅通知。list/read 查看进度，确实依赖结果时再 wait，stop 终止；用 from_offset 仅读新增日志，勿轮询。跨任务服务使用 terminal_daemon。" +
                     "后台服务仍可能退出、被系统回收或随设备重启结束，以实际状态为准。" +
                     "environment=android 操作 Android 宿主系统与设备（如 pm/cmd/am/dumpsys/settings/getprop/setprop/svc/appops/wm/input/logcat、查看 Android 进程、或在 Root 下检查 /data/data 应用私有目录），提供系统 Toybox（Root 下优先启用 Magisk/KernelSU/APatch 的 BusyBox ash），但无包管理器与完整开发运行时；" +
                     "environment=linux 使用设置中选定的完整 Linux 发行版，凡涉及代码开发、git 拉取/提交/diff、编写或运行 Python/Node.js/复杂 Shell 脚本、curl/jq/rg/fd/sqlite3 数据处理、安装依赖包、编译构建、APK 逆向分析或启动开发服务，终端与文件工具均应显式传 environment=\"linux\"。" +

@@ -4,6 +4,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.UserMessageUi
+import io.github.mangi.eta.ui.model.UserMessageOrigin
 
 /** 以用户轮次为边界同步裁剪展示消息与模型上下文。 */
 internal object AgentConversationRevisionReducer {
@@ -23,7 +24,10 @@ internal object AgentConversationRevisionReducer {
             state.messages[index] is UserMessageUi
         } ?: return null
         val userMessage = state.messages[userMessageIndex] as UserMessageUi
-        val userMessageIndices = state.messages.indices.filter { state.messages[it] is UserMessageUi }
+        if (userMessage.origin != UserMessageOrigin.Human) return null
+        val userMessageIndices = state.messages.indices.filter {
+            (state.messages[it] as? UserMessageUi)?.origin == UserMessageOrigin.Human
+        }
         val targetUserOrdinal = userMessageIndices.indexOf(userMessageIndex)
         if (targetUserOrdinal < 0) return null
         val turnsFromEnd = userMessageIndices.size - targetUserOrdinal

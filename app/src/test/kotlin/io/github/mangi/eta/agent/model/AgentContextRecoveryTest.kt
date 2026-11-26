@@ -51,7 +51,7 @@ class AgentContextRecoveryTest {
         assertEquals(2, saved.size)
         assertEquals(1234, saved.last().lastContextTokens)
         messages.put(AgentConversationCodec.userTextMessage("new turn"))
-        session.userAppended()
+        session.supplementAppended(human = true)
         session.compact()
         assertEquals(3, saved.size)
         assertEquals(2, saved.last().consumedUserTurns)

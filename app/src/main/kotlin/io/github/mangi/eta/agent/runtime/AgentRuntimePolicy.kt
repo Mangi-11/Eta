@@ -34,8 +34,7 @@ internal object AgentRuntimePolicy {
             autoCompaction = preferences.allowed(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
             subagentTools = preferences.allowed(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
             virtualDisplay = preferences.allowed(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED),
-            thinking = runCatching { preferences?.getBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true) ?: true }
-                .getOrDefault(true),
+            thinking = preferences.allowed(Prefs.Keys.AGENT_THINKING_ENABLED, fallback = true),
         )
 
     fun constrain(
@@ -67,10 +66,10 @@ internal object AgentRuntimePolicy {
         )
     }
 
-    private fun SharedPreferences?.allowed(key: String): Boolean {
-        if (this == null) return false
-        val default = Prefs.Keys.BOOLEAN_DEFAULTS[key] ?: false
-        return runCatching { getBoolean(key, default) }.getOrDefault(false)
+    private fun SharedPreferences?.allowed(key: String, fallback: Boolean = false): Boolean {
+        if (this == null) return fallback
+        val default = Prefs.Keys.BOOLEAN_DEFAULTS[key] ?: fallback
+        return runCatching { getBoolean(key, default) }.getOrDefault(fallback)
     }
 
     private fun stripThinkingOverrides(raw: String): String {

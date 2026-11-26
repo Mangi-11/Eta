@@ -38,170 +38,183 @@ internal object AgentRuntimeConnection {
     }
 
     private val lock = Any()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var binding: Binding? = null
 
-    private var appContext: Context? = null
-    private var logger: AgentLogger? = null
-    private var messenger: Messenger? = null
-    private var bound = false
-    private var binding = false
-    private var activeLeases = 0
-    private var connectionLatch = CountDownLatch(0)
-    private var bindStartedAt = 0L
+    private class PendingConnection {
+        val latch = CountDownLatch(1)
+        var waiters = 0
+    }
 
-    private val idleUnbind = Runnable { unbindIfIdle() }
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            val connected = service?.let(::Messenger) ?: return resetDeadBinding()
+    // Each bindService call owns its callbacks and cleanup, including late callbacks after a timeout.
+    private class Binding(
+        val context: Context,
+        val handler: Handler,
+        val logger: AgentLogger,
+    ) : ServiceConnection {
+        var pending = PendingConnection()
+        var messenger: Messenger? = null
+        var bound = false
+        var activeLeases = 0
+        var startedAt = SystemClock.elapsedRealtime()
+        val bindTask = Runnable { bind(this) }
+        val idleUnbind = Runnable {
             synchronized(lock) {
-                messenger = connected
-                binding = false
-                bound = true
-                connectionLatch.countDown()
-                logger?.debug {
-                    "Agent runtime service connected: elapsed_ms=" +
-                        (SystemClock.elapsedRealtime() - bindStartedAt)
-                }
-                scheduleIdleUnbindLocked()
+                if (binding === this && activeLeases == 0) retireLocked(this)
+            }
+        }
+
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            synchronized(lock) {
+                if (binding !== this) return
+                if (service == null) return retireLocked(this)
+                messenger = Messenger(service)
+                pending.latch.countDown()
+                logger.debug { "Agent runtime service connected: elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}" }
+                scheduleIdleUnbindLocked(this)
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             synchronized(lock) {
+                if (binding !== this || messenger == null) return
+                // Android reconnects the registered binding, so new callers wait on a fresh latch.
                 messenger = null
-                // 普通断线由系统自动重连当前 binding；不要叠加第二次 bindService。
-                binding = true
-                connectionLatch = CountDownLatch(1)
-                bindStartedAt = SystemClock.elapsedRealtime()
+                pending = PendingConnection()
+                startedAt = SystemClock.elapsedRealtime()
             }
         }
 
-        override fun onBindingDied(name: ComponentName?) {
-            resetDeadBinding()
-        }
+        override fun onBindingDied(name: ComponentName?) = onNullBinding(name)
 
         override fun onNullBinding(name: ComponentName?) {
-            resetDeadBinding()
+            synchronized(lock) {
+                if (binding === this) retireLocked(this)
+            }
         }
     }
 
-    fun acquire(context: Context, callLogger: AgentLogger): Lease? {
-        check(Looper.myLooper() != Looper.getMainLooper()) {
+    fun acquire(
+        context: Context,
+        callLogger: AgentLogger,
+        bindTimeoutMillis: Long = BIND_TIMEOUT_MS,
+    ): Lease? {
+        val mainLooper = Looper.getMainLooper()
+        check(Looper.myLooper() != mainLooper) {
             "Agent Runtime 同步客户端不能在主线程调用"
         }
+        if (Thread.currentThread().isInterrupted) return null
 
-        val shouldBind: Boolean
-        val latch: CountDownLatch
+        val appContext = context.applicationContext ?: context
+        val attempt: Binding
+        val pending: PendingConnection
         synchronized(lock) {
-            mainHandler.removeCallbacks(idleUnbind)
-            messenger?.let { connected ->
-                activeLeases += 1
-                return Lease(connected, ::release)
+            binding?.let {
+                if (it.context !== appContext || it.handler.looper !== mainLooper) retireLocked(it)
             }
+            attempt = binding ?: Binding(appContext, Handler(mainLooper), callLogger).also {
+                binding = it
+                if (!it.handler.post(it.bindTask)) {
+                    retireLocked(it)
+                    return null
+                }
+            }
+            attempt.handler.removeCallbacks(attempt.idleUnbind)
+            leaseLocked(attempt)?.let { return it }
 
-            appContext = context.applicationContext
-            logger = callLogger
-            shouldBind = !binding
-            if (shouldBind) {
-                binding = true
-                connectionLatch = CountDownLatch(1)
-                bindStartedAt = SystemClock.elapsedRealtime()
-            }
-            latch = connectionLatch
+            pending = attempt.pending
+            pending.waiters += 1
         }
 
-        if (shouldBind) {
-            mainHandler.post { bind() }
-        }
-        if (!latch.await(BIND_TIMEOUT_SECONDS, TimeUnit.SECONDS)) return null
-
-        return synchronized(lock) {
-            messenger?.let { connected ->
-                mainHandler.removeCallbacks(idleUnbind)
-                activeLeases += 1
-                Lease(connected, ::release)
+        return try {
+            val signaled = pending.latch.await(bindTimeoutMillis, TimeUnit.MILLISECONDS)
+            synchronized(lock) {
+                if (binding !== attempt || Thread.currentThread().isInterrupted) return@synchronized null
+                if (signaled) leaseLocked(attempt) else {
+                    if (attempt.pending === pending && attempt.messenger == null) retireLocked(attempt)
+                    null
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } finally {
+            synchronized(lock) {
+                pending.waiters -= 1
+                // Cancellation only retires the wait when no other caller is still using it.
+                if (pending.waiters == 0 && binding === attempt && attempt.pending === pending) {
+                    if (attempt.messenger == null) retireLocked(attempt)
+                    else scheduleIdleUnbindLocked(attempt)
+                }
             }
         }
     }
 
-    private fun bind() {
-        val context = synchronized(lock) { appContext } ?: return failBinding()
+    private fun bind(attempt: Binding) {
+        synchronized(lock) {
+            if (binding !== attempt) return
+        }
         val succeeded = runCatching {
-            context.bindService(
+            attempt.context.bindService(
                 AgentRuntimeWire.serviceIntent(),
-                serviceConnection,
+                attempt,
                 Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT or Context.BIND_INCLUDE_CAPABILITIES,
             )
         }.onFailure { throwable ->
-            synchronized(lock) {
-                logger?.warn("Agent runtime service bind failed: type=${throwable.safeLogType()}")
-            }
+            attempt.logger.warn("Agent runtime service bind failed: type=${throwable.safeLogType()}")
         }.getOrDefault(false)
 
-        synchronized(lock) {
-            if (!succeeded) {
-                bound = false
-                binding = false
-                connectionLatch.countDown()
-            } else if (binding || messenger != null) {
-                // onNullBinding/onBindingDied 可能紧邻 bindService 返回；不要覆盖其清理结果。
-                bound = true
-            }
-        }
-    }
-
-    private fun failBinding() {
-        synchronized(lock) {
-            binding = false
-            connectionLatch.countDown()
-        }
-    }
-
-    private fun release() {
-        synchronized(lock) {
-            activeLeases = (activeLeases - 1).coerceAtLeast(0)
-            scheduleIdleUnbindLocked()
-        }
-    }
-
-    private fun scheduleIdleUnbindLocked() {
-        if (activeLeases != 0 || !bound) return
-        mainHandler.removeCallbacks(idleUnbind)
-        mainHandler.postDelayed(idleUnbind, IDLE_UNBIND_DELAY_MS)
-    }
-
-    private fun unbindIfIdle() {
-        val context = synchronized(lock) {
-            if (activeLeases != 0 || !bound) return
-            val currentContext = appContext
-            messenger = null
-            binding = false
-            bound = false
-            currentContext
-        } ?: return
-        runCatching { context.unbindService(serviceConnection) }
-            .onFailure { throwable ->
-                synchronized(lock) {
-                    logger?.warn("Agent runtime service unbind failed: type=${throwable.safeLogType()}")
+        val needsUnbind = synchronized(lock) {
+            when {
+                // The bind call can outlive a timeout or invoke a null callback synchronously.
+                binding !== attempt -> true
+                !succeeded -> {
+                    retireLocked(attempt)
+                    true
+                }
+                else -> {
+                    attempt.bound = true
+                    scheduleIdleUnbindLocked(attempt)
+                    false
                 }
             }
+        }
+        if (needsUnbind) unbind(attempt)
     }
 
-    private fun resetDeadBinding() {
-        val context = synchronized(lock) {
-            val currentContext = appContext.takeIf { bound || binding }
-            messenger = null
-            binding = false
-            bound = false
-            connectionLatch.countDown()
-            currentContext
-        }
-        if (context != null) {
-            runCatching { context.unbindService(serviceConnection) }
+    private fun leaseLocked(attempt: Binding): Lease? = attempt.messenger?.let { connected ->
+        attempt.handler.removeCallbacks(attempt.idleUnbind)
+        attempt.activeLeases += 1
+        Lease(connected) {
+            synchronized(lock) {
+                attempt.activeLeases -= 1
+                if (binding === attempt) scheduleIdleUnbindLocked(attempt)
+            }
         }
     }
 
-    private const val BIND_TIMEOUT_SECONDS = 8L
+    private fun scheduleIdleUnbindLocked(attempt: Binding) {
+        if (!attempt.bound || attempt.activeLeases != 0) return
+        attempt.handler.removeCallbacks(attempt.idleUnbind)
+        attempt.handler.postDelayed(attempt.idleUnbind, IDLE_UNBIND_DELAY_MS)
+    }
+
+    private fun retireLocked(attempt: Binding) {
+        binding = null
+        attempt.handler.removeCallbacks(attempt.bindTask)
+        attempt.handler.removeCallbacks(attempt.idleUnbind)
+        attempt.messenger = null
+        attempt.pending.latch.countDown()
+        if (attempt.bound) {
+            attempt.bound = false
+            // Cleanup is tied to the retired ServiceConnection, even if another bind starts first.
+            Handler(Looper.getMainLooper()).post { unbind(attempt) }
+        }
+    }
+
+    private fun unbind(attempt: Binding) {
+        runCatching { attempt.context.unbindService(attempt) }
+    }
+
+    private const val BIND_TIMEOUT_MS = 8_000L
     private const val IDLE_UNBIND_DELAY_MS = 30_000L
 }

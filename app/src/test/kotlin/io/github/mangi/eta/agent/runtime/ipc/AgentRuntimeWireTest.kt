@@ -35,6 +35,16 @@ import io.github.mangi.eta.agent.runtime.archive.replayProjection
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 36])
 class AgentRuntimeWireTest {
+    @Test fun supplementEventWireDefaultsToUserAndPreservesBackgroundSource() {
+        val old = AgentRuntimeWire.eventToBundle(AgentEvent.UserSupplementReceived(1, "旧补充"))
+        old.remove("source")
+        assertEquals(AgentRuntimeWire.SUPPLEMENT_SOURCE_USER,
+            (AgentRuntimeWire.eventFromBundle(old) as AgentEvent.UserSupplementReceived).source)
+        val job = AgentEvent.UserSupplementReceived(2, "命令完成", AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB)
+        assertEquals(job, AgentRuntimeWire.eventFromBundle(AgentRuntimeWire.eventToBundle(job)))
+        assertEquals(job, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(job)))
+    }
+
     @Test
     fun searchSuggestionsCapabilityIsOptionalAndHtmlIsNeverDurable() {
         val request = AgentRuntimeWire.RunRequest(
@@ -175,7 +185,8 @@ class AgentRuntimeWireTest {
                 assertEquals(mime, restored.mimeType)
                 assertTrue(restored.preserveOriginal)
                 assertArrayEquals(original, Base64.decode(restored.reference.substringAfter("base64,"), Base64.DEFAULT))
-                inline.getParcelableArrayList("images", android.os.Bundle::class.java)!!.single().remove("preserve_original")
+                val imageBundle = inline.getParcelableArrayList("images", android.os.Bundle::class.java)!!.single()
+                imageBundle.remove("preserve_original")
                 assertFalse(AgentRuntimeWire.runRequestFromBundle(inline).images.single().preserveOriginal)
             }
         } finally { bitmap.recycle() }

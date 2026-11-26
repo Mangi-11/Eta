@@ -14,6 +14,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentConversationRevisionReducerTest {
+    @Test fun backgroundNoticeDoesNotAdvanceAnEditableUserBoundary() {
+        val users = listOf(UserMessageUi("user-first", "原任务"),
+            UserMessageUi("user-wake-supplement-1", "后台完成",
+                origin = io.github.mangi.eta.ui.model.UserMessageOrigin.BackgroundJob),
+            UserMessageUi("user-next", "后续问题"))
+        val history = users.map {
+            AgentModelClient.buildUserHistoryMessage(it.content, emptyList(),
+                isJobNotice = it.origin == io.github.mangi.eta.ui.model.UserMessageOrigin.BackgroundJob).copy(messageId = it.id)
+        }
+        val state = AgentChatUiState(messages = users, history = history,
+            input = "", isStreaming = false, thinkingEnabled = false)
+        val boundary = AgentConversationRevisionReducer.boundary(state, "user-next")!!
+        assertEquals(2, boundary.userMessageIndex)
+        assertEquals(history.take(2), boundary.historyPrefix)
+        assertFalse(boundary.contextWasCompacted)
+        assertEquals("job_notice", boundary.historyPrefix.last().role)
+        assertEquals(null, AgentConversationRevisionReducer.boundary(state, "user-wake-supplement-1"))
+    }
+
+
     @Test
     fun editingUserTurnCoveredBySummaryDropsStaleSummary() {
         val summary = AgentModelClient.ConversationMessage("assistant", "旧操作结果", contextSummary = true,

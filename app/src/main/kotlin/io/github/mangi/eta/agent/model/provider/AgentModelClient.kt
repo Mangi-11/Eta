@@ -126,6 +126,7 @@ internal object AgentModelClient {
         compactOnly: Boolean = false,
         operationId: String = sessionId,
         initialUserMessageId: String = "user-$operationId",
+        initialInputIsJobNotice: Boolean = false,
         initialSupplementIndex: Int = 0,
         roleplayContext: RoleplayRunContext? = null,
         rewriteReply: Boolean = false,
@@ -208,7 +209,8 @@ internal object AgentModelClient {
                 messages.put(message)
             }
         }
-        messages.put(AgentConversationCodec.userMessage(prompt, images))
+        messages.put(if (initialInputIsJobNotice) AgentConversationCodec.jobNoticeMessage(prompt)
+            else AgentConversationCodec.userMessage(prompt, images))
         if (rewriteReply) {
             messages.put(messages.length() - 1, AgentConversationCodec.userTextMessage(
                 "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
@@ -437,8 +439,10 @@ internal object AgentModelClient {
     fun buildUserHistoryMessage(
         text: String,
         images: List<ModelImage>,
-    ): ConversationMessage =
-        AgentConversationCodec.durableMessage(AgentConversationCodec.userMessage(text, images))
+        isJobNotice: Boolean = false,
+    ): ConversationMessage = AgentConversationCodec.durableMessage(
+        if (isJobNotice) AgentConversationCodec.jobNoticeMessage(text) else AgentConversationCodec.userMessage(text, images),
+    )
 
     internal fun summarizeOpenUriArguments(argumentsJson: String): String =
         traceFormatter.summarizeOpenUriArguments(argumentsJson)

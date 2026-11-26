@@ -18,6 +18,21 @@ import org.junit.Test
 
 class AgentRunMessageProjectorTest {
     @Test
+    fun failedRunTerminatesChildSnapshotWithinTheExistingWireBudget() {
+        val snapshot = io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot(
+            subagentId = "child", output = "x".repeat(20_000),
+        )
+        val activity = ToolActivityMessageUi("run-tool-1-child", "subagent", ToolActivityStatusUi.Running, "",
+            command = snapshot.encodeForWire())
+        val projector = AgentRunMessageProjector { 1_000L }
+        val failed = projector.failRunningTools("failed", listOf(activity)).single() as ToolActivityMessageUi
+        assertEquals(ToolActivityStatusUi.Failed, failed.status)
+        val child = checkNotNull(io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot.decode(failed.command))
+        assertEquals(io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot.STATUS_FAILED, child.status)
+        assertTrue(failed.command!!.length <= io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot.WIRE_BUDGET_CHARS)
+    }
+
+    @Test
     fun searchSuggestionsBindToExactTextBlockAndDoNotPersistIntoAnotherRun() {
         val projector = AgentRunMessageProjector { 1_000L }
         var messages = projector.appendTextDelta("run", 1, 0, "第一段", emptyList())

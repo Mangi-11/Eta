@@ -23,6 +23,7 @@ internal data class AgentConversationRuntimeState(
     val tokenBaseline: AgentContextTokenBaseline? = null,
     val subagents: List<SubagentSessionStore.StoredSession> = emptyList(),
     val frozenPrefix: FrozenPrefixState? = null,
+    val consecutiveJobWakes: Int = 0,
 ) {
     fun encode(): String = codec.encodeToString(this)
 
@@ -80,6 +81,21 @@ internal data class FrozenPrefixState(
 }
 
 internal object AgentConversationRuntimeStore {
+    fun tryConsumeJobWake(context: Context, conversationId: String, limit: Int): Boolean {
+        var consumed = false
+        update(context, conversationId) { state ->
+            if (state.consecutiveJobWakes >= limit) state else {
+                consumed = true
+                state.copy(consecutiveJobWakes = state.consecutiveJobWakes + 1)
+            }
+        }
+        return consumed
+    }
+
+    fun resetJobWakes(context: Context, conversationId: String) {
+        update(context, conversationId) { it.copy(consecutiveJobWakes = 0) }
+    }
+
     fun load(context: Context, conversationId: String): AgentConversationRuntimeState = runBlocking(Dispatchers.IO) {
         val database = EtaDatabase.get(context)
         database.withTransaction {

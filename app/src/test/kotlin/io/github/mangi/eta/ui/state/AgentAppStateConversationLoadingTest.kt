@@ -52,6 +52,27 @@ class AgentAppStateConversationLoadingTest {
     }
 
     @Test
+    fun backgroundJobNoticeSurvivesLoadingAnInactiveConversationWithoutBecomingHumanInput() {
+        val original = conversation("job")
+        val notice = UserMessageUi(
+            "user-wake-supplement-1", "job finished", origin = io.github.mangi.eta.ui.model.UserMessageOrigin.BackgroundJob,
+        )
+        val history = original.history + AgentModelClient.buildUserHistoryMessage(notice.content, emptyList(), isJobNotice = true)
+            .copy(messageId = notice.id)
+        seed("first" to conversation("first"), "job" to original.copy(
+            messages = original.messages + notice, history = history, journal = history,
+        ))
+        val state = AgentAppState(context, scope)
+        state.selectConversation("job")
+        awaitLoaded(state, "job")
+        assertEquals(notice, state.homeState.messages.last())
+        assertEquals("job_notice", state.homeState.history.last().role)
+        assertEquals(original.messages.last().id, runBlocking {
+            EtaDatabase.get(context).conversationDao().latestHumanMessage("job")?.id
+        })
+    }
+
+    @Test
     fun fastConversationSwitchesKeepTheLastSelectionAndRestoreEveryBody() {
         seed("first" to conversation("first"), "second" to conversation("second"), "third" to conversation("third"))
         val state = AgentAppState(context, scope)

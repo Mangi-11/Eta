@@ -200,6 +200,12 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertInFlightEvent(event: RuntimeInFlightEventEntity)
 
+    @Query("SELECT handoff_payload FROM runtime_inflight_runs WHERE run_id = :runId")
+    suspend fun inFlightHandoffPayload(runId: String): String?
+
+    @Query("UPDATE runtime_inflight_runs SET handoff_payload = :payload WHERE run_id = :runId")
+    suspend fun updateInFlightHandoffPayload(runId: String, payload: String)
+
     @Query("UPDATE runtime_inflight_runs SET updated_at = :updatedAt WHERE run_id = :runId")
     suspend fun touchInFlightRun(runId: String, updatedAt: Long)
 

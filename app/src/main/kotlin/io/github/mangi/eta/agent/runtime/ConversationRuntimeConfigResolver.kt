@@ -26,7 +26,9 @@ internal object ConversationRuntimeConfigResolver {
         val resolvedModelId: String,
         val fellBackToDefault: Boolean,
         val supportsTools: Boolean,
-    )
+    ) {
+        val canWakeForTerminalJob: Boolean get() = supportsTools && config.terminalTools
+    }
 
 
     suspend fun resolve(

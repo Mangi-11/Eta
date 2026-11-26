@@ -47,6 +47,7 @@ internal object AgentRuntimeWire {
     const val AGENT_UI_HANDOFF_SOURCE = "agent_ui"
     const val ETA_VOICE_HANDOFF_SOURCE = "eta_voice"
     const val SUPPLEMENT_SOURCE_USER = "user"
+    const val SUPPLEMENT_SOURCE_BACKGROUND_JOB = "background_job"
     const val SCHEDULED_TASK_HANDOFF_SOURCE = "scheduled_task"
 
     internal class PayloadTooLargeException(sizeBytes: Int) : IllegalArgumentException(
@@ -842,6 +843,7 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "user_supplement_received")
                 putInt("index", event.index)
                 putString("text", event.text)
+                putString("source", event.source)
             }
 
             is AgentEvent.ToolStarted -> {
@@ -1027,6 +1029,7 @@ internal object AgentRuntimeWire {
         "user_supplement_received" -> AgentEvent.UserSupplementReceived(
             index = bundle.getInt("index"),
             text = bundle.getString("text").orEmpty(),
+            source = bundle.getString("source") ?: SUPPLEMENT_SOURCE_USER,
         )
 
         "tool_started" -> AgentEvent.ToolStarted(

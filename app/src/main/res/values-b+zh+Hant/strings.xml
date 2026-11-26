@@ -1555,4 +1555,28 @@
     <string name="terminal_diagnostics_linux_ready">Linux 已就緒。使用 Python、Node、Git 或 rg 時，請設定 environment=linux 和 Linux 的 cwd（通常是 /workspace）。請新建 Linux 工作階段或省略 session_id。既有工作階段會保留原環境。重試前請確認已有的副作用。</string>
     <string name="terminal_diagnostics_linux_setup">請先在設定中配置 Linux，並用 environment=linux 執行開發工具，或檢查 Android PATH 是否包含所需指令。</string>
     <string name="terminal_diagnostics_signal">結束碼 %1$d 可能表示 %2$s，也可能由程式自行傳回。工具未偵測到逾時。請檢查外部停止、系統回收或指令本身的逾時。</string>
+
+    <!-- Background terminal job delivery -->
+    <string name="job_notice_heading">背景命令</string>
+    <string name="execution_bg_cmd_root_unavailable">背景命令已結束（Root 無法使用）</string>
+    <string name="ui_misc_daemon_root_unavailable">Root 無法使用</string>
+    <string name="job_wake_rejected_service">系統限制背景啟動，這次僅傳送通知</string>
+    <string name="job_wake_rejected_policy">對話設定或工具權限不允許繼續，這次僅傳送通知</string>
+    <string name="job_wake_rejected_stale">對話已變更或接續資料已過期，這次僅傳送通知</string>
+    <string name="job_wake_rejected_timeout">啟動對話服務逾時，這次僅傳送通知</string>
+    <string name="job_wake_rejected_busy">對話忙碌或執行佇列已滿，這次僅傳送通知</string>
+    <string name="job_wake_rejected_error">無法在背景繼續對話，這次僅傳送通知</string>
+    <string name="job_wake_rejected_deleted">原始對話已刪除，這次僅傳送通知</string>
+    <string name="job_wake_rejected_budget">已連續自動繼續對話 %1$d 次，這次僅傳送通知</string>
+    <string name="job_wake_rejected_missing_base">無法取得對話接續資料，這次僅傳送通知</string>
+    <string name="job_notice_completed">已完成</string>
+    <string name="job_notice_stopped">已停止</string>
+    <string name="job_notice_ended">已終止</string>
+    <string name="job_notice_details">任務 %1$s 的背景命令%2$s\n結束碼：%3$s\n結束原因：%4$s\n命令：%5$s\n工作目錄：%6$s\n通知方式：%7$s</string>
+    <string name="job_notice_unknown">未知</string>
+    <string name="job_notice_normal_exit">正常結束</string>
+    <string name="job_notice_model_changed">[執行設定已依目前對話更新：模型 %1$s → %2$s，思考深度 %3$s]</string>
+    <string name="job_notice_incremental_hint">結果已儲存在任務記錄中。如需詳情，請透過 terminal_job 的 action=read 搭配 from_offset 讀取新輸出，避免輪詢。</string>
+    <string name="job_notice_output_details">耗時：%1$d 毫秒\noutput_path：%2$s\n輸出末尾：\n%3$s</string>
+    <string name="job_notice_output_unavailable">無可用輸出</string>
 </resources>

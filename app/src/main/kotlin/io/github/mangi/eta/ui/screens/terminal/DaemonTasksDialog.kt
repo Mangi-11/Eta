@@ -14,10 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +31,6 @@ import io.github.mangi.eta.ui.state.displayName
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -80,7 +79,9 @@ private fun DaemonTaskRow(
 ) {
     var logsExpanded by remember(task.id) { mutableStateOf(false) }
     var logs by remember(task.id) { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    LaunchedEffect(task.id, logsExpanded) {
+        if (logsExpanded && logs == null) logs = onLoadLogs(task.id)
+    }
     val colors = MiuixTheme.colorScheme
     Column(
         modifier = Modifier
@@ -116,12 +117,7 @@ private fun DaemonTaskRow(
                     if (logsExpanded) R.string.terminal_daemon_hide_logs else R.string.terminal_daemon_view_logs,
                 ),
                 tint = if (logsExpanded) colors.primary else colors.onSurfaceVariantActions,
-                onClick = {
-                    logsExpanded = !logsExpanded
-                    if (logsExpanded && logs == null) {
-                        scope.launch { logs = onLoadLogs(task.id) }
-                    }
-                },
+                onClick = { logsExpanded = !logsExpanded },
             )
             if (task.running) {
                 RowIconAction(
@@ -159,7 +155,7 @@ private fun DaemonTaskRow(
 @Composable
 private fun daemonStatusColor(task: DaemonTaskUi) = when {
     task.running -> StatusSuccess
-    task.status == "failed" || task.status == "timed_out" -> MiuixTheme.colorScheme.error
+    task.status in setOf("failed", "timed_out", "root_unavailable") -> MiuixTheme.colorScheme.error
     else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
 }
 
@@ -173,6 +169,7 @@ private fun daemonMeta(task: DaemonTaskUi): String {
             "timed_out" -> R.string.ui_misc_daemon_timed_out
             "stopped" -> R.string.ui_misc_daemon_stopped
             "interrupted" -> R.string.ui_misc_daemon_interrupted
+            "root_unavailable" -> R.string.ui_misc_daemon_root_unavailable
             else -> if (task.running) R.string.terminal_daemon_running else R.string.terminal_daemon_exited
         },
     )

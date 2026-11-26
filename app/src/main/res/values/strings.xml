@@ -1677,4 +1677,28 @@
     <string name="terminal_diagnostics_linux_ready">Linux is ready. Set environment=linux and use a Linux cwd such as /workspace for Python, Node, Git, or rg. Start a new Linux session or omit session_id. An existing session keeps its environment. Check for side effects before retrying.</string>
     <string name="terminal_diagnostics_linux_setup">Set up Linux in Settings and use environment=linux for development tools, or check whether the command is installed on the Android PATH.</string>
     <string name="terminal_diagnostics_signal">Exit %1$d may indicate %2$s or an exit code returned by the program. The tool detected no timeout. Check for an external stop, system cleanup, or a timeout inside the command.</string>
+
+    <!-- Background terminal job delivery -->
+    <string name="job_notice_heading">Background command</string>
+    <string name="execution_bg_cmd_root_unavailable">Background command ended (Root unavailable)</string>
+    <string name="ui_misc_daemon_root_unavailable">Root unavailable</string>
+    <string name="job_wake_rejected_service">Android restricted the background start. A notification was sent instead.</string>
+    <string name="job_wake_rejected_policy">The conversation settings or tool permissions prevent resuming. A notification was sent instead.</string>
+    <string name="job_wake_rejected_stale">The conversation changed or the continuation expired. A notification was sent instead.</string>
+    <string name="job_wake_rejected_timeout">Starting the conversation service timed out. A notification was sent instead.</string>
+    <string name="job_wake_rejected_busy">The conversation is busy or the run queue is full. A notification was sent instead.</string>
+    <string name="job_wake_rejected_error">Could not resume the conversation. A notification was sent instead.</string>
+    <string name="job_wake_rejected_deleted">The original conversation was deleted. A notification was sent instead.</string>
+    <string name="job_wake_rejected_budget">The conversation already resumed automatically %1$d times in a row. A notification was sent instead.</string>
+    <string name="job_wake_rejected_missing_base">The continuation is unavailable. A notification was sent instead.</string>
+    <string name="job_notice_completed">completed</string>
+    <string name="job_notice_stopped">stopped</string>
+    <string name="job_notice_ended">ended</string>
+    <string name="job_notice_details">Background command %1$s %2$s\nExit code: %3$s\nEnd reason: %4$s\nCommand: %5$s\nWorking directory: %6$s\nDelivery: %7$s</string>
+    <string name="job_notice_unknown">Unknown</string>
+    <string name="job_notice_normal_exit">Normal exit</string>
+    <string name="job_notice_model_changed">[Updated from current conversation settings. Model %1$s → %2$s, reasoning effort %3$s.]</string>
+    <string name="job_notice_incremental_hint">The result is in the job record. For more detail, use terminal_job with action=read and from_offset to read new output. Avoid polling.</string>
+    <string name="job_notice_output_details">Elapsed: %1$d ms\noutput_path: %2$s\nOutput tail:\n%3$s</string>
+    <string name="job_notice_output_unavailable">No output available</string>
 </resources>

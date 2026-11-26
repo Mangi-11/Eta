@@ -33,4 +33,17 @@ class BackgroundCommandNotificationTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
         assertEquals(MainActivity.ACTION_OPEN_TERMINAL, shadowOf(notification.contentIntent).savedIntent.action)
     }
+
+    @Test fun notificationIncludesWakeFallbackNoteAndRootUnavailableTitle() {
+        val context = RuntimeEnvironment.getApplication()
+        val task = DetachedTask("notification-job-root", 42, "token", "echo secret", "/private", "root",
+            TerminalEnvironment.ANDROID, "/private/log", 1, commandTask = true, description = "Root 任务",
+            completedAt = 2, endReason = "root_unavailable")
+        val reason = "已连续唤醒 8 次，本次仅通知"
+        BackgroundCommandNotification.show(context, task, reason)
+        val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        assertEquals(context.getString(R.string.execution_bg_cmd_root_unavailable), notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Root 任务 · $reason", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("Root 任务 · $reason", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
 }

@@ -585,10 +585,7 @@ internal class AgentRunMessageProjector(
     ): List<AgentChatMessageUi> =
         messages.map { message ->
             if (message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running) {
-                message.copy(
-                    status = ToolActivityStatusUi.Failed,
-                    resultSummary = reason.take(MAX_TOOL_RESULT_PREVIEW_CHARS),
-                )
+                message.terminated(reason.take(MAX_TOOL_RESULT_PREVIEW_CHARS), cancelled = false)
             } else {
                 message
             }

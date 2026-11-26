@@ -100,18 +100,29 @@ class RootShellTerminalControllerCancellationTest {
                     .put("cwd", System.getProperty("java.io.tmpdir"))
                     .put("timeout_ms", 30_000)
                     .put("identity", "user")
-                    .put("merge_stderr", false)
                 )
             )
             assertTrue(started.toString(), started.getBoolean("ok"))
 
-            val completed = waitForAsyncResult(controller, started.getString("job_id"))
+            val jobId = started.getString("job_id")
+            val completed = JSONObject(
+                controller.executeTool("terminal_job", JSONObject().put("action", "wait")
+                    .put("job_id", jobId)
+                    .put("wait_ms", 3_000))
+            )
+            assertTrue(completed.toString(), completed.getBoolean("ok"))
+            assertFalse(completed.toString(), completed.getBoolean("running"))
+            val logs = JSONObject(
+                controller.executeTool("terminal_job", JSONObject().put("action", "read")
+                    .put("job_id", jobId))
+            )
+            assertTrue(logs.toString(), logs.getBoolean("ok"))
             val childPid = Regex("CHILD_PID=(\\d+)")
-                .find(completed.getString("output"))
+                .find(logs.getString("output"))
                 ?.groupValues
                 ?.get(1)
                 ?.toLong()
-                ?: error("async 输出缺少 child PID")
+                ?: error("后台命令输出缺少子进程 PID")
 
             assertTrue(waitUntilProcessExits(childPid))
         } finally {
@@ -149,26 +160,6 @@ class RootShellTerminalControllerCancellationTest {
             Thread.sleep(10)
         }
         return !isProcessRunning(pid)
-    }
-
-    private fun waitForAsyncResult(
-        controller: RootShellTerminalController,
-        jobId: String,
-    ): JSONObject {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        do {
-            val result = JSONObject(
-                controller.executeTool("terminal_job", JSONObject().put("action", "read")
-                    .put("job_id", jobId)
-                    .put("offset_chars", 0)
-                    .put("max_chars", 16_000)
-                    .put("close_if_done", false)
-                )
-            )
-            if (!result.getBoolean("running")) return result
-            Thread.sleep(10)
-        } while (System.nanoTime() < deadline)
-        error("async job 未在预期时间内结束")
     }
 
     private fun isProcessRunning(pid: Long): Boolean =

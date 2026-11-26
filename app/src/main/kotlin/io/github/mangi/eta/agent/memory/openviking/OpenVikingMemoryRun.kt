@@ -74,15 +74,18 @@ internal class OpenVikingMemoryRun private constructor(
             inputId: String,
             runController: AgentRunController,
             memoryEnabled: Boolean,
+            initialInputIsJobNotice: Boolean = false,
         ): OpenVikingMemoryRun? {
             // Scheduled and external adapter runs do not inherit the main chat's private memory.
             when (request.handoff?.source) {
                 null, AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE, AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> Unit
                 else -> return null
             }
-            val runtime = OpenVikingRuntimeContext.create(context, scope, runController, roleplay = false, memoryEnabled = memoryEnabled)
-                ?: return null
-            val humanInput = request.operation == AgentRuntimeWire.OP_CHAT
+            val runtime = OpenVikingRuntimeContext.create(
+                context, scope, runController, roleplay = false, memoryEnabled = memoryEnabled,
+                skipRecallMessageId = inputId.takeIf { initialInputIsJobNotice },
+            ) ?: return null
+            val humanInput = request.operation == AgentRuntimeWire.OP_CHAT && !initialInputIsJobNotice
             val screenOrImages = request.assistantScreenContext.isNotBlank() || request.images.isNotEmpty()
             val provenance = OpenVikingCaptureProvenance().apply {
                 if (screenOrImages || request.history.any {

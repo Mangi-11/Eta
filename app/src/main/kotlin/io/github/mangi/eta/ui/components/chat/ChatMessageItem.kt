@@ -110,6 +110,7 @@ import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
+import io.github.mangi.eta.ui.model.UserMessageOrigin
 import io.github.mangi.eta.ui.components.SpeechReadAloudButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -284,7 +285,24 @@ internal fun ChatMessageItem(
     onEditGeneratedImage: ((String) -> Unit)? = null,
 ) {
     when (message) {
-        is UserMessageUi -> UserMessageBubble(
+        is UserMessageUi -> if (message.origin == UserMessageOrigin.BackgroundJob) {
+            val heading = stringResource(R.string.job_notice_heading)
+            val notice = remember(message.id, message.content, heading) {
+                AgentMessageUi(id = message.id, content = "$heading\n\n${message.content}")
+            }
+            AgentMessageBlock(
+                message = notice,
+                allowSpeech = false,
+                assistantOverlay = assistantOverlay,
+                retainedStreamingState = null,
+                showCopyAction = false,
+                showMessageActions = false,
+                messageActionsEnabled = false,
+                onDelete = {},
+                onRegenerate = {},
+                modifier = modifier,
+            )
+        } else UserMessageBubble(
             message = message,
             assistantOverlay = assistantOverlay,
             actionsEnabled = messageActionsEnabled,

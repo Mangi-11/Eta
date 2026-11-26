@@ -97,6 +97,7 @@ import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
+import io.github.mangi.eta.ui.model.UserMessageOrigin
 import io.github.mangi.eta.ui.model.branchMessageOutline
 import io.github.mangi.eta.ui.model.latestContextUsage
 import io.github.mangi.eta.ui.components.SpeechAutoReadAloud
@@ -1019,7 +1020,7 @@ internal fun resolveFinalResultMessageIds(
     var lastAgentMessageId: String? = null
     messages.forEach { message ->
         when (message) {
-            is UserMessageUi -> {
+            is UserMessageUi -> if (message.origin == UserMessageOrigin.Human) {
                 lastAgentMessageId?.let(ids::add)
                 lastAgentMessageId = null
             }

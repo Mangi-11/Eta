@@ -28,6 +28,7 @@ import io.github.mangi.eta.agent.skill.SkillIndexService
 import io.github.mangi.eta.agent.skill.SkillLoader
 import io.github.mangi.eta.agent.skill.SkillPackageInstaller
 import io.github.mangi.eta.agent.skill.SkillResourceReader
+import io.github.mangi.eta.agent.terminal.JobOrigin
 import io.github.mangi.eta.agent.terminal.DetachedTaskSupervisor
 import io.github.mangi.eta.agent.terminal.RootShellTerminalController
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
@@ -108,6 +109,8 @@ internal class AgentLocalTools(
     private val guiControl: GuiControlCoordinator.RunControl? = null,
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
     browserSession: AgentBrowserSession? = null,
+    private val onRootChecked: () -> Unit = {},
+    private val originConversationId: String? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -131,26 +134,29 @@ internal class AgentLocalTools(
         localNetworkAccess = { LocalNetworkPermission.accessState(context).name.lowercase(Locale.ROOT) },
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
+    private val runSharedMounts by lazy { SharedFolderMounts.current() }
     val terminalExecutionContext = LinuxEnvironmentSettingsRepository.current(context).terminalEnvironment.let { environment ->
         TerminalExecutionContext(
             linuxEnvironment = environment,
             linuxRootfsPath = LinuxEnvironmentPaths.rootfsDir(context, checkNotNull(environment.linuxDistribution)).absolutePath,
-            sharedMounts = SharedFolderMounts.current(),
+            sharedMounts = runSharedMounts,
         )
     }
     private val terminalController = RootShellTerminalController(
         logger = logger,
         rootAvailable = rootAvailable,
         executionContext = terminalExecutionContext,
+        origin = originConversationId?.takeIf(String::isNotBlank)?.let { JobOrigin(it, browserRunId) },
         backgroundJobs = TerminalRuntime.backgroundJobs(context),
         detachedSupervisor = DetachedTaskSupervisor(
             logger = logger,
             recordsFile = DetachedTaskSupervisor.defaultRecordsFile(context),
             linuxRootfsPath = terminalExecutionContext.linuxRootfsPath,
-            linuxSharedMountsProvider = { SharedFolderMounts.current() },
+            linuxSharedMountsProvider = { runSharedMounts },
             rootAvailable = rootAvailable,
+            rootAvailabilityPending = { io.github.mangi.eta.agent.terminal.TerminalRuntime.rootAvailabilityPending },
         ),
-        linuxSharedMountsProvider = { SharedFolderMounts.current() },
+        linuxSharedMountsProvider = { runSharedMounts },
     )
     private val guiTools = GuiInteractionTools(
         context = context,
@@ -313,7 +319,7 @@ internal class AgentLocalTools(
                 in AgentTerminalToolCatalog.names -> textResult(
                     terminalTool {
                         if (toolCall.name == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {
-                            checkRoot()
+                            try { checkRoot() } finally { onRootChecked() }
                         } else {
                             terminalController.executeTool(toolCall.name, args)
                         }

@@ -41,7 +41,7 @@ internal class AgentContextSession(
     private var consumedSupplementCount = 0
     private var consumedUserTurns = (systemCount until messages.length()).sumOf {
         val message = messages.getJSONObject(it)
-        message.optInt("_eta_compacted_users") + if (message.optString("role") == "user") 1 else 0
+        message.optInt("_eta_compacted_users") + if (AgentConversationCodec.isHumanUser(message)) 1 else 0
     }
     private var committedSnapshot: AgentContextSnapshot? = null
     private var committedEncoding: String? = null
@@ -79,8 +79,8 @@ internal class AgentContextSession(
         baseline = captured.copy(lastContextTokens = tokens, estimateScale = scale)
     }
 
-    fun userAppended() {
-        consumedUserTurns++
+    fun supplementAppended(human: Boolean) {
+        if (human) consumedUserTurns++
         consumedSupplementCount++
     }
 

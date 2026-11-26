@@ -114,6 +114,7 @@ internal class UserTerminalStore(
             }
         },
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
+        rootAvailabilityPending = { io.github.mangi.eta.agent.terminal.TerminalRuntime.rootAvailabilityPending },
     )
     private val initialLinuxEnvironment =
         LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment

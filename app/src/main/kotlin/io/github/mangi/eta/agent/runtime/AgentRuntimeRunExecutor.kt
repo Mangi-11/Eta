@@ -107,7 +107,9 @@ internal class AgentRuntimeRunExecutor(
         var openViking: OpenVikingMemoryRun? = null
         val result = try {
             val contextWindow = request.config.knownContextWindow
-            checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, request)
+            checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, snapshotRequest(request))
+            runCatching { AgentRunCheckpointStore.saveSupplements(appContext, snapshotRequest(request)) }
+                .onFailure { AndroidAgentLogger.warn("Background job checkpoint failed: type=${it.safeLogType()}") }
             entrySurfaceGuard = EntrySurfaceGuard.from(
                 handoff = request.handoff,
                 logger = AndroidAgentLogger,
@@ -164,9 +166,13 @@ internal class AgentRuntimeRunExecutor(
             }
             val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
             val runtimeState = AgentRunConversationState(appContext, conversationId, browserKey)
+            val isJobNotice = uiPayload?.promptSupplement?.source == AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB
             val inputId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}"
             val remoteMemory = if (roleplayContext == null && supportsHistoryTool(request.operation)) {
-                OpenVikingMemoryRun.start(appContext, request, conversationId ?: browserKey, inputId, runController, memoryEnabled)
+                OpenVikingMemoryRun.start(
+                    appContext, request, conversationId ?: browserKey, inputId, runController, memoryEnabled,
+                    initialInputIsJobNotice = isJobNotice,
+                )
             } else null
             openViking = remoteMemory
             val memoryLifecycle = AgentRuntimeMemoryLifecycle(conversationId) { remoteMemory?.compacted(it) }
@@ -217,7 +223,9 @@ internal class AgentRuntimeRunExecutor(
             val executor = AgentLocalTools(
                 context = appContext,
                 logger = AndroidAgentLogger,
+                onRootChecked = capabilities::invalidate,
                 browserRunId = request.runId,
+                originConversationId = conversationId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
                 guiControl = guiRun,
                 imageBudgetProvider = {
@@ -460,6 +468,7 @@ internal class AgentRuntimeRunExecutor(
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialUserMessageId = inputId,
+                initialInputIsJobNotice = isJobNotice,
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
                 roleplayContext = roleplayContext,
                 rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,

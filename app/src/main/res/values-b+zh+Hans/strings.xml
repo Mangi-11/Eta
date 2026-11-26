@@ -1658,4 +1658,28 @@
     <string name="terminal_diagnostics_linux_ready">Linux 已就绪；Python/Node/Git/rg 等开发工具请显式使用 environment=linux 与 Linux cwd（通常 /workspace）。若使用 session_id，请新建 Linux 会话或省略 session_id；已有会话不会切换环境。重试前确认命令已有副作用。</string>
     <string name="terminal_diagnostics_linux_setup">开发工具通常属于 Linux 环境；请先在设置中配置 Linux，再显式传 environment=linux，或检查 Android PATH 中是否安装了所需命令。</string>
     <string name="terminal_diagnostics_signal">exit=%1$d 可能表示 %2$s（或程序主动返回该码）；本工具未判定为超时。请检查外部停止、系统回收或命令自身的 timeout。</string>
+
+    <!-- Background terminal job delivery -->
+    <string name="job_notice_heading">后台命令</string>
+    <string name="execution_bg_cmd_root_unavailable">后台命令已结束（Root 不可用）</string>
+    <string name="ui_misc_daemon_root_unavailable">Root 不可用</string>
+    <string name="job_wake_rejected_service">系统限制后台启动，本次仅通知</string>
+    <string name="job_wake_rejected_policy">会话配置或工具权限不允许继续，本次仅通知</string>
+    <string name="job_wake_rejected_stale">会话已变更或基座已过期，本次仅通知</string>
+    <string name="job_wake_rejected_timeout">服务启动超时，本次仅通知</string>
+    <string name="job_wake_rejected_busy">会话忙或运行队列已满，本次仅通知</string>
+    <string name="job_wake_rejected_error">后台唤醒异常，本次仅通知</string>
+    <string name="job_wake_rejected_deleted">原会话已删除，本次仅通知</string>
+    <string name="job_wake_rejected_budget">已连续唤醒 %1$d 次，本次仅通知</string>
+    <string name="job_wake_rejected_missing_base">会话基座不可用，本次仅通知</string>
+    <string name="job_notice_completed">已完成</string>
+    <string name="job_notice_stopped">被停止</string>
+    <string name="job_notice_ended">已终止</string>
+    <string name="job_notice_details">任务 %1$s 的后台命令%2$s\n退出码：%3$s\n结束原因：%4$s\n命令：%5$s\ncwd：%6$s\ndelivery：%7$s</string>
+    <string name="job_notice_unknown">未知</string>
+    <string name="job_notice_normal_exit">正常退出</string>
+    <string name="job_notice_model_changed">[运行配置已按当前会话设置更新：模型 %1$s → %2$s，思考深度 %3$s]</string>
+    <string name="job_notice_incremental_hint">结果已保存在任务记录中；需要细节时用 `terminal_job` 的 `action=\"read\"` 配合 `from_offset` 读取增量输出，不要轮询。</string>
+    <string name="job_notice_output_details">耗时：%1$d 毫秒\noutput_path：%2$s\n输出末尾：\n%3$s</string>
+    <string name="job_notice_output_unavailable">无可用输出</string>
 </resources>

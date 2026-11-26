@@ -13,7 +13,7 @@ internal object BackgroundCommandNotification {
     private const val CHANNEL = "eta_background_commands"
     private const val NOTIFICATION_ID = 1124
 
-    fun show(context: Context, task: DetachedTask) {
+    fun show(context: Context, task: DetachedTask, note: String? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
@@ -29,14 +29,18 @@ internal object BackgroundCommandNotification {
             "completed" -> context.getString(R.string.execution_bg_cmd_completed)
             "timed_out" -> context.getString(R.string.execution_bg_cmd_timed_out)
             "stopped" -> context.getString(R.string.execution_bg_cmd_stopped)
+            "root_unavailable" -> context.getString(R.string.execution_bg_cmd_root_unavailable)
             "interrupted" -> context.getString(R.string.execution_bg_cmd_interrupted)
             else -> context.getString(R.string.execution_bg_cmd_failed)
         }
+        val baseText = task.description.ifBlank { context.getString(R.string.execution_bg_cmd_open_hint) }
+        val text = note?.trim()?.takeIf { it.isNotEmpty() }?.let { "$baseText · $it" } ?: baseText
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFF4285F4.toInt())
             .setContentTitle(title)
-            .setContentText(task.description.ifBlank { context.getString(R.string.execution_bg_cmd_open_hint) })
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setSubText(task.exitCode?.let { context.getString(R.string.execution_bg_cmd_exit_code, it) })
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(open)

@@ -16,6 +16,8 @@ import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 /** Provider JSON 与 Eta 稳定会话 DTO 之间的转换；脱敏不改变普通文本与工具批次。 */
 internal object AgentConversationCodec {
 
+    const val JOB_NOTICE_ROLE = "job_notice"
+    private const val JOB_NOTICE_KEY = "_eta_job_notice"
     const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
     private val json = Json {
         ignoreUnknownKeys = true
@@ -41,8 +43,9 @@ internal object AgentConversationCodec {
 
     fun toJsonObject(message: AgentModelClient.ConversationMessage): JSONObject =
         JSONObject()
-            .put("role", message.role)
+            .put("role", if (message.role == JOB_NOTICE_ROLE) "user" else message.role)
             .also { target ->
+                if (message.role == JOB_NOTICE_ROLE) target.put(JOB_NOTICE_KEY, true)
                 if (message.messageId.isNotBlank()) target.put("_eta_message_id", message.messageId)
                 if (message.contextSummary) target.put("_eta_context_summary", true)
                 if (message.compactedUserTurns > 0) target.put("_eta_compacted_users", message.compactedUserTurns)
@@ -73,7 +76,7 @@ internal object AgentConversationCodec {
         val contentValue = message.opt("content")
         return AgentModelClient.ConversationMessage(
             messageId = message.optString("_eta_message_id"),
-            role = message.optString("role"),
+            role = if (message.optBoolean(JOB_NOTICE_KEY)) JOB_NOTICE_ROLE else message.optString("role"),
             contextSummary = message.optBoolean("_eta_context_summary"),
             compactedUserTurns = message.optInt("_eta_compacted_users"),
             summaryThroughUserTurn = message.optInt("_eta_summary_through_user"),
@@ -95,6 +98,14 @@ internal object AgentConversationCodec {
             toolCallsJson = message.optJSONArray("tool_calls")?.toString().orEmpty(),
         )
     }
+
+    fun isHumanUser(message: JSONObject): Boolean =
+        message.optString("role") == "user" && !message.optBoolean("_eta_observation") &&
+            !message.optBoolean(JOB_NOTICE_KEY)
+
+    fun jobNoticeMessage(text: String): JSONObject =
+        userTextMessage(io.github.mangi.eta.agent.runtime.AgentJobNotice.modelText(text))
+            .put(JOB_NOTICE_KEY, true)
 
     fun userTextMessage(text: String): JSONObject =
         JSONObject()
