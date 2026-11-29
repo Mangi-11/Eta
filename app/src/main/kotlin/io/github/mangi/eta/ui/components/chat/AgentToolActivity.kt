@@ -537,9 +537,9 @@ private fun BrowserPagePreview(
 }
 
 @Composable
-private fun ToolCommandBlock(
+internal fun ToolCommandBlock(
     command: String,
-    context: String,
+    context: String = "",
     modifier: Modifier = Modifier,
 ) {
     @Suppress("DEPRECATION")

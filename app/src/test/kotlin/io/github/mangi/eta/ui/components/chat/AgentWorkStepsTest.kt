@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.components.chat
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
+import io.github.mangi.eta.ui.model.UserMessageOrigin
+import io.github.mangi.eta.ui.model.UserMessageUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,6 +55,34 @@ class AgentWorkStepsTest {
     }
 
     @Test
+    fun backgroundJobNoticesStayIndividualAndBreakTerminalToolGroups() {
+        val messages = listOf(
+            tool("t1", "terminal_job"),
+            backgroundJob("j1", "任务 job_11111111 的后台命令已完成\n退出码：0"),
+            backgroundJob("j2", "任務 job_22222222 的背景命令已停止\n結束碼：未知"),
+            tool("t2", "terminal_job"),
+        )
+
+        assertEquals(messages.map { AgentWorkStep.Single(it) }, messages.toWorkSteps())
+    }
+
+    @Test
+    fun workSummaryCountsBackgroundJobsAndTheirFailuresAlongsideTools() {
+        val succeeded = backgroundJob("j1", "任务 job_11111111 的后台命令已完成\n退出码：0")
+        val messages = listOf(
+            UserMessageUi(id = "human", content = "Run the command"),
+            ThinkingMessageUi(id = "thinking", content = "Review results", isStreaming = false),
+            tool("t1", "read_file", status = ToolActivityStatusUi.Failed),
+            succeeded,
+            backgroundJob("j2", "Background command job_3a20f04c completed\nExit code: 1"),
+            backgroundJob("j3", "任務 job_33333333 的背景命令已停止\n結束碼：未知"),
+        )
+
+        assertEquals(AgentWorkSummary(thinkingCount = 1, toolCount = 4, failedCount = 3), messages.workSummary())
+        assertEquals(AgentWorkSummary(thinkingCount = 0, toolCount = 1, failedCount = 0), listOf(succeeded).workSummary())
+    }
+
+    @Test
     fun terminalOutcomeUsesLastOutputLine() {
         val message = tool("t1", "run_command", resultSummary = "执行完成\nline 1\nline 2\n…")
 
@@ -93,6 +123,12 @@ class AgentWorkStepsTest {
     fun runningToolHasNoOutcome() {
         assertNull(tool("t1", "read_file", status = ToolActivityStatusUi.Running, resultSummary = "x").outcomeLine())
     }
+
+    private fun backgroundJob(id: String, content: String) = UserMessageUi(
+        id = id,
+        content = content,
+        origin = UserMessageOrigin.BackgroundJob,
+    )
 
     private fun tool(
         id: String,

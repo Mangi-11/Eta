@@ -7,6 +7,8 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
+import io.github.mangi.eta.ui.model.UserMessageOrigin
+import io.github.mangi.eta.ui.model.UserMessageUi
 
 /** 工作过程卡片内的一个时间线节点：单条消息，或连续调用同一工具形成的分组。 */
 @Immutable
@@ -64,11 +66,26 @@ internal data class AgentWorkSummary(
     val failedCount: Int,
 )
 
-internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary = AgentWorkSummary(
-    thinkingCount = count { it is ThinkingMessageUi },
-    toolCount = count { it is ToolActivityMessageUi },
-    failedCount = count { it is ToolActivityMessageUi && it.status == ToolActivityStatusUi.Failed },
-)
+internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary {
+    var thinkingCount = 0
+    var toolCount = 0
+    var failedCount = 0
+    for (message in this) {
+        when (message) {
+            is ThinkingMessageUi -> thinkingCount++
+            is ToolActivityMessageUi -> {
+                toolCount++
+                if (message.status == ToolActivityStatusUi.Failed) failedCount++
+            }
+            is UserMessageUi -> if (message.origin == UserMessageOrigin.BackgroundJob) {
+                toolCount++
+                if (parseBackgroundJobNotice(message.content).failed) failedCount++
+            }
+            else -> Unit
+        }
+    }
+    return AgentWorkSummary(thinkingCount, toolCount, failedCount)
+}
 
 /**
  * 折叠行下方的一行结果。成功的常态结果（如“完成”）不占行；终端输出取最后一行，
