@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,14 +53,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.auth.ProviderAuthException
+import io.github.mangi.eta.agent.mcp.McpOAuthClient
+import io.github.mangi.eta.agent.mcp.McpOAuthRequiredException
+import io.github.mangi.eta.agent.mcp.McpPresets
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.mcp.validateMcpEndpoint
+import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpDiscoveryTruncation
+import io.github.mangi.eta.data.model.McpOAuthConfig
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
 import io.github.mangi.eta.data.repository.McpServerRepository
+import io.github.mangi.eta.ui.screens.providers.openProviderAccountLink
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
@@ -106,6 +117,14 @@ internal fun McpServersScreen(
     val tokenState = remember { TextFieldState() }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var oauthPromptUrl by remember { mutableStateOf<String?>(null) }
+    var oauthPending by remember { mutableStateOf<Triple<McpServerSetting, McpOAuthConfig, String>?>(null) }
+
+    // OAuth authorize() hands us a URL; open it in the system browser, then the
+    // loopback receiver captures the redirect and the flow resumes.
+    LaunchedEffect(oauthPromptUrl) {
+        oauthPromptUrl?.let { openProviderAccountLink(context, it) }
+    }
 
     val totalTools = servers.sumOf { it.tools.size }
     val totalEnabledTools = servers.sumOf { server ->
@@ -175,8 +194,96 @@ internal fun McpServersScreen(
                         resources.getString(messageRes, it.tools.size),
                         Toast.LENGTH_SHORT,
                     ).show()
-                }.onFailure {
-                    error = it.message ?: resources.getString(R.string.mcp_connection_failed)
+                }.onFailure { failure ->
+                    if (failure is McpOAuthRequiredException) {
+                        val challenge = failure.challenge.orEmpty()
+                        val challengeUrl = ROMETA_DATA_PATTERN.find(challenge)?.groupValues?.getOrNull(1)
+                        oauthPending = Triple(
+                            McpServerSetting(
+                                id = "",
+                                name = normalizedName,
+                                url = normalizedUrl,
+                                protocolMode = McpProtocolMode.AUTO,
+                                authorizationType = McpAuthorizationType.OAUTH,
+                            ),
+                            McpOAuthConfig(resourceMetadataUrl = challengeUrl),
+                            "",
+                        )
+                        error = resources.getString(R.string.mcp_err_oauth_required)
+                    } else {
+                        error = failure.message ?: resources.getString(R.string.mcp_connection_failed)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Run discovery + PKCE browser login for a server that answered 401. */
+    val onOAuthSignIn: () -> Unit = {
+        val pending = oauthPending
+        if (pending == null || working) Unit else {
+            val (draft, config, _) = pending
+            scope.launch {
+                working = true
+                error = null
+                val controller = AgentRunController()
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val oauth = McpOAuthClient()
+                        val configJson = Json { ignoreUnknownKeys = true }
+                        var effectiveConfig = config
+                        if (effectiveConfig.authorizationEndpoint.isNullOrBlank()) {
+                            effectiveConfig = oauth.discover(
+                                draft.url,
+                                effectiveConfig.resourceMetadataUrl,
+                                controller,
+                            )
+                        }
+                        effectiveConfig = oauth.registerIfNeeded(effectiveConfig, controller)
+                            ?: throw ProviderAuthException(
+                                "oauth_client_rejected",
+                                resources.getString(R.string.mcp_err_oauth_no_client),
+                            )
+                        val credential = oauth.authorize(effectiveConfig, controller) { url ->
+                            oauthPromptUrl = url
+                        }
+                        Triple(
+                            draft.copy(oauthConfigJson = configJson.encodeToString(effectiveConfig)),
+                            credential,
+                            effectiveConfig,
+                        )
+                    }
+                }
+                working = false
+                result.onSuccess { (serverDraft, credential, _) ->
+                    val discovered = withContext(Dispatchers.IO) {
+                        McpServerManager.discover(serverDraft) { credential.accessToken }
+                    }
+                    val added = withContext(Dispatchers.IO) {
+                        McpServerRepository.add(discovered, "").also { saved ->
+                            McpServerRepository.saveOAuthCredential(saved, credential)
+                        }
+                    }
+                    oauthPending = null
+                    oauthPromptUrl = null
+                    showAdd = false
+                    nameState.clearText()
+                    urlState.clearText()
+                    tokenState.clearText()
+                    error = null
+                    Toast.makeText(
+                        context,
+                        resources.getString(R.string.mcp_server_added, added.tools.size),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { failure ->
+                    when (failure) {
+                        is io.github.mangi.eta.agent.runtime.AgentRunCancelledException -> Unit
+                        else -> error = resources.getString(
+                            R.string.mcp_oauth_failed,
+                            failure.message ?: resources.getString(R.string.mcp_connection_failed),
+                        )
+                    }
                 }
             }
         }
@@ -230,6 +337,18 @@ internal fun McpServersScreen(
                             visible = false,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            McpPresets.all.forEach { preset ->
+                                TextButton(
+                                    text = preset.name,
+                                    enabled = !working,
+                                    onClick = {
+                                        nameState.setTextAndPlaceCursorAtEnd(preset.name)
+                                        urlState.setTextAndPlaceCursorAtEnd(preset.url)
+                                    },
+                                )
+                            }
+                        }
                         error?.let {
                             Text(
                                 text = it,
@@ -237,6 +356,14 @@ internal fun McpServersScreen(
                                 color = MiuixTheme.colorScheme.error,
                             )
                         }
+                    }
+                    if (oauthPending != null) {
+                        TextButton(
+                            text = stringResource(R.string.mcp_sign_in_oauth),
+                            enabled = !working,
+                            onClick = onOAuthSignIn,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                     DialogActions(
                         modifier = Modifier.padding(top = 16.dp),
@@ -801,3 +928,9 @@ private fun McpDiscoveryTruncation.summaryRes(): Int = when (this) {
     McpDiscoveryTruncation.SIZE_LIMIT -> R.string.mcp_tools_truncated_size_limit
     McpDiscoveryTruncation.CURSOR_LOOP -> R.string.mcp_tools_truncated_cursor_loop
 }
+
+/** RFC 9728 challenge parameter: Bearer resource_metadata="https://...". */
+private val ROMETA_DATA_PATTERN = Regex(
+    "resource_metadata\\s*=\\s*\"([^\"]+)\"",
+    RegexOption.IGNORE_CASE,
+)
