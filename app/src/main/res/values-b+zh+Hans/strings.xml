@@ -81,6 +81,8 @@
   <string name="terminal_console_mode">控制台模式</string>
   <string name="terminal_block_mode">简洁模式</string>
   <string name="terminal_key_paste">粘贴</string>
+  <string name="terminal_selection_copy">复制</string>
+  <string name="terminal_selection_select_all">全选</string>
   <string name="terminal_keyboard_show">显示键盘</string>
   <string name="terminal_keyboard_hide">收起键盘</string>
   <string name="terminal_key_left">左</string>

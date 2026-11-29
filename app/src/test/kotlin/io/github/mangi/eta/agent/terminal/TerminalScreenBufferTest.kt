@@ -95,6 +95,26 @@ class TerminalScreenBufferTest {
     }
 
     @Test
+    fun alternateRenderLinesExcludeMainHistoryAndRestoreItOnExit() {
+        val buffer = TerminalScreenBuffer(cols = 10, rows = 2)
+        buffer.process("history\r\nmain one\r\nmain two")
+        val main = buffer.renderLines()
+        assertEquals(3, main.size)
+
+        buffer.process("\u001B[?1049hfirst\r\nsecond\r\nthird")
+        assertTrue(buffer.altScreenActive)
+        val alternate = buffer.renderLines()
+        assertEquals(listOf("second", "third"), alternate.map { line ->
+            line.cells.joinToString("") { it.text }.trimEnd()
+        })
+        assertTrue(alternate.none { line -> main.any { it.id == line.id } })
+
+        buffer.process("\u001B[?1049l")
+        assertFalse(buffer.altScreenActive)
+        assertEquals(main, buffer.renderLines())
+    }
+
+    @Test
     fun scrollRegionScrollsOnlyInsideRegion() {
         val buffer = TerminalScreenBuffer(cols = 10, rows = 4)
         buffer.process("\u001B[2;3r")
@@ -201,6 +221,59 @@ class TerminalScreenBufferTest {
         buffer.process("\u001B[?2026l\u001B[?2026\$p\u001B[?9999\$p")
         assertFalse(buffer.synchronizedOutput)
         assertEquals("\u001B[?2026;2\$y\u001B[?9999;0\$y", buffer.drainResponses())
+    }
+
+    @Test
+    fun mouseTrackingModesAreIndependentAndReportTheirState() {
+        val buffer = TerminalScreenBuffer(cols = 20, rows = 3)
+        val modes = listOf(1000, 1002, 1003, 1006, 1007)
+        val queries = modes.joinToString("") { "\u001B[?$it\$p" }
+        fun assertModes(vararg enabled: Int) {
+            buffer.process(queries)
+            val expected = modes.joinToString("") { "\u001B[?$it;${if (it in enabled) 1 else 2}\$y" }
+            assertEquals(expected, buffer.drainResponses())
+        }
+
+        assertModes()
+        buffer.process("\u001B[?1000;1002;1003;1006;1007h")
+        assertModes(1000, 1002, 1003, 1006, 1007)
+        assertTrue(buffer.mouseTrackingActive)
+        assertTrue(buffer.sgrMouseMode)
+        assertTrue(buffer.alternateScrollMode)
+
+        buffer.process("\u001B[?1002;1006l")
+        assertModes(1000, 1003, 1007)
+        assertTrue(buffer.mouseTrackingActive)
+        assertFalse(buffer.sgrMouseMode)
+
+        buffer.process("\u001B[?1000l")
+        assertModes(1003, 1007)
+        assertTrue(buffer.mouseTrackingActive)
+
+        buffer.process("\u001B[?1003l")
+        assertModes(1007)
+        assertFalse(buffer.mouseTrackingActive)
+        assertTrue(buffer.alternateScrollMode)
+        buffer.process("\u001B[?1007l")
+        assertModes()
+        assertFalse(buffer.alternateScrollMode)
+    }
+
+    @Test
+    fun softResetPreservesMouseModesAndHardResetClearsThem() {
+        val buffer = TerminalScreenBuffer(cols = 20, rows = 3)
+        val modes = listOf(1000, 1002, 1003, 1006, 1007)
+        val queries = modes.joinToString("") { "\u001B[?$it\$p" }
+        buffer.process("\u001B[?1000;1002;1003;1006;1007;1049h\u001B[!p$queries")
+        assertEquals(modes.joinToString("") { "\u001B[?$it;1\$y" }, buffer.drainResponses())
+        assertTrue(buffer.altScreenActive)
+
+        buffer.process("\u001Bc$queries")
+        assertEquals(modes.joinToString("") { "\u001B[?$it;2\$y" }, buffer.drainResponses())
+        assertFalse(buffer.altScreenActive)
+        assertFalse(buffer.mouseTrackingActive)
+        assertFalse(buffer.sgrMouseMode)
+        assertFalse(buffer.alternateScrollMode)
     }
 
     @Test

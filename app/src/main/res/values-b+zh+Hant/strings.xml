@@ -80,6 +80,8 @@
   <string name="terminal_console_mode">控制台模式</string>
   <string name="terminal_block_mode">簡潔模式</string>
   <string name="terminal_key_paste">貼上</string>
+  <string name="terminal_selection_copy">複製</string>
+  <string name="terminal_selection_select_all">全選</string>
   <string name="terminal_keyboard_show">顯示鍵盤</string>
   <string name="terminal_keyboard_hide">收起鍵盤</string>
   <string name="terminal_key_left">左</string>

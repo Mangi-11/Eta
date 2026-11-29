@@ -111,6 +111,18 @@ internal class TerminalScreenBuffer(
     var synchronizedOutput = false
         private set
 
+    var altScreenActive = false
+        private set
+
+    private val mouseTrackingModes = mutableSetOf<Int>()
+    val mouseTrackingActive: Boolean get() = mouseTrackingModes.isNotEmpty()
+
+    var sgrMouseMode = false
+        private set
+
+    var alternateScrollMode = false
+        private set
+
     private var autoWrap = true
     private var style = SgrStyle.PLAIN
     private var scrollTop = 0
@@ -122,7 +134,6 @@ internal class TerminalScreenBuffer(
     private var lastPrinted: String? = null
     private var lastPrintedWidth = 1
     private var saved = SavedCursor()
-    private var altActive = false
     private var mainScreen: Array<Line>? = null
     private var mainCursorRow = 0
     private var mainCursorCol = 0
@@ -157,11 +168,12 @@ internal class TerminalScreenBuffer(
         val shiftOut: Boolean = false,
     )
 
-    /** 滚动历史 + 当前屏幕；Line 身份跨快照稳定。 */
-    fun lines(): List<Line> = scrollback.toList() + screen.toList()
+    /** 当前屏幕及其可见滚动历史；Line 身份跨快照稳定。 */
+    fun lines(): List<Line> = if (altScreenActive) screen.toList() else scrollback.toList() + screen.toList()
 
     /** 发布给界面的不可变画面；调用方需与 [process]/[resize] 持同一把锁。 */
     fun renderLines(): List<RenderLine> {
+        if (altScreenActive) return screen.map { it.render() }
         val out = ArrayList<RenderLine>(scrollback.size + screen.size)
         scrollback.forEach { out += it.render() }
         screen.forEach { out += it.render() }
@@ -267,7 +279,7 @@ internal class TerminalScreenBuffer(
     fun resize(newCols: Int, newRows: Int) {
         require(newCols > 0 && newRows > 0) { "cols/rows 必须为正" }
         if (newCols == cols && newRows == rows) return
-        if (altActive) {
+        if (altScreenActive) {
             mainScreen?.let { main ->
                 val (lines, row) = resizeScreen(main, mainCursorRow, newCols, newRows, retainHistory = true)
                 mainScreen = lines
@@ -426,7 +438,7 @@ internal class TerminalScreenBuffer(
                 screen[row] = screen[row + 1]
             }
             screen[scrollBottom] = top
-            if (scrollTop == 0 && !altActive) {
+            if (scrollTop == 0 && !altScreenActive) {
                 pushScrollback(top)
                 screen[scrollBottom] = Line(nextLineId++, cols)
             } else {
@@ -680,6 +692,9 @@ internal class TerminalScreenBuffer(
             7 -> autoWrap = enabled
             25 -> cursorVisible = enabled
             47, 1047 -> if (enabled) enterAltScreen() else exitAltScreen()
+            1000, 1002, 1003 -> if (enabled) mouseTrackingModes.add(mode) else mouseTrackingModes.remove(mode)
+            1006 -> sgrMouseMode = enabled
+            1007 -> alternateScrollMode = enabled
             1048 -> if (enabled) saveCursor() else restoreCursor()
             1049 -> if (enabled) {
                 saveCursor()
@@ -699,7 +714,10 @@ internal class TerminalScreenBuffer(
             1 -> applicationCursorKeys
             7 -> autoWrap
             25 -> cursorVisible
-            47, 1047, 1049 -> altActive
+            47, 1047, 1049 -> altScreenActive
+            1000, 1002, 1003 -> mode in mouseTrackingModes
+            1006 -> sgrMouseMode
+            1007 -> alternateScrollMode
             2004 -> bracketedPaste
             2026 -> synchronizedOutput
             else -> return 0
@@ -722,8 +740,8 @@ internal class TerminalScreenBuffer(
     }
 
     private fun enterAltScreen() {
-        if (altActive) return
-        altActive = true
+        if (altScreenActive) return
+        altScreenActive = true
         mainScreen = screen
         mainCursorRow = cursorRow
         mainCursorCol = cursorCol
@@ -735,8 +753,8 @@ internal class TerminalScreenBuffer(
     }
 
     private fun exitAltScreen() {
-        if (!altActive) return
-        altActive = false
+        if (!altScreenActive) return
+        altScreenActive = false
         mainScreen?.let { screen = it }
         mainScreen = null
         cursorRow = mainCursorRow
@@ -846,8 +864,12 @@ internal class TerminalScreenBuffer(
         cursorCol = 0
         bracketedPaste = false
         synchronizedOutput = false
+        // xterm clears mouse reporting and encoding on RIS, while DECSTR preserves them.
+        mouseTrackingModes.clear()
+        sgrMouseMode = false
+        alternateScrollMode = false
         lastPrinted = null
-        altActive = false
+        altScreenActive = false
         mainScreen = null
     }
 

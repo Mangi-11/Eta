@@ -31,6 +31,18 @@ internal data class TerminalModifiers(
 internal object TerminalKeyEncoder {
     private const val ESC = "\u001B"
 
+    /** Legacy mouse reports represent each protocol byte as one character. */
+    fun mouseWheel(up: Boolean, col: Int, row: Int, sgr: Boolean): String {
+        val button = if (up) 64 else 65
+        if (sgr) return "$ESC[<$button;${col.coerceAtLeast(1)};${row.coerceAtLeast(1)}M"
+        return buildString(6) {
+            append("$ESC[M")
+            append((32 + button).toChar())
+            append((32 + col.coerceIn(1, 223)).toChar())
+            append((32 + row.coerceIn(1, 223)).toChar())
+        }
+    }
+
     fun key(
         key: TerminalKey,
         modifiers: TerminalModifiers = TerminalModifiers.NONE,

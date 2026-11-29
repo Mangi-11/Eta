@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.terminal
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -8,7 +9,23 @@ class TerminalKeyEncoderTest {
     fun cursorKeysFollowApplicationCursorMode() {
         assertEquals("\u001B[A", TerminalKeyEncoder.key(TerminalKey.UP))
         assertEquals("\u001BOA", TerminalKeyEncoder.key(TerminalKey.UP, applicationCursorKeys = true))
+        assertEquals("\u001BOB", TerminalKeyEncoder.key(TerminalKey.DOWN, applicationCursorKeys = true))
         assertEquals("\u001B[H", TerminalKeyEncoder.key(TerminalKey.HOME))
+    }
+
+    @Test
+    fun sgrMouseWheelEncodesDirectionAndClampsOnlyTheLowerBound() {
+        assertEquals("\u001B[<64;7;12M", TerminalKeyEncoder.mouseWheel(up = true, col = 7, row = 12, sgr = true))
+        assertEquals("\u001B[<65;1;240M", TerminalKeyEncoder.mouseWheel(up = false, col = 0, row = 240, sgr = true))
+        assertEquals("\u001B[<64;240;1M", TerminalKeyEncoder.mouseWheel(up = true, col = 240, row = -5, sgr = true))
+    }
+
+    @Test
+    fun legacyMouseWheelUsesSingleBytesAndClampsCoordinates() {
+        val up = TerminalKeyEncoder.mouseWheel(up = true, col = -3, row = 500, sgr = false)
+        assertArrayEquals(byteArrayOf(27, 91, 77, 96, 33, -1), up.toByteArray(Charsets.ISO_8859_1))
+        val down = TerminalKeyEncoder.mouseWheel(up = false, col = 100, row = 0, sgr = false)
+        assertArrayEquals(byteArrayOf(27, 91, 77, 97, -124, 33), down.toByteArray(Charsets.ISO_8859_1))
     }
 
     @Test

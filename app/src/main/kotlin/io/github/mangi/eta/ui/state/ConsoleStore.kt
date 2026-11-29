@@ -30,14 +30,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.app.TerminalSessionLease
 
-/** 控制台一帧画面：行快照不可变，渲染层按 id 复用条目、按 version 判断是否重绘。 */
+/** 控制台一帧画面：行快照不可变，渲染层按 id 复用条目、按 version 跟随最新画面。 */
 @Immutable
 internal data class ConsoleFrame(
+    val version: Long = 0,
     val lines: List<TerminalScreenBuffer.RenderLine> = emptyList(),
+    val screenCols: Int = 0,
     val screenRows: Int = 0,
     val cursorRow: Int = 0,
     val cursorCol: Int = 0,
     val cursorVisible: Boolean = true,
+    val altScreenActive: Boolean = false,
+    val mouseTrackingActive: Boolean = false,
+    val sgrMouseMode: Boolean = false,
+    val alternateScrollMode: Boolean = false,
 )
 
 @Immutable
@@ -99,6 +105,7 @@ internal class ConsoleStore(
 
     /** 每个会话独立的屏幕缓冲区；写入只能在 IO 线程持锁进行，UI 线程持锁读快照。 */
     private val buffers = mutableMapOf<String, TerminalScreenBuffer>()
+    private var frameVersion = 0L // Guarded by bufferLock.
 
     /** 界面当前的默认前景/背景色，供 TUI 查询深浅主题；随系统深浅色切换更新到所有会话。 */
     private var themeColors = 0xFF000000L to 0xFFFFFFFFL
@@ -124,7 +131,7 @@ internal class ConsoleStore(
     private var creatingSession = false
 
     @Volatile private var lastFlushMs = 0L
-    @Volatile private var flushScheduled = false
+    private val scheduledFlushes = ConcurrentHashMap.newKeySet<String>()
     private var lastCols = 0
     private var lastRows = 0
 
@@ -186,6 +193,7 @@ internal class ConsoleStore(
                 connected = !session.exited,
                 exited = session.exited,
                 failMessage = null,
+                frame = if (state.activeSessionId == sessionId) state.frame else ConsoleFrame(),
             )
         }
         // 会话在后台期间网格可能已变化（横竖屏、软键盘），切回时按当前网格同步。
@@ -285,6 +293,30 @@ internal class ConsoleStore(
     fun paste(text: String) {
         val bracketed = activeBuffer { it.bracketedPaste } ?: return
         write(TerminalKeyEncoder.paste(text, bracketed))
+    }
+
+    fun sendScroll(up: Boolean, col: Int, row: Int, steps: Int) {
+        if (steps <= 0) return
+        val sessionId = _uiState.value.activeSessionId ?: return
+        val report = synchronized(bufferLock) {
+            val buffer = buffers[sessionId] ?: return
+            when {
+                buffer.mouseTrackingActive -> TerminalKeyEncoder.mouseWheel(
+                    up = up,
+                    col = col.coerceIn(1, buffer.cols),
+                    row = row.coerceIn(1, buffer.rows),
+                    sgr = buffer.sgrMouseMode,
+                )
+                buffer.altScreenActive -> TerminalKeyEncoder.key(
+                    if (up) TerminalKey.UP else TerminalKey.DOWN,
+                    applicationCursorKeys = buffer.applicationCursorKeys,
+                )
+                else -> return
+            }
+        }
+        // Legacy mouse coordinates are raw bytes. The same encoding also preserves ASCII reports and keys.
+        val bytes = report.repeat(steps).toByteArray(Charsets.ISO_8859_1)
+        scope.launch(inputDispatcher) { controller.write(sessionId, bytes) }
     }
 
     fun setThemeColors(foreground: Long, background: Long) {
@@ -388,6 +420,7 @@ internal class ConsoleStore(
                         frame = ConsoleFrame(),
                     )
                 }
+                flushFrame(result.sessionId)
             }
             is ConsoleSessionController.OpenResult.Failed -> {
                 lease?.release()
@@ -417,11 +450,10 @@ internal class ConsoleStore(
     }
 
     private fun scheduleFlush(sessionId: String, delayMs: Long) {
-        if (flushScheduled) return
-        flushScheduled = true
+        if (!scheduledFlushes.add(sessionId)) return
         scope.launch {
             delay(delayMs)
-            flushScheduled = false
+            scheduledFlushes.remove(sessionId)
             flushFrame(sessionId)
         }
     }
@@ -430,16 +462,28 @@ internal class ConsoleStore(
         val frame = synchronized(bufferLock) {
             val current = buffers[sessionId] ?: return
             ConsoleFrame(
+                version = ++frameVersion,
                 lines = current.renderLines(),
+                screenCols = current.cols,
                 screenRows = current.rows,
                 cursorRow = current.cursorRow,
                 cursorCol = current.cursorCol,
                 cursorVisible = current.cursorVisible,
+                altScreenActive = current.altScreenActive,
+                mouseTrackingActive = current.mouseTrackingActive,
+                sgrMouseMode = current.sgrMouseMode,
+                alternateScrollMode = current.alternateScrollMode,
             )
         }
         if (sessionId != _uiState.value.activeSessionId) return
         lastFlushMs = System.currentTimeMillis()
-        _uiState.update { it.copy(frame = frame) }
+        _uiState.update { state ->
+            if (state.activeSessionId == sessionId && frame.version > state.frame.version) {
+                state.copy(frame = frame)
+            } else {
+                state
+            }
+        }
     }
 
     private fun onExit(sessionId: String) {

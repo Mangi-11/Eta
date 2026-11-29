@@ -19,6 +19,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.agent.terminal.SgrStyle
 import io.github.mangi.eta.agent.terminal.TerminalScreenBuffer
 import io.github.mangi.eta.agent.terminal.terminalCharWidth
@@ -29,6 +30,7 @@ internal data class ConsolePalette(
     val foreground: Color,
     val background: Color,
     val composing: Color,
+    val selection: Color,
 )
 
 /** 单元格尺寸与基线，全部以像素计；行高与列宽由同一份度量决定，保证网格与 PTY 尺寸一致。 */
@@ -37,7 +39,14 @@ internal data class ConsoleCellMetrics(
     val width: Float,
     val height: Float,
     val baseline: Float,
-)
+) {
+    val handleY: Float get() = height * 0.78f
+
+    fun handleX(cells: List<TerminalScreenBuffer.Cell>, col: Int, isStart: Boolean): Float {
+        val leadingCol = cells.glyphStart(col)
+        return if (isStart) (leadingCol + 0.18f) * width else (cells.glyphEnd(leadingCol) + 0.82f) * width
+    }
+}
 
 /**
  * 字形排版缓存：同一字符与字重/字形组合只测量一次，颜色在绘制时覆盖。
@@ -93,6 +102,9 @@ internal fun ConsoleGridLine(
     palette: ConsolePalette,
     metrics: ConsoleCellMetrics,
     glyphs: ConsoleGlyphCache,
+    selectedColumns: IntRange?,
+    startHandleCol: Int?,
+    endHandleCol: Int?,
 ) {
     val cells = line.cells
     val heightDp = with(LocalDensity.current) { metrics.height.toDp() }
@@ -101,8 +113,14 @@ internal fun ConsoleGridLine(
             .fillMaxWidth()
             .height(heightDp),
     ) {
-        drawCells(cells, cursorCol, palette, metrics, glyphs)
+        drawCells(cells, cursorCol, palette, metrics, glyphs, selectedColumns)
         if (composing.isNotEmpty()) drawComposing(composing, composingCol, palette, metrics, glyphs)
+        if (startHandleCol != null) {
+            drawSelectionHandle(metrics.handleX(cells, startHandleCol, isStart = true), metrics, palette.composing)
+        }
+        if (endHandleCol != null) {
+            drawSelectionHandle(metrics.handleX(cells, endHandleCol, isStart = false), metrics, palette.composing)
+        }
     }
 }
 
@@ -112,6 +130,7 @@ private fun DrawScope.drawCells(
     palette: ConsolePalette,
     metrics: ConsoleCellMetrics,
     glyphs: ConsoleGlyphCache,
+    selectedColumns: IntRange?,
 ) {
     var col = 0
     while (col < cells.size) {
@@ -120,7 +139,7 @@ private fun DrawScope.drawCells(
             col++
             continue
         }
-        val span = if (col + 1 < cells.size && cells[col + 1].continuation) 2 else 1
+        val span = cells.glyphEnd(col) - col + 1
         val x = col * metrics.width
         val cellWidth = span * metrics.width
         var (foreground, background) = resolveColors(cell.style, palette)
@@ -131,11 +150,20 @@ private fun DrawScope.drawCells(
         if (background != Color.Unspecified) {
             drawRect(background, topLeft = Offset(x, 0f), size = Size(cellWidth, metrics.height))
         }
+        if (selectedColumns?.contains(col) == true) {
+            drawRect(palette.selection, topLeft = Offset(x, 0f), size = Size(cellWidth, metrics.height))
+        }
         if (cell.text.isNotBlank()) {
             drawGlyph(cell.text, cell.style, foreground, x, cellWidth, metrics, glyphs)
         }
         col += span
     }
+}
+
+private fun DrawScope.drawSelectionHandle(x: Float, metrics: ConsoleCellMetrics, color: Color) {
+    val center = Offset(x, metrics.handleY)
+    drawLine(color, start = Offset(x, metrics.height * 0.22f), end = center, strokeWidth = 2.dp.toPx())
+    drawCircle(color, radius = 3.dp.toPx(), center = center)
 }
 
 private fun DrawScope.drawGlyph(

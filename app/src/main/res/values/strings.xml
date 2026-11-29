@@ -80,6 +80,8 @@
   <string name="terminal_console_mode">Console mode</string>
   <string name="terminal_block_mode">Simple mode</string>
   <string name="terminal_key_paste">Paste</string>
+  <string name="terminal_selection_copy">Copy</string>
+  <string name="terminal_selection_select_all">Select all</string>
   <string name="terminal_keyboard_show">Show keyboard</string>
   <string name="terminal_keyboard_hide">Hide keyboard</string>
   <string name="terminal_key_left">Left</string>
