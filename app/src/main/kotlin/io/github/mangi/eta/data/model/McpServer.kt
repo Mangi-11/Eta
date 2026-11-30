@@ -11,7 +11,43 @@ internal object McpProtocolMode {
 internal object McpAuthorizationType {
     const val NONE = "none"
     const val BEARER = "bearer"
+    const val OAUTH = "oauth"
 }
+
+/** MCP OAuth 2.1 credentials; plaintext exists only in memory, encrypted at rest by McpSecretStore. */
+@Serializable
+internal data class McpOAuthCredential(
+    val accessToken: String,
+    val refreshToken: String? = null,
+    val tokenType: String = "Bearer",
+    val expiresAtMillis: Long? = null,
+    val scope: String? = null,
+    val clientId: String? = null,
+    val tokenEndpoint: String? = null,
+) {
+    val isExpired: Boolean
+        get() {
+            val expiresAt = expiresAtMillis ?: return false
+            return System.currentTimeMillis() >= expiresAt - TOKEN_EXPIRY_SKEW_MS
+        }
+
+    companion object {
+        const val TOKEN_EXPIRY_SKEW_MS = 60_000L
+    }
+}
+
+/** Non-sensitive config discovered from RFC 9728 / RFC 8414 metadata, safe to store in plaintext. */
+@Serializable
+internal data class McpOAuthConfig(
+    val resourceMetadataUrl: String? = null,
+    val issuer: String? = null,
+    val authorizationEndpoint: String? = null,
+    val tokenEndpoint: String? = null,
+    val registrationEndpoint: String? = null,
+    val clientId: String? = null,
+    val scope: String? = null,
+    val resource: String? = null,
+)
 
 internal enum class McpDiscoveryTruncation(val wireValue: String) {
     TOOL_LIMIT("tool_limit"),
@@ -54,6 +90,7 @@ internal data class McpServerSetting(
     val lastProtocolVersion: String? = null,
     val toolsExpireAt: Long? = null,
     val toolsTruncationReason: McpDiscoveryTruncation? = null,
+    val oauthConfigJson: String? = null,
 ) {
     val activeTools: List<McpToolDefinition>
         get() = if (!enabled) {

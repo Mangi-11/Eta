@@ -22,8 +22,13 @@ import org.json.JSONObject
 
 internal class McpHttpClient(
     private val server: McpServerSetting,
-    private val bearerToken: String?,
+    private val tokenProvider: () -> String?,
 ) : AutoCloseable {
+    constructor(
+        server: McpServerSetting,
+        bearerToken: String?,
+    ) : this(server, { bearerToken })
+
     data class Discovery(
         val protocolVersion: String,
         val tools: List<McpToolDefinition>,
@@ -386,6 +391,9 @@ internal class McpHttpClient(
                     runCatching { response.readWireJson(expectedId) }.getOrNull()
                 }
                 if (!response.isSuccessful) {
+                    if (response.code == 401) {
+                        throw McpOAuthRequiredException(response.header("WWW-Authenticate")?.take(MAX_ERROR_CHARS))
+                    }
                     throw McpHttpStatusException(
                         code = response.code,
                         safeMessage = response.safeErrorSummary(),
@@ -431,7 +439,7 @@ internal class McpHttpClient(
     }
 
     private fun Request.Builder.applyAuthorization(): Request.Builder = apply {
-        bearerToken?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
+        tokenProvider()?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
             header("Authorization", "Bearer $token")
         }
     }
@@ -543,6 +551,11 @@ internal class McpHttpClient(
         val MODERN_JSON_RPC_ERRORS = setOf(-32601, -32020, -32021, -32022)
     }
 }
+
+/** HTTP 401 from an MCP endpoint; [challenge] is the raw WWW-Authenticate header value. */
+internal class McpOAuthRequiredException(
+    val challenge: String?,
+) : IOException(AppStrings.get(R.string.mcp_err_oauth_required, "MCP 服务器要求 OAuth 登录"))
 
 internal class McpHttpStatusException(
     val code: Int,

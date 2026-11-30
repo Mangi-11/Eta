@@ -3,15 +3,21 @@ package io.github.mangi.eta.data.repository
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.mcp.McpOAuthClient
+import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.toDomain
 import io.github.mangi.eta.data.db.toEntity
 import io.github.mangi.eta.data.model.McpAuthorizationType
+import io.github.mangi.eta.data.model.McpOAuthConfig
+import io.github.mangi.eta.data.model.McpOAuthCredential
 import io.github.mangi.eta.data.model.McpServerSetting
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 
 internal object McpServerRepository {
     @Volatile
@@ -114,18 +120,83 @@ internal object McpServerRepository {
         }
         val secretStore = secrets()
         val previousToken = secretStore.bearerToken(serverId)
+        val previousOAuth = secretStore.oauthCredential(serverId)
         secretStore.clear(serverId)
         try {
             require(dao().delete(serverId) == 1) {
                 AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
             }
         } catch (failure: Throwable) {
-            runCatching { updateSecret(secretStore, previous, previousToken.orEmpty()) }
+            runCatching {
+                if (previous.authorizationType == McpAuthorizationType.OAUTH && previousOAuth != null) {
+                    secretStore.setOauthCredential(serverId, previousOAuth)
+                } else {
+                    updateSecret(secretStore, previous, previousToken.orEmpty())
+                }
+            }
             throw failure
         }
     }
 
     fun bearerToken(serverId: String): String? = secrets().bearerToken(serverId)
+
+    fun oauthCredential(serverId: String): McpOAuthCredential? = secrets().oauthCredential(serverId)
+
+    fun oauthConfig(server: McpServerSetting): McpOAuthConfig? =
+        server.oauthConfigJson?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { oauthJson.decodeFromString<McpOAuthConfig>(raw) }.getOrNull()
+        }
+
+    /** Persist an OAuth credential newly obtained through browser sign-in. */
+    suspend fun saveOAuthCredential(server: McpServerSetting, credential: McpOAuthCredential) {
+        val previous = requireNotNull(serverById(server.id)) {
+            AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+        }
+        secrets().setOauthCredential(server.id, credential)
+        try {
+            require(dao().update(previous.copy(
+                authorizationType = McpAuthorizationType.OAUTH,
+                oauthConfigJson = server.oauthConfigJson,
+                lastProtocolVersion = null,
+                toolsExpireAt = null,
+            ).toEntity()) == 1) {
+                AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
+            }
+        } catch (failure: Throwable) {
+            runCatching { secrets().clearOAuth(server.id) }
+            throw failure
+        }
+    }
+
+    /**
+     * Effective Authorization header value: bearer token for BEARER servers, OAuth access token
+     * (refreshing it when near expiry and a refresh token is available) for OAUTH servers.
+     */
+    fun effectiveToken(server: McpServerSetting): String? = when (server.authorizationType) {
+        McpAuthorizationType.BEARER -> bearerToken(server.id)
+        McpAuthorizationType.OAUTH -> oauthCredential(server.id)?.accessToken
+        else -> null
+    }
+
+    /**
+     * Refreshes an expired OAuth credential if possible. Returns true when a fresh access token
+     * is now stored; false means the caller must trigger interactive re-authorization.
+     */
+    fun refreshOAuthIfNeeded(
+        server: McpServerSetting,
+        controller: AgentRunController,
+    ): Boolean {
+        val config = oauthConfig(server) ?: return false
+        val credential = oauthCredential(server.id) ?: return false
+        val refreshed = if (credential.isExpired) {
+            if (credential.refreshToken.isNullOrBlank()) return false
+            McpOAuthClient().refresh(credential, config, controller)
+        } else {
+            return true
+        }
+        secrets().setOauthCredential(server.id, refreshed)
+        return true
+    }
 
     private fun updateSecret(
         secretStore: McpSecretStore,
@@ -138,6 +209,8 @@ internal object McpServerRepository {
             secretStore.clear(server.id)
         }
     }
+
+    private val oauthJson = Json { ignoreUnknownKeys = true }
 
     private fun dao() = EtaDatabase.get(context()).mcpServerDao()
 

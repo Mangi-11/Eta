@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.mcp
 
 import android.util.Base64
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
@@ -15,7 +16,11 @@ internal class McpRunTool(
     val server: McpServerSetting,
     val definition: McpToolDefinition,
     val bearerToken: String?,
-)
+    val tokenProvider: (() -> String?)? = null,
+) {
+    /** Resolve the freshest token at call time, with silent OAuth refresh when possible. */
+    fun currentToken(): String? = tokenProvider?.invoke() ?: bearerToken
+}
 
 /** 一次 run 使用冻结的 MCP 工具目录，设置变更从下一次 run 生效。 */
 internal class McpRunSnapshot(
@@ -55,12 +60,25 @@ internal class McpRunSnapshot(
             val now = System.currentTimeMillis()
             McpServerRepository.enabledServers().forEach { configured ->
                 val bearerToken = McpServerRepository.bearerToken(configured.id)
+                val tokenProvider: () -> String? = if (configured.authorizationType == McpAuthorizationType.OAUTH) {
+                    {
+                        runCatching {
+                            McpServerRepository.refreshOAuthIfNeeded(
+                                configured,
+                                io.github.mangi.eta.agent.runtime.AgentRunController(),
+                            )
+                        }
+                        McpServerRepository.effectiveToken(configured)
+                    }
+                } else {
+                    { bearerToken }
+                }
                 val needsRefresh = configured.lastProtocolVersion == null ||
                     configured.lastProtocolVersion == McpProtocolMode.LATEST &&
                     (configured.toolsExpireAt == null || configured.toolsExpireAt <= now)
                 val server = if (needsRefresh) {
                     runCatching {
-                        McpServerManager.discover(configured, bearerToken).also {
+                        McpServerManager.discover(configured, tokenProvider).also {
                             McpServerRepository.update(it)
                         }
                     }.getOrNull()
@@ -75,6 +93,7 @@ internal class McpRunSnapshot(
                         server = server,
                         definition = tool,
                         bearerToken = bearerToken,
+                        tokenProvider = tokenProvider,
                     )
                 }
             }
@@ -118,7 +137,7 @@ internal class McpToolExecutor(
                 if (closed) return failure("MCP_EXECUTOR_CLOSED", "MCP 工具执行器已关闭")
                 clients[tool.server.id] ?: McpHttpClient(
                     server = tool.server,
-                    bearerToken = tool.bearerToken,
+                    tokenProvider = { tool.currentToken() },
                 ).also { clients[tool.server.id] = it }
             }
             adaptResult(tool, client.callTool(tool.definition, arguments))

@@ -47,4 +47,20 @@
     <string name="mcp_err_http_status">MCP request failed: HTTP %1$d %2$s</string>
     <string name="mcp_err_protocol_code">MCP protocol error: code=%1$d %2$s</string>
     <string name="mcp_err_invalid_url">Invalid MCP URL.</string>
+
+    <!-- Generic MCP OAuth 2.1 (RFC 9728 / RFC 8414 / PKCE / DCR) -->
+    <string name="mcp_err_oauth_required">This MCP server requires OAuth sign-in. Tap "Sign in with OAuth" and try again.</string>
+    <string name="mcp_sign_in_oauth">Sign in with OAuth</string>
+    <string name="mcp_oauth_sign_in_reauth">Sign in / Re-authorize</string>
+    <string name="mcp_oauth_state_signed_in">OAuth signed in</string>
+    <string name="mcp_oauth_state_not_signed_in">OAuth sign-in required</string>
+    <string name="mcp_oauth_state_no_auth">No authentication</string>
+    <string name="mcp_oauth_authorizing">Opening browser for OAuth sign-in…</string>
+    <string name="mcp_oauth_signed_in">OAuth sign-in complete</string>
+    <string name="mcp_oauth_failed">OAuth sign-in failed: %1$s</string>
+    <string name="mcp_err_oauth_unsafe_endpoint">OAuth endpoints must use HTTPS.</string>
+    <string name="mcp_err_oauth_metadata_failed">Could not read MCP OAuth metadata.</string>
+    <string name="mcp_err_oauth_metadata_incomplete">Authorization service did not publish authorization and token endpoints.</string>
+    <string name="mcp_err_oauth_registration_failed">Dynamic client registration failed. Try again or configure a public client ID.</string>
+    <string name="mcp_err_oauth_no_client">This server does not support automatic registration. Configure a public client ID first.</string>
 </resources>

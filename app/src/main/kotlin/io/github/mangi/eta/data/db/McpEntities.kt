@@ -27,6 +27,7 @@ internal data class McpServerEntity(
     @ColumnInfo(name = "last_protocol_version") val lastProtocolVersion: String?,
     @ColumnInfo(name = "tools_expire_at") val toolsExpireAt: Long?,
     @ColumnInfo(name = "tools_truncation_reason") val toolsTruncationReason: String? = null,
+    @ColumnInfo(name = "oauth_config_json") val oauthConfigJson: String? = null,
 )
 
 private val mcpJson = Json {
@@ -49,6 +50,7 @@ internal fun McpServerSetting.toEntity(): McpServerEntity = McpServerEntity(
     lastProtocolVersion = lastProtocolVersion,
     toolsExpireAt = toolsExpireAt,
     toolsTruncationReason = toolsTruncationReason?.wireValue,
+    oauthConfigJson = oauthConfigJson,
 )
 
 internal fun McpServerEntity.toDomain(): McpServerSetting = McpServerSetting(
@@ -70,4 +72,5 @@ internal fun McpServerEntity.toDomain(): McpServerSetting = McpServerSetting(
     lastProtocolVersion = lastProtocolVersion,
     toolsExpireAt = toolsExpireAt,
     toolsTruncationReason = McpDiscoveryTruncation.fromWireValue(toolsTruncationReason),
+    oauthConfigJson = oauthConfigJson,
 )
