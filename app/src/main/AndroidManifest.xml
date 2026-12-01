@@ -201,6 +201,13 @@
             android:permission="android.permission.MANAGE_ACCESSIBILITY" />
 
         <receiver
+            android:name=".agent.proactive.ProactiveAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".agent.approval.ApprovalDecisionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".agent.scheduler.ScheduledTaskAlarmReceiver"
             android:exported="false" />
 

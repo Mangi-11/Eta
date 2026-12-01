@@ -194,6 +194,13 @@ internal class AgentBrowserSession(
         return result
     }
 
+    fun approvalTarget(context: Context, args: JSONObject, runId: String, checkCancellation: () -> Unit): String? {
+        if (args.optString("action").trim().lowercase(Locale.ROOT) !in setOf("click", "type")) return null
+        val result = executeInternal(context, args, userInitiated = false, agentRunId = runId,
+            checkCancellation = checkCancellation, approvalProbe = true)
+        return runCatching { JSONObject(result.content).optString("approval_target").takeIf(String::isNotBlank) }.getOrNull()
+    }
+
     fun navigateFromUser(context: Context, url: String): BrowserToolResult {
         val target = url.trim().let { value ->
             if (value.isNotBlank() && "://" !in value) "https://$value" else value
@@ -336,10 +343,11 @@ internal class AgentBrowserSession(
         userInitiated: Boolean,
         agentRunId: String? = null,
         checkCancellation: () -> Unit = {},
+        approvalProbe: Boolean = false,
     ): BrowserToolResult {
         initialize(context)
-        val action = args.optString("action").trim().lowercase(Locale.ROOT)
-        if (action !in SUPPORTED_ACTIONS) {
+        val action = if (approvalProbe) "approval_target" else args.optString("action").trim().lowercase(Locale.ROOT)
+        if (!approvalProbe && action !in SUPPORTED_ACTIONS) {
             return errorResult(action.ifBlank { "unknown" }, "INVALID_ACTION", "浏览器 action 无效或缺失")
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -378,6 +386,11 @@ internal class AgentBrowserSession(
                         "get_readable" -> readPage(args, readable = true)
                         "get_text" -> readPage(args, readable = false)
                         "find_elements" -> findElements(args)
+                        "approval_target" -> {
+                            val target = targetFrom(args)
+                            val labels = evaluateObject(requirePage(), BrowserDomScripts.approvalTarget(target.selector, target.x, target.y))
+                            toolResult(mergeValue(baseEnvelope(action, true, "ok"), labels))
+                        }
                         "click" -> click(args)
                         "type" -> type(args)
                         "scroll" -> scroll(args)

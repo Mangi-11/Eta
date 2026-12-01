@@ -25,6 +25,14 @@ class AppRouteSerializationTest {
     }
 
     @Test
+    fun legacyScheduledEditorKeepsItsOriginalDefaults() {
+        val restored = Json.decodeFromString<AppRoute>(
+            """{"type":"io.github.mangi.eta.ui.navigation.AppRoute.ScheduledTaskEditor","presetId":"daily"}""",
+        )
+        assertEquals(AppRoute.ScheduledTaskEditor(presetId = "daily"), restored)
+    }
+
+    @Test
     fun allRoutesRoundTripWithMiuixNavJsonConfiguration() {
         val routes = listOf<AppRoute>(
             AppRoute.Home,
@@ -53,14 +61,23 @@ class AppRouteSerializationTest {
             AppRoute.ImageGenSettings,
             AppRoute.ImageGenGallery,
             AppRoute.Skills,
+            AppRoute.PersonalAssistantHub,
+            AppRoute.AssistantStateFiles,
+            AppRoute.AssistantStateFileEditor("HEARTBEAT.md"),
+            AppRoute.ProactiveGoals,
+            AppRoute.ProactiveGoalEditor(),
+            AppRoute.ProactiveGoalEditor("goal-1"),
+            AppRoute.ProactiveRoutinesAndFeed,
+            AppRoute.ApprovalGateSettings,
+            AppRoute.ProactiveModelRouting,
             AppRoute.ScheduledTasks,
             AppRoute.ScheduledTaskDetail("task-1"),
             AppRoute.ScheduledTaskEditor(),
+            AppRoute.ScheduledTaskEditor(personalAssistant = true),
             AppRoute.ScheduledTaskEditor(taskId = "task-1"),
             AppRoute.ScheduledTaskEditor(presetId = "evening_briefing"),
             AppRoute.Subagents,
             AppRoute.ConversationTitleSettings,
-            AppRoute.CompactionModelSettings,
             AppRoute.AssistantOverlaySettings,
             AppRoute.Characters,
             AppRoute.CharacterDetail("character"),

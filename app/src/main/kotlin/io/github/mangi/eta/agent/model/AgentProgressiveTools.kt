@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
@@ -17,72 +18,118 @@ import org.json.JSONObject
 /** 从运行目录投影原生工具。打开组只改变转发权限与结果，不改写请求前缀。 */
 internal class AgentProgressiveTools(
     mode: String,
-    private val dynamicGroups: List<AgentToolGroup>,
+    dynamicGroups: List<AgentToolGroup>,
     private val nativeGroups: Set<String>,
     initialOpened: Set<String>,
-    private val recipeSchema: ((String) -> JSONObject?)?,
+    private val liveRecipeSchema: ((String) -> JSONObject?)? = null,
 ) {
     private val searchEnabled = mode == Prefs.Keys.TOOL_LOADING_MODE_SEARCH
-    private val groups = (AgentToolGroups.deferredGroups + dynamicGroups)
-        .filterNot { it.id in nativeGroups }.associateBy { it.id }
+    private val progressive = mode != Prefs.Keys.TOOL_LOADING_MODE_OFF
+    private var dynamicGroups = dynamicGroups
     private val opened = initialOpened.toMutableSet()
+    private val authoredRounds = mutableMapOf<String, Int>()
+    private var published = emptySet<String>()
     private var deferred = emptyMap<String, JSONObject>()
     private var native = emptyMap<String, JSONObject>()
     private var availableGroups = emptyMap<String, AgentToolGroup>()
 
-    fun project(full: JSONArray, frozenTools: JSONArray? = null): JSONArray {
+    fun project(
+        full: JSONArray,
+        frozenTools: JSONArray? = null,
+        dynamicGroups: List<AgentToolGroup> = this.dynamicGroups,
+    ): JSONArray {
+        this.dynamicGroups = dynamicGroups
+        val groups = if (progressive) (AgentToolGroups.deferredGroups + dynamicGroups)
+            .filter { it.deferredByDefault && it.id !in nativeGroups }.associateBy { it.id } else emptyMap()
         val schemas = AgentToolDirectory.schemas(full).filterKeys { it !in AgentToolGroupCatalog.names }
         deferred = schemas.filterKeys { it !in ImageGenToolCatalog.names && groupOf(it) in groups }
         native = schemas.filterKeys { it !in deferred }
-        availableGroups = groups.filterValues { group -> group.toolNames.any(deferred::containsKey) }
-        if (frozenTools != null) {
-            native = AgentToolDirectory.schemas(frozenTools).filterKeys(native::containsKey)
-            return frozenTools
-        }
-        return JSONArray().also { tools ->
-            native.values.forEach(tools::put)
+        availableGroups = groups.values.mapNotNull { group ->
+            val names = group.toolNames.filterTo(linkedSetOf(), deferred::containsKey)
+            if (names.isEmpty()) return@mapNotNull null
+            if (group.id.startsWith(ToolRecipeConstants.GROUP_PREFIX) && names != group.toolNames) {
+                group.copy(summary = AgentToolGroups.recipeSummary(group.label, names), toolNames = names)
+            } else group
+        }.associateBy { it.id }
+
+        val tools = frozenTools ?: JSONArray().also { projected ->
+            native.values.forEach(projected::put)
+            val authoringAvailable = liveRecipeSchema != null && AgentRecipeToolCatalog.AUTHOR_TOOL in schemas
+            // These entry points can only discover or forward to schemas from the filtered directory.
             if (availableGroups.isNotEmpty()) {
-                tools.put(AgentToolGroupCatalog.useGroupSchema(availableGroups.keys))
-                if (searchEnabled) tools.put(AgentToolSearchCatalog.schema())
+                projected.put(AgentToolGroupCatalog.useGroupSchema(availableGroups.keys))
+                if (searchEnabled) projected.put(AgentToolSearchCatalog.schema())
             }
-            if (availableGroups.isNotEmpty() || recipeSchema != null) {
-                tools.put(AgentToolGroupCatalog.toolCallSchema(recipeSchema != null))
+            if (availableGroups.isNotEmpty() || authoringAvailable) {
+                projected.put(AgentToolGroupCatalog.toolCallSchema(authoringAvailable, authoringOnly = !progressive))
             }
         }
+        usePublishedTools(tools)
+        return tools
     }
 
-    fun indexMessage(): String? = AgentToolGroups.indexMessage(availableGroups.values.toList(), searchEnabled)
+    fun usePublishedTools(tools: JSONArray) {
+        published = AgentToolDirectory.schemas(tools).keys
+        native = native.filterKeys { it in published }
+    }
+
+    fun indexMessage(): String? =
+        if (AgentToolGroupCatalog.USE_GROUP in published && AgentToolGroupCatalog.CALL in published) {
+            AgentToolGroups.indexMessage(availableGroups.values.toList(), AgentToolSearchCatalog.SEARCH in published)
+        } else null
 
     private fun groupOf(name: String): String? = AgentToolGroups.groupOfTool(name, dynamicGroups)
 
-    fun execute(call: AgentModelClient.ToolCall, dispatch: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult):
-        AgentModelClient.ToolResult = when (call.name) {
-        AgentToolGroupCatalog.USE_GROUP -> discover(call, ::openGroup)
-        AgentToolSearchCatalog.SEARCH -> if (searchEnabled) discover(call, ::search)
-            else result(error("TOOL_NOT_AVAILABLE", "Tool search is disabled for this run."))
-        AgentToolGroupCatalog.CALL -> {
-            val target = AgentToolGroupCatalog.target(call)
-            if (target == null) {
-                result(error("INVALID_TOOL_ARGUMENTS", "Provide a tool name and an arguments object."))
-            } else {
-                val schema = if (target.name.startsWith(ToolRecipeConstants.TOOL_PREFIX)) {
-                    recipeSchema?.invoke(target.name)
+    fun execute(
+        call: AgentModelClient.ToolCall,
+        dispatch: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult,
+    ): AgentModelClient.ToolResult {
+        if (call.name in AgentToolGroupCatalog.names && call.name !in published) {
+            return result(error("TOOL_NOT_AVAILABLE", "This tool is unavailable in the current directory."))
+        }
+        return when (call.name) {
+            AgentToolGroupCatalog.USE_GROUP -> discover(call, ::openGroup)
+            AgentToolSearchCatalog.SEARCH -> if (searchEnabled) discover(call, ::search)
+                else result(error("TOOL_NOT_AVAILABLE", "Tool search is disabled for this run."))
+            AgentToolGroupCatalog.CALL -> {
+                val target = AgentToolGroupCatalog.target(call)
+                if (target == null) {
+                    result(error("INVALID_TOOL_ARGUMENTS", "Provide a tool name and an arguments object."))
                 } else {
-                    deferred[target.name]?.takeIf { groupOf(target.name) in opened }
-                        ?: native[target.name]?.takeUnless { target.name in ImageGenToolCatalog.names }
-                }
-                if (schema == null) {
-                    val message = if (target.name in ImageGenToolCatalog.names && target.name in native) {
-                        "Call generate_image directly using its native declaration."
-                    } else "Use a currently loaded tool or a listed, enabled recipe."
-                    result(error("TOOL_NOT_AVAILABLE", message))
-                } else {
-                    val invalid = invalidArguments(schema, JSONObject(target.argumentsJson))
-                    if (invalid == null) dispatch(target) else result(error("INVALID_TOOL_ARGUMENTS", invalid))
+                    val authoredRound = authoredRounds[target.name]
+                    val schema = if (authoredRound != null) {
+                        if (target.round > authoredRound) liveRecipeSchema?.invoke(target.name) else null
+                    } else {
+                        deferred[target.name]?.takeIf { groupOf(target.name) in opened }
+                            ?: native[target.name]?.takeIf { progressive && target.name !in ImageGenToolCatalog.names }
+                    }
+                    if (schema == null) {
+                        val message = if (target.name in ImageGenToolCatalog.names && target.name in native) {
+                            "Call generate_image directly using its native declaration."
+                        } else "Use a currently loaded tool. A newly saved recipe is available starting on the next turn."
+                        result(error("TOOL_NOT_AVAILABLE", message))
+                    } else {
+                        val invalid = invalidArguments(schema, JSONObject(target.argumentsJson))
+                        if (invalid == null) dispatchAndRecord(target, dispatch)
+                        else result(error("INVALID_TOOL_ARGUMENTS", invalid))
+                    }
                 }
             }
+            in authoredRounds -> result(error("TOOL_NOT_AVAILABLE", "Call the updated recipe with tool_call on the next turn."))
+            else -> dispatchAndRecord(call, dispatch)
         }
-        else -> dispatch(call)
+    }
+
+    private fun dispatchAndRecord(
+        call: AgentModelClient.ToolCall,
+        dispatch: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult,
+    ): AgentModelClient.ToolResult = dispatch(call).also { response ->
+        if (call.name != AgentRecipeToolCatalog.AUTHOR_TOOL || liveRecipeSchema == null) return@also
+        val json = runCatching { JSONObject(response.content) }.getOrNull() ?: return@also
+        if (json.optBoolean("ok") && json.optString("action") in setOf("create", "update")) {
+            val name = json.optString("tool_name")
+            if (name.startsWith(ToolRecipeConstants.TOOL_PREFIX)) authoredRounds[name] = call.round
+        }
     }
 
     private fun invalidArguments(schema: JSONObject, arguments: JSONObject): String? {
@@ -120,7 +167,7 @@ internal class AgentProgressiveTools(
 
     private fun openGroup(args: JSONObject): JSONObject {
         val requested = args.opt("group") as? String
-        val group = availableGroups[requested] ?: availableGroups.values.singleOrNull { requested in it.aliases }
+        val group = AgentToolGroups.resolveGroup(requested, availableGroups.values)
             ?: return error("UNKNOWN_TOOL_GROUP", "Choose a group from the deferred tool index.")
                 .put("requested", requested).put("available_groups", JSONArray(availableGroups.keys))
         val names = group.toolNames.filterTo(linkedSetOf(), deferred::containsKey)
@@ -136,7 +183,7 @@ internal class AgentProgressiveTools(
             AgentToolSearch.Candidate(
                 name = name,
                 description = schema.getJSONObject("function").optString("description"),
-                searchHint = "${AgentToolNaming.face(name).label} ${group.label}",
+                searchHint = (listOf(AgentToolNaming.face(name).label, group.label) + group.aliases).joinToString(" "),
                 mcp = group.id.startsWith("mcp:"),
                 groupId = group.id,
             )

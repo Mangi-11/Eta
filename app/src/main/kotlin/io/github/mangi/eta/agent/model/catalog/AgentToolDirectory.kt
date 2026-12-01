@@ -19,12 +19,13 @@ internal object AgentToolDirectory {
         memoryEnabled: Boolean,
         openVikingTools: Set<String>,
         additionalTools: JSONArray,
-        recipesViaCall: Boolean,
+        recipeGroupsDeferred: Boolean,
         memoryWritable: Boolean = true,
         recipeTools: JSONArray = JSONArray(),
         recipesEnabled: Boolean = true,
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         rewriteReply: Boolean = false,
+        stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
     ): JSONArray = build(
         terminalTools = config.terminalTools,
         browserTools = config.browserTools,
@@ -41,9 +42,10 @@ internal object AgentToolDirectory {
         additionalTools = additionalTools,
         recipeTools = recipeTools,
         recipesEnabled = recipesEnabled,
-        recipesViaCall = recipesViaCall,
+        recipeGroupsDeferred = recipeGroupsDeferred,
         toolFilter = toolFilter,
         rewriteReply = rewriteReply,
+        stateToolAccess = stateToolAccess,
     )
 
     fun build(
@@ -64,9 +66,10 @@ internal object AgentToolDirectory {
         rewriteReply: Boolean = false,
         recipeTools: JSONArray = JSONArray(),
         recipesEnabled: Boolean = memoryWritable,
-        recipesViaCall: Boolean = false,
+        recipeGroupsDeferred: Boolean = false,
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         openVikingTools: Set<String> = emptySet(),
+        stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
     ): JSONArray {
         if (rewriteReply) return JSONArray()
         val tools = AgentToolCatalog.build(
@@ -83,10 +86,11 @@ internal object AgentToolDirectory {
             localWebSearch = localWebSearch,
             disabledTools = disabledTools,
             openVikingTools = openVikingTools,
+            stateToolAccess = stateToolAccess,
         )
         if (recipesEnabled) {
-            AgentRecipeToolCatalog.appendTo(tools, recipesViaCall)
-            if (!recipesViaCall) schemas(recipeTools).values.forEach(tools::put)
+            AgentRecipeToolCatalog.appendTo(tools, recipeGroupsDeferred)
+            schemas(recipeTools).values.forEach(tools::put)
         }
         additionalTools?.let { schemas(it).values.forEach(tools::put) }
         val permitted = JSONArray()

@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.mcp
 import android.util.Base64
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
@@ -30,13 +31,13 @@ internal class McpRunTool(
 /**
  * 一次 run 使用冻结的 MCP 工具目录，设置变更从下一次 run 生效。
  *
- * 渐进加载（deferred 暴露模式）下它同时充当 [AgentModelClient.McpToolProjection]：
+ * 渐进加载（deferred 暴露模式）下它同时充当 [AgentModelClient.DynamicToolGroupProjection]：
  * 每个「有可用工具」的 server 折叠成一个动态延迟组（id 取自服务器名称），
  * 未打开的 server 只在组索引里占一行。打开后，快照提供参数文档与转发所用的 schema。
  */
 internal class McpRunSnapshot(
     val tools: List<McpRunTool>,
-) : AgentModelClient.McpToolProjection {
+) : AgentModelClient.DynamicToolGroupProjection {
     private val byModelName = tools.associateBy(McpRunTool::modelName)
 
     fun resolve(modelName: String): McpRunTool? = byModelName[modelName]
@@ -92,9 +93,8 @@ internal class McpRunSnapshot(
         val projected = if (openedGroupIds == null) {
             tools
         } else {
-            val groupsById = toolGroups.associateBy { it.id }
             val opened = openedGroupIds.mapNotNullTo(hashSetOf()) { key ->
-                groupsById[key]?.id ?: toolGroups.singleOrNull { key in it.aliases }?.id
+                AgentToolGroups.resolveGroup(key, toolGroups)?.id
             }
             tools.filter { groupIds.getValue(it.server.id) in opened }
         }

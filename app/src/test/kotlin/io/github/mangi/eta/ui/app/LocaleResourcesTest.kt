@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import org.junit.Assert.assertTrue
 import android.content.Context
 import android.content.res.Configuration
 import io.github.mangi.eta.R
@@ -24,6 +25,20 @@ class LocaleResourcesTest {
     @After
     fun tearDown() {
         AppStrings.resetForTest()
+    }
+
+    @Test
+    fun recipeGroupAndScheduledCapabilityLabelsFollowAllSupportedLocales() {
+        val labels = mapOf(
+            R.string.recipe_group_default to listOf("Default group", "默认分组", "預設群組"),
+            R.string.recipe_group_select to listOf("Recipe group", "配方分组", "配方群組"),
+            R.string.recipe_group_create to listOf("Create group", "创建分组", "建立群組"),
+            R.string.recipe_group_rename to listOf("Rename group", "重命名分组", "重新命名群組"),
+            R.string.scheduled_cap_recipe to listOf("Self-authored tools", "自建工具", "自建工具"),
+        )
+        listOf("en-US", "zh-CN", "zh-TW").forEachIndexed { index, locale ->
+            labels.forEach { (id, expected) -> assertEquals(expected[index], localizedString(locale, id)) }
+        }
     }
 
     @Test
@@ -73,9 +88,6 @@ class LocaleResourcesTest {
         assertEquals("Allow model-authored tools", localizedString("en-US", R.string.settings_self_author_tools))
         assertEquals("允许模型自建工具", localizedString("zh-CN", R.string.settings_self_author_tools))
         assertEquals("允許模型自建工具", localizedString("zh-TW", R.string.settings_self_author_tools))
-        assertEquals("Compaction model", localizedString("en-US", R.string.compaction_model_title))
-        assertEquals("压缩模型", localizedString("zh-CN", R.string.compaction_model_title))
-        assertEquals("壓縮模型", localizedString("zh-TW", R.string.compaction_model_title))
         assertEquals("The subagent was interrupted before it could return a complete result.",
             localizedString("en-US", R.string.subagent_interrupted_result))
         assertEquals("子智能体执行已中断，未取得完整结果。", localizedString("zh-CN", R.string.subagent_interrupted_result))
@@ -182,6 +194,22 @@ class LocaleResourcesTest {
             context.getString(R.string.provider_i18n_builtin_bailian),
             BuiltinProviders.localizedDisplayName(BuiltinProviders.BAILIAN_ID, "阿里百炼"),
         )
+    }
+
+    @Test
+    fun assistantNavigationAndApprovalQueueAreLocalized() {
+        val labels = listOf(
+            R.string.route_personal_assistant to listOf("Personal Assistant", "个人助理", "個人助理"),
+            R.string.assistant_approval_deny to listOf("Deny", "拒绝", "拒絕"),
+            R.string.assistant_approval_once to listOf("Allow once", "仅此一次", "僅此一次"),
+            R.string.assistant_schedule_overview to listOf("Live schedule", "实时排程", "即時排程"),
+        )
+        val queues = listOf("3 more waiting", "还有 3 项待审", "另有 3 項待審")
+        listOf("en-US", "zh-CN", "zh-TW").forEachIndexed { index, locale ->
+            labels.forEach { (id, expected) -> assertEquals(expected[index], localizedString(locale, id)) }
+            assertEquals(queues[index], context.getString(R.string.assistant_approval_queue, 3))
+            assertTrue(context.getString(R.string.assistant_state_revision, 32, "abc123").contains("abc123"))
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -1,5 +1,20 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.agent.model.catalog.AssistantStateToolAccess
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.RuntimeToolApprovals
+import io.github.mangi.eta.agent.approval.ToolRiskAssessment
+import io.github.mangi.eta.agent.approval.ToolRiskClassifier
+import io.github.mangi.eta.agent.model.AgentPromptBuilder
+import io.github.mangi.eta.agent.model.catalog.AgentStateToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.proactive.ProactivePromptBuilder
+import io.github.mangi.eta.data.model.ApprovalGateScope
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.data.repository.AgentStateFilesRepository
+import io.github.mangi.eta.data.repository.AssistantStatePrompt
 import io.github.mangi.eta.agent.tool.AgentToolCapabilitiesCache
 import android.content.Context
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingMemoryRun
@@ -60,6 +75,30 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 
+internal fun usesIndependentAssistantState(personalAssistant: Boolean, origin: ProactiveTurnOrigin): Boolean =
+    personalAssistant || origin.isProactive
+
+/** 普通定时任务保留原有工具、记忆和人格装配，仅助理例程走主动任务入口。 */
+internal fun resolveRuntimeTurnOrigin(
+    requested: ProactiveTurnOrigin?,
+    sessionMode: ScheduledTaskSessionMode?,
+    isJobNotice: Boolean,
+): ProactiveTurnOrigin = requested ?: when {
+    sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT -> ProactiveTurnOrigin.ROUTINE
+    isJobNotice -> ProactiveTurnOrigin.BACKGROUND_JOB
+    else -> ProactiveTurnOrigin.HUMAN
+}
+
+internal fun requiresToolApproval(
+    gateEnabled: Boolean, requiresOnce: Boolean, assessment: ToolRiskAssessment,
+): Boolean = requiresOnce || assessment.requiresHumanHandoff || gateEnabled && assessment.requiresApproval
+
+internal fun recipesEnabledForRun(
+    scheduledRunContext: ScheduledTaskRunContext?,
+    roleplay: Boolean,
+    globallyEnabled: Boolean = Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS),
+): Boolean = !roleplay && globallyEnabled && scheduledRunContext?.capabilities?.recipeTools != false
+
 /**
  * 单次 Runtime run 的阻塞执行器。
  *
@@ -76,7 +115,7 @@ internal class AgentRuntimeRunExecutor(
         AgentRuntimeWire.RunRequest,
         AgentRuntimeWire.RunResult,
         List<AgentEvent>,
-    ) -> Unit,
+    ) -> AgentRuntimeWire.RunResult,
 ) {
     data class Outcome(
         val result: AgentRuntimeWire.RunResult,
@@ -140,6 +179,14 @@ internal class AgentRuntimeRunExecutor(
                 ?.let(ScheduledTaskRunContext::fromAdapterPayload)
             val conversationId = uiPayload?.conversationId
                 ?.takeIf { it.isNotBlank() }
+            val isJobNotice = uiPayload?.promptSupplement?.source == AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB
+            val origin = resolveRuntimeTurnOrigin(request.proactiveOrigin, scheduledRunContext?.sessionMode, isJobNotice)
+            val personalAssistant = conversationId == PersonalAssistantSession.CONVERSATION_ID
+            val independentAssistantState = usesIndependentAssistantState(personalAssistant, origin)
+            val proactiveSettings = runBlocking { RuntimeConfigRepository.proactiveSettings() }
+            val gateEnabled = proactiveSettings.approvalGateEnabled &&
+                (proactiveSettings.approvalGateScope == ApprovalGateScope.ALL_TURNS || origin.isProactive || personalAssistant)
+            val handoffConversationId = conversationId ?: PersonalAssistantSession.CONVERSATION_ID.takeIf { origin.isProactive }
             val roleplayContext = conversationId?.let { id ->
                 runBlocking { RoleplayRunContext.resolve(appContext, id, contextWindow, memoryEnabled) }
             }
@@ -167,12 +214,13 @@ internal class AgentRuntimeRunExecutor(
             }
             val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
             val runtimeState = AgentRunConversationState(appContext, conversationId, browserKey)
-            val isJobNotice = uiPayload?.promptSupplement?.source == AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB
             val inputId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}"
             val remoteMemory = if (roleplayContext == null && supportsHistoryTool(request.operation)) {
                 OpenVikingMemoryRun.start(
                     appContext, request, conversationId ?: browserKey, inputId, runController, memoryEnabled,
                     initialInputIsJobNotice = isJobNotice,
+                    independentPersona = independentAssistantState,
+                    proactive = origin.isProactive,
                 )
             } else null
             openViking = remoteMemory
@@ -218,8 +266,35 @@ internal class AgentRuntimeRunExecutor(
             val toolLoadingMode = conversationId?.let { Prefs.resolveToolLoadingMode(it, frozenToolMode) }
                 ?: Prefs.toolLoadingMode()
             val mcpDeferred = Prefs.mcpToolExposureDeferred()
-            val recipesEnabled = scheduledRunContext == null &&
-                roleplayContext == null && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS)
+            val unattendedCheck = origin == ProactiveTurnOrigin.FEED || origin == ProactiveTurnOrigin.GOAL_CHECK
+            val recipesEnabled = !unattendedCheck && recipesEnabledForRun(scheduledRunContext, roleplay = roleplayContext != null)
+            val assistantState = if (roleplayContext != null) AssistantStatePrompt() else runCatching {
+                AgentStateFilesRepository.prompt(independentAssistantState)
+            }.getOrElse { failure ->
+                AndroidAgentLogger.warn("Assistant state unavailable: type=${failure.safeLogType()}")
+                AssistantStatePrompt()
+            }
+            val proactiveGuidance = if (personalAssistant || origin.isProactive) runBlocking {
+                ProactivePromptBuilder.guidance(appContext, origin, request.proactiveSourceId,
+                    includeMemoryExcerpt = !assistantState.independentPersona && !memoryContext.enabled && remoteMemory == null)
+            } else ""
+            val approvalGate = RuntimeToolApprovals.get(appContext)
+            fun evaluateApproval(
+                tool: String, assessment: ToolRiskAssessment, controller: AgentRunController,
+                handoffSessionKey: String? = null, argumentsPreview: String = "",
+                requireOnce: Boolean = false, onHandoff: () -> Unit = {},
+            ): ApprovalDecision {
+                if (!requiresToolApproval(gateEnabled, requireOnce, assessment)) return ApprovalDecision.ALLOW_ONCE
+                return approvalGate.evaluateBlocking(request.runId, handoffConversationId, tool, assessment,
+                    controller, handoffSessionKey, onHandoff, allowConversation = !origin.isProactive,
+                    argumentsPreview = argumentsPreview) { pending, decision ->
+                    // 审批等待是运行期状态，不进入聊天归档。
+                    val event = if (decision == null) AgentEvent.ApprovalPending(pending)
+                        else AgentEvent.ApprovalResolved(pending.id, decision)
+                    acceptEvent(session, event, archivedEvents, entrySurfaceGuard, checkpointRecorder)
+                }
+            }
+            val soulWriteIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             browserBinding = BrowserSessionRegistry.acquireRun(browserKey, request.runId)
             guiRun = guiControl.openRun(request.runId, runController) { status ->
                 acceptEvent(
@@ -258,10 +333,15 @@ internal class AgentRuntimeRunExecutor(
                 memoryToolsEnabled = {
                     runBlocking { AgentMemoryRepository.isEnabled() }
                 },
-                recipesViaCall = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF,
+                recipeGroupsDeferred = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF,
                 recipeToolsEnabled = { recipesEnabled && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS) },
-                memoryWritable = roleplayContext == null,
+                memoryWritable = roleplayContext == null && !unattendedCheck,
+                soulWriteApproved = soulWriteIds::contains,
+                approveRecipeStep = { name, assessment ->
+                    approvalFailure(evaluateApproval(name, assessment, runController))
+                },
                 openVikingAllowed = remoteMemory != null,
+                readOnlyOpenViking = origin.isProactive,
                 screenshotExcludedPackages = {
                     entrySurfaceGuard?.consumeScreenshotExcludedPackages().orEmpty()
                 },
@@ -303,6 +383,33 @@ internal class AgentRuntimeRunExecutor(
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
             )
+            fun approveCall(
+                call: AgentModelClient.ToolCall, controller: AgentRunController,
+            ): Pair<ApprovalDecision, ToolRiskAssessment> {
+                val actual = AgentToolGroupCatalog.target(call) ?: call
+                val visibleTarget = try { executor.approvalTarget(actual) }
+                catch (_: org.json.JSONException) { null }
+                val classified = ToolRiskClassifier.classify(actual, visibleTarget, mcpSnapshot.resolve(actual.name))
+                val assessment = if (classified.requiresHumanHandoff) {
+                    classified.copy(handoffHint = appContext.getString(R.string.assistant_approval_handoff_hint))
+                } else classified
+                val decision = evaluateApproval(actual.name, assessment, controller,
+                    handoffSessionKey = browserKey.takeIf { actual.name == "browser_use" },
+                    argumentsPreview = ToolRiskClassifier.argumentsPreview(actual),
+                    requireOnce = roleplayContext == null && actual.name == AgentStateToolCatalog.WRITE &&
+                        assessment.target == "SOUL.md",
+                ) {
+                    if (scheduledRunContext?.capabilities?.guiTools != false && !unattendedCheck &&
+                        (actual.name == "present_to_user" || guiControl.state.value.ownerRunId == request.runId &&
+                            AgentToolRequirements.requiresGuiControl(actual.name))
+                    ) {
+                        executor.execute(AgentModelClient.ToolCall(actual.id, "present_to_user",
+                            JSONObject().put("reason", assessment.handoffHint).toString(), actual.round))
+                    }
+                }
+                return decision to assessment
+            }
+
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
                 mcp = McpToolExecutor(mcpSnapshot),
@@ -344,6 +451,7 @@ internal class AgentRuntimeRunExecutor(
                 },
                 capabilitiesProvider = capabilities,
                 baseToolExecutor = routingExecutor,
+                approveTool = { call, controller -> approvalFailure(approveCall(call, controller).first) },
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 openVikingToolNames = remoteMemory?.toolNames.orEmpty(),
@@ -391,23 +499,18 @@ internal class AgentRuntimeRunExecutor(
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
             )
-            val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
-                if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
-                    { sourceTools ->
-                        JSONArray().also { filtered ->
-                            for (index in 0 until sourceTools.length()) {
-                                val tool = sourceTools.getJSONObject(index)
-                                val name = tool.optJSONObject("function")?.optString("name").orEmpty()
-                                if (!AgentToolRequirements.requiresGuiControl(name)) {
-                                    filtered.put(tool)
-                                }
-                            }
+            val scheduledToolFilter = scheduledRunContext?.toolFilter() ?: if (unattendedCheck) {
+                { tools: JSONArray ->
+                    JSONArray().also { filtered ->
+                        for (i in 0 until tools.length()) {
+                            val tool = tools.getJSONObject(i)
+                            val name = tool.optJSONObject("function")?.optString("name").orEmpty()
+                            if (!AgentToolRequirements.requiresGuiControl(name)) filtered.put(tool)
                         }
                     }
-                } else {
-                    null
                 }
-            val runToolExecutor = AgentModelClient.ToolExecutor { call ->
+            } else null
+            val dispatchTool = AgentModelClient.ToolExecutor { call ->
                 if (call.name == "ov_memory_store" && remoteMemory != null) {
                     remoteMemory.executeStore(call, routingExecutor)
                 } else if (call.name in ImageGenToolCatalog.names) {
@@ -473,6 +576,15 @@ internal class AgentRuntimeRunExecutor(
                     }
                 }
             }
+            val runToolExecutor = AgentModelClient.ToolExecutor { incoming ->
+                val call = AgentToolGroupCatalog.target(incoming) ?: incoming
+                val (decision, assessment) = approveCall(call, runController)
+                approvalFailure(decision)?.let { return@ToolExecutor it }
+                val soulAuthorized = decision == ApprovalDecision.ALLOW_ONCE && roleplayContext == null && call.name == AgentStateToolCatalog.WRITE &&
+                    assessment.target == "SOUL.md"
+                if (soulAuthorized) soulWriteIds.add(call.id)
+                try { dispatchTool.execute(call) } finally { if (soulAuthorized) soulWriteIds.remove(call.id) }
+            }
             val completedResponse = AgentModelClient.complete(
                 config = request.config,
                 sessionId = request.effectiveModelSessionId,
@@ -500,13 +612,18 @@ internal class AgentRuntimeRunExecutor(
                 capabilitiesProvider = capabilities,
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
-                extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
+                extraSystemContext = listOfNotNull(scheduledRunContext?.buildSystemGuidance(),
+                    AgentPromptBuilder.approvalPolicy).joinToString("\n\n"),
+                assistantState = assistantState,
+                assistantTurnGuidance = proactiveGuidance,
+                stateToolAccess = if (roleplayContext == null && !unattendedCheck) AssistantStateToolAccess.WRITE
+                    else AssistantStateToolAccess.READ,
                 mcpProjection = mcpSnapshot,
                 mcpDeferred = mcpDeferred,
                 toolLoadingMode = toolLoadingMode,
                 toolLoadingConversationId = conversationId,
                 recipesEnabled = recipesEnabled,
-                recipeToolsProvider = { executor.recipeSchemas(it.rootAvailable) },
+                recipeProjectionProvider = { executor.recipeSnapshot(it.rootAvailable) },
                 toolFilter = scheduledToolFilter,
                 toolExecutor = runToolExecutor,
                 images = request.images,
@@ -538,6 +655,7 @@ internal class AgentRuntimeRunExecutor(
                 runId = request.runId,
                 ok = true,
                 content = completedResponse.content,
+                origin = origin.wireValue,
                 reasoningContent = completedResponse.reasoningContent,
                 transcript = completedResponse.transcript,
                 contextSnapshot = completedResponse.contextSnapshot?.copy(operationId = request.runId),
@@ -624,29 +742,47 @@ internal class AgentRuntimeRunExecutor(
                 )
                 request
             }
-        val committed = session.complete(result) {
+        var publishedResult = result
+        val committed = session.completePrepared(result) { candidate ->
             runCatching { checkpointRecorder?.seal(cancelled = cancelled) }
                 .onFailure { throwable ->
                     AndroidAgentLogger.error(
                         "Agent runtime checkpoint seal failed: type=${throwable.safeLogType()}"
                     )
                 }
-            runCatching { persistArtifacts(completedRequest, result, snapshotArchivedEvents(archivedEvents)) }
-                .onFailure { throwable ->
+            publishedResult = runCatching { persistArtifacts(completedRequest, candidate, snapshotArchivedEvents(archivedEvents)) }
+                .getOrElse { throwable ->
                     AndroidAgentLogger.error(
                         "Agent runtime artifact persistence failed: type=${throwable.safeLogType()}"
                     )
+                    candidate
                 }
-            openViking?.finish(result.ok && !runController.isCancelled, result.content)
+            openViking?.finish(publishedResult.ok && !runController.isCancelled, publishedResult.content)
+            publishedResult
         }
         if (!committed) openViking?.finish(false)
         return Outcome(
-            result = result,
+            result = publishedResult,
             entrySurfaceGuard = entrySurfaceGuard,
             completedRequest = completedRequest.takeIf { committed },
             response = response.takeIf { committed },
             shouldUpdateHost = committed,
         )
+    }
+
+    private fun approvalFailure(decision: ApprovalDecision): AgentModelClient.ToolResult? {
+        val code = when (decision) {
+            ApprovalDecision.ALLOW_ONCE, ApprovalDecision.ALLOW_CONVERSATION, ApprovalDecision.ALLOW_ALWAYS -> return null
+            ApprovalDecision.DENY -> "APPROVAL_DENIED"
+            ApprovalDecision.TIMEOUT -> "APPROVAL_TIMEOUT"
+            ApprovalDecision.HANDOFF_CANCELLED -> "HANDOFF_CANCELLED"
+            ApprovalDecision.HANDOFF_COMPLETED -> "HANDOFF_COMPLETED"
+        }
+        val completed = decision == ApprovalDecision.HANDOFF_COMPLETED
+        return AgentModelClient.ToolResult(JSONObject().put("ok", completed).put("code", code)
+            .put("message", if (completed) "用户已完成接管。重新观察现场，禁止重放原操作。"
+                else "用户拒绝、取消或未及时批准，本次操作未执行。不要重试或绕过，请如实告知用户。")
+            .put("retryable", false).toString())
     }
 
     private fun acceptEvent(

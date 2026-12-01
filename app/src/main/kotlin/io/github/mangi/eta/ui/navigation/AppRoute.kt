@@ -49,16 +49,38 @@ sealed interface AppRoute : NavKey {
     data class ScheduledTaskEditor(
         val taskId: String? = null,
         val presetId: String? = null,
+        val personalAssistant: Boolean = false,
     ) : AppRoute
+
+    @Serializable
+    data object PersonalAssistantHub : AppRoute
+
+    @Serializable
+    data object AssistantStateFiles : AppRoute
+
+    @Serializable
+    data class AssistantStateFileEditor(val fileName: String) : AppRoute
+
+    @Serializable
+    data object ProactiveGoals : AppRoute
+
+    @Serializable
+    data class ProactiveGoalEditor(val goalId: String? = null) : AppRoute
+
+    @Serializable
+    data object ProactiveRoutinesAndFeed : AppRoute
+
+    @Serializable
+    data object ApprovalGateSettings : AppRoute
+
+    @Serializable
+    data object ProactiveModelRouting : AppRoute
 
     @Serializable
     data object Subagents : AppRoute
 
     @Serializable
     data object ConversationTitleSettings : AppRoute
-
-    @Serializable
-    data object CompactionModelSettings : AppRoute
 
     @Serializable
     data object AssistantOverlaySettings : AppRoute

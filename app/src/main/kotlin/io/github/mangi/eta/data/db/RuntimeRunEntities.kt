@@ -24,6 +24,8 @@ internal data class RuntimeResultEntity(
     @ColumnInfo(name = "operation", defaultValue = "'chat'") val operation: String = "chat",
     @ColumnInfo(name = "rewrite_target_message_id") val rewriteTargetMessageId: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(defaultValue = "'human'") val origin: String = "human",
+    @ColumnInfo(name = "proactive_meta_json") val proactiveMetaJson: String? = null,
 )
 
 /** drain 只枚举归属与运行标识，不读取正文或分块。 */

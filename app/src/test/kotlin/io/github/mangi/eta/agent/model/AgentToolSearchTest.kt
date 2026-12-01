@@ -40,6 +40,18 @@ class AgentToolSearchTest {
     }
 
     @Test
+    fun recipePrefixShortNamesAndGroupHintsFindDeferredRecipes() {
+        val recipe = AgentToolSearch.Candidate("recipe_quick_lookup", "Find entries", "自建工具组「家庭 清单」", false, "recipe:home")
+        val other = candidate("quick_lookup_remote")
+        val candidates = listOf(other, recipe)
+        for (query in listOf("recipe_quick_", "quick_lookup", "家庭 quick", "清单")) {
+            val hit = AgentToolSearch.search(query, candidates).first()
+            assertEquals(recipe.name, hit.name)
+            assertEquals("recipe:home", hit.groupId)
+        }
+    }
+
+    @Test
     fun requiredTermsAreMandatoryButOtherTermsOnlyRankResults() {
         val read = candidate("read_file", description = "Read a document")
         val write = candidate("write_file", description = "Write a document")

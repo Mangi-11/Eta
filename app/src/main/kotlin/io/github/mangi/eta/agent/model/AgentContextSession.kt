@@ -9,6 +9,7 @@ import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentModelRetry
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 
 /** 管理可替换的模型上下文；持久快照先提交，运行 transcript 始终追加。 */
@@ -31,6 +32,8 @@ internal class AgentContextSession(
     private val dynamicToolGroups: List<AgentToolGroup> = emptyList(),
     private val preserveOpenedToolGroups: Boolean = false,
     private val requestProjection: (JSONArray) -> JSONArray = AssistantScreenContextProjection::project,
+    private val modelRetry: AgentModelRetry = AgentModelRetry(),
+    private val prefixProjector: ((JSONArray, Int) -> JSONArray)? = null,
 ) {
     private val systemCount: Int get() = systemCountProvider()
     private val contextWindow = config.knownContextWindow
@@ -55,8 +58,6 @@ internal class AgentContextSession(
         tools = roundTools
         requestBaseline = null
         requestLocalTokens = null
-        // Normal steps are append-only. Pruning belongs to overflow recovery,
-        // otherwise it hides already-read code and invalidates the provider cache.
     }
 
     fun captureRequest() {
@@ -103,18 +104,21 @@ internal class AgentContextSession(
         committedEncoding = encoded
     }
 
-    private fun tokenBaseline(candidate: JSONArray): AgentContextTokenBaseline {
+    private fun estimateScale(): Double =
+        baseline?.takeIf { it.estimatorVersion >= AgentTokenEstimator.VERSION &&
+            it.modelKey == AgentTokenEstimator.modelKey(config) }
+            ?.boundedEstimateScale ?: 1.0
+
+    private fun tokenBaseline(candidate: JSONArray, reuseUsageAnchor: Boolean = true): AgentContextTokenBaseline {
         val history = durableHistory(candidate)
         val localHistory = AgentTokenEstimator.messages(history)
         val projected = requestProjection(candidate)
         val localRequest = AgentTokenEstimator.messages(projected)
         val prefix = AgentTokenEstimator.bounded((localRequest.toLong() - localHistory).coerceAtLeast(0) +
             AgentTokenEstimator.json(tools))
-        val known = baseline?.takeIf { it.matches(history, config) }
+        val known = baseline?.takeIf { reuseUsageAnchor && it.matches(history, config) }
         // 估算权重、模型或窗口变更后旧校准系数不再适用，从 1.0 重新学习。
-        val scale = baseline?.takeIf { it.estimatorVersion >= AgentTokenEstimator.VERSION &&
-            it.modelKey == AgentTokenEstimator.modelKey(config) }
-            ?.boundedEstimateScale ?: 1.0
+        val scale = estimateScale()
         // 老库的 prefixTokens 使用双倍中文权重，不能把估算算法差异误当作提示词删除。
         val comparablePrefix = if (known != null && known.estimatorVersion < AgentTokenEstimator.VERSION) {
             AgentTokenEstimator.bounded((AgentTokenEstimator.messages(projected, legacy = true).toLong() -
@@ -154,13 +158,14 @@ internal class AgentContextSession(
     }
 
     fun compact(force: Boolean = false, final: Boolean = false, emergency: Boolean = false) {
-        var before = effectiveTokens()
+        val before = effectiveTokens()
         if (SignedToolContext.hasPendingResponse(messages)) {
             if (force) throw SignedToolContext.compactionFailure(messages)
             checkpoint()
             return
         }
-        if (!force && (!config.autoCompactionEnabled || contextWindow == null || before < contextWindow * TRIGGER_RATIO)) {
+        val underPressure = contextWindow != null && before.toLong() * 100 >= contextWindow.toLong() * TRIGGER_PERCENT
+        if (!force && (!config.autoCompactionEnabled || !underPressure)) {
             checkpoint()
             return
         }
@@ -171,26 +176,34 @@ internal class AgentContextSession(
         }
         val operation = java.util.UUID.randomUUID().toString()
         try {
-            if (emergency) {
-                pruneToolOutputs()
-                before = effectiveTokens()
+            val folded = if (emergency || !force && underPressure) pruneToolOutputs() else null
+            if (!force && folded != null && contextWindow != null &&
+                folded.second.lastContextTokens <= AgentContextCompactor.windowTargetTokens(contextWindow)
+            ) {
+                commitCandidate(folded.first, folded.second, madeProgress = true)
+                return
             }
             onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_STARTED, before))
+            val retained = folded?.first ?: messages
+            val mainTools = mainToolsProvider()
             val compactor = AgentContextCompactor(config, provider, runController, roleplay = roleplay,
-                mainTools = mainToolsProvider(), mainSessionId = mainSessionId,
+                mainTools = mainTools, mainSessionId = mainSessionId,
                 candidateTokens = ::candidateTokens,
                 dynamicToolGroups = dynamicToolGroups,
                 preserveOpenedToolGroups = preserveOpenedToolGroups,
                 messageProjector = requestProjection, enableCacheReuse = enableCacheReuse,
+                modelRetry = modelRetry,
+                estimateScale = estimateScale(),
+                prefixProjector = prefixProjector,
                 historyToolAvailable = toolNames(tools).contains(AgentConversationToolCatalog.READ_HISTORY) ||
-                    toolNames(mainToolsProvider()).contains(AgentConversationToolCatalog.READ_HISTORY))
+                    toolNames(mainTools).contains(AgentConversationToolCatalog.READ_HISTORY))
             val outcome = try {
-                compactor.compactWithOutcome(messages, systemCount)
+                compactor.compactWithOutcome(messages, systemCount, retained)
             } catch (failure: Exception) {
                 runController.throwIfCancelled()
                 if (!emergency || failure is AgentRunCancelledException || failure is CancellationException ||
                     failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
-                compactor.fallbackCompactWithOutcome(messages, systemCount)
+                compactor.fallbackCompactWithOutcome(messages, systemCount, retained)
             }
             runController.throwIfCancelled()
             val candidate = outcome.messages
@@ -202,29 +215,9 @@ internal class AgentContextSession(
                     message.put("_eta_compaction_epoch_id", operation)
                 }
             }
-            val previousBaseline = baseline
-            val previousNoProgress = noProgressCount
-            val previousCooldown = cooldownRemaining
-            // 压缩改变前缀，仅失效指纹；保留 usage 学到的校准系数。
-            baseline = baseline?.copy(messageCount = -1)
-            if (tokenBaseline(candidate).lastContextTokens > before * 0.95) recordNoProgress() else {
-                noProgressCount = 0
-                cooldownRemaining = 0
-            }
-            val snapshot = try {
-                createSnapshot(candidate).also {
-                    saveContext(it, it.encode())
-                }
-            } catch (failure: Exception) {
-                baseline = previousBaseline
-                noProgressCount = previousNoProgress
-                cooldownRemaining = previousCooldown
-                throw failure
-            }
-            while (messages.length() > 0) messages.remove(messages.length() - 1)
-            for (index in 0 until candidate.length()) messages.put(candidate.getJSONObject(index))
-            baseline = snapshot.tokenBaseline
-            committedSnapshot = snapshot
+            // The summary changes the history prefix, so only its learned scale carries forward.
+            val nextBaseline = tokenBaseline(candidate, reuseUsageAnchor = false)
+            commitCandidate(candidate, nextBaseline, madeProgress = nextBaseline.lastContextTokens <= before * 0.95)
             onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_COMPLETED, before,
                 usage = outcome.usage, archiveId = outcome.archiveId))
         } catch (failure: Exception) {
@@ -241,34 +234,48 @@ internal class AgentContextSession(
         }
     }
 
-    /** Commit a pressure-only replacement without mutating the append-only transcript. */
-    private fun pruneToolOutputs() {
+    /** Stage the folded tail while leaving the warm summary input and the transcript intact. */
+    private fun pruneToolOutputs(): Pair<JSONArray, AgentContextTokenBaseline>? {
         runController.throwIfCancelled()
         val candidate = JSONArray((0 until messages.length()).map(messages::getJSONObject))
-        val previous = tokenBaseline(messages)
         val folded = AgentToolOutputFolder.fold(candidate, systemCount, contextWindow)
-        if (folded.changedMessages == 0) return
+        if (folded.changedMessages == 0) return null
         runController.throwIfCancelled()
+        val previous = tokenBaseline(messages)
         val history = durableHistory(candidate)
         val candidatePrefix = tokenBaseline(candidate).prefixTokens
         val savedTokens = (AgentTokenEstimator.messages(requestProjection(messages)) -
             AgentTokenEstimator.messages(requestProjection(candidate))).coerceAtLeast(0)
-        val previousBaseline = baseline
         // Preserve the server usage anchor and subtract only calibrated local savings.
-        baseline = previous.copy(
+        return candidate to previous.copy(
             lastContextTokens = (previous.lastContextTokens -
                 (savedTokens * previous.boundedEstimateScale).toInt()).coerceAtLeast(0),
             prefixTokens = candidatePrefix,
             messageCount = history.size,
             fingerprint = AgentTokenEstimator.fingerprint(history),
         )
+    }
+
+    private fun commitCandidate(candidate: JSONArray, nextBaseline: AgentContextTokenBaseline, madeProgress: Boolean) {
+        runController.throwIfCancelled()
+        val previousBaseline = baseline
+        val previousNoProgress = noProgressCount
+        val previousCooldown = cooldownRemaining
+        baseline = nextBaseline
+        if (madeProgress) {
+            noProgressCount = 0
+            cooldownRemaining = 0
+        } else recordNoProgress()
         val snapshot = try {
             createSnapshot(candidate).also { saveContext(it, it.encode()) }
         } catch (failure: Exception) {
             baseline = previousBaseline
+            noProgressCount = previousNoProgress
+            cooldownRemaining = previousCooldown
             throw failure
         }
         for (index in 0 until candidate.length()) messages.put(index, candidate.getJSONObject(index))
+        while (messages.length() > candidate.length()) messages.remove(messages.length() - 1)
         baseline = snapshot.tokenBaseline
         committedSnapshot = snapshot
     }
@@ -292,7 +299,7 @@ internal class AgentContextSession(
     }
 
     private companion object {
-        // 300K 窗口在 270K 触发；冷却不保证不溢出，硬溢出仍走 force/emergency 恢复。
-        const val TRIGGER_RATIO = 0.90
+        // Leave room for a large parallel tool batch plus model output between pressure checks.
+        const val TRIGGER_PERCENT = 80
     }
 }

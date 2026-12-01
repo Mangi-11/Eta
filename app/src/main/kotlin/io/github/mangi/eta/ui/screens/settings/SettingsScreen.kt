@@ -538,11 +538,6 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.PromptStudio) },
                 )
                 ArrowPreference(
-                    title = stringResource(R.string.compaction_model_title),
-                    startAction = { SettingsIcon(Icons.Rounded.Compress) },
-                    onClick = { onNavigate(AppRoute.CompactionModelSettings) },
-                )
-                ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
                     startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },
                     onClick = { onNavigate(AppRoute.ConversationTitleSettings) },

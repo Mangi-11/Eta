@@ -467,6 +467,28 @@ internal object BrowserDomScripts {
         """.trimIndent()
     }
 
+    /** 只读取控件语义，避免将输入框值交给审批或日志。 */
+    fun approvalTarget(selector: String?, x: Int?, y: Int?): String =
+        targeted(selector, x, y) +
+            """
+            var control = target.closest('button,a,input,textarea,[role="button"]') || target;
+            var form = control.form || control.closest('form');
+            var formRequiresUser = form && form.querySelector(
+              'input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],input[autocomplete="cc-csc"]'
+            );
+            var parts = [control.id, control.getAttribute('name'), control.getAttribute('type'),
+              control.getAttribute('placeholder'), control.getAttribute('autocomplete'),
+              control.getAttribute('aria-label'), control.getAttribute('alt'), control.getAttribute('title'),
+              control.tagName === 'INPUT' ? '' : visibleText(control, 140, 300)];
+            if (control.labels) for (var i = 0; i < Math.min(control.labels.length, 3); i++) {
+              parts.push(visibleText(control.labels[i], 100, 120));
+            }
+            if (formRequiresUser && (control.type === 'submit' || control === formRequiresUser)) {
+              parts.push('password or verification code');
+            }
+            return { approval_target: cleanInline(parts.filter(Boolean).join(' '), 600) };
+            """.trimIndent()
+
     fun click(selector: String?, x: Int?, y: Int?): String =
         targeted(selector, x, y) +
             """

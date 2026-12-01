@@ -109,29 +109,30 @@ internal fun snapshotSegmentLabel(segment: JSONObject): String {
 }
 
 @Composable
-internal fun editableSegmentLabel(segment: SystemPromptSegment): String = stringResource(
-    when (segment) {
-        SystemPromptSegment.FULL -> R.string.prompt_segment_full
-        SystemPromptSegment.BASE -> R.string.prompt_segment_base
-        SystemPromptSegment.MODEL_IDENTITY -> R.string.prompt_segment_model_identity
-        SystemPromptSegment.CORE -> R.string.prompt_segment_core
-        SystemPromptSegment.ROOT_ACCESS -> R.string.prompt_segment_root_access
-        SystemPromptSegment.GUI_SCREEN -> R.string.prompt_segment_gui_screen
-        SystemPromptSegment.TERMINAL -> R.string.prompt_segment_terminal
-        SystemPromptSegment.TERMINAL_ENV -> R.string.prompt_segment_terminal_env
-        SystemPromptSegment.HOSTED_WEB_SEARCH -> R.string.prompt_segment_hosted_web_search
-        SystemPromptSegment.WEB -> R.string.prompt_segment_web
-        SystemPromptSegment.SUBAGENT -> R.string.prompt_segment_subagent
-        SystemPromptSegment.MEMORY -> R.string.prompt_segment_memory
-        SystemPromptSegment.MEMORY_SNAPSHOT -> R.string.prompt_segment_memory_snapshot
-        SystemPromptSegment.OPENVIKING -> R.string.prompt_segment_openviking
-        SystemPromptSegment.SKILLS_CATALOG -> R.string.prompt_segment_skills_catalog
-        SystemPromptSegment.SKILLS -> R.string.prompt_segment_skills
-        SystemPromptSegment.DEFERRED_TOOLS -> R.string.prompt_segment_deferred_tools
-        SystemPromptSegment.OPENVIKING_IDENTITY -> R.string.prompt_segment_openviking_identity
-        SystemPromptSegment.OPENVIKING_SOUL -> R.string.prompt_segment_openviking_soul
-    },
-)
+internal fun editableSegmentLabel(segment: SystemPromptSegment): String = when (segment) {
+    SystemPromptSegment.FULL -> stringResource(R.string.prompt_segment_full)
+    SystemPromptSegment.BASE -> stringResource(R.string.prompt_segment_base)
+    SystemPromptSegment.MODEL_IDENTITY -> stringResource(R.string.prompt_segment_model_identity)
+    SystemPromptSegment.CORE -> stringResource(R.string.prompt_segment_core)
+    SystemPromptSegment.ROOT_ACCESS -> stringResource(R.string.prompt_segment_root_access)
+    SystemPromptSegment.GUI_SCREEN -> stringResource(R.string.prompt_segment_gui_screen)
+    SystemPromptSegment.TERMINAL -> stringResource(R.string.prompt_segment_terminal)
+    SystemPromptSegment.TERMINAL_ENV -> stringResource(R.string.prompt_segment_terminal_env)
+    SystemPromptSegment.HOSTED_WEB_SEARCH -> stringResource(R.string.prompt_segment_hosted_web_search)
+    SystemPromptSegment.WEB -> stringResource(R.string.prompt_segment_web)
+    SystemPromptSegment.SUBAGENT -> stringResource(R.string.prompt_segment_subagent)
+    SystemPromptSegment.MEMORY -> stringResource(R.string.prompt_segment_memory)
+    SystemPromptSegment.MEMORY_SNAPSHOT -> stringResource(R.string.prompt_segment_memory_snapshot)
+    SystemPromptSegment.OPENVIKING -> stringResource(R.string.prompt_segment_openviking)
+    SystemPromptSegment.SKILLS_CATALOG -> stringResource(R.string.prompt_segment_skills_catalog)
+    SystemPromptSegment.SKILLS -> stringResource(R.string.prompt_segment_skills)
+    SystemPromptSegment.DEFERRED_TOOLS -> stringResource(R.string.prompt_segment_deferred_tools)
+    SystemPromptSegment.OPENVIKING_IDENTITY -> stringResource(R.string.prompt_segment_openviking_identity)
+    SystemPromptSegment.OPENVIKING_SOUL -> stringResource(R.string.prompt_segment_openviking_soul)
+    SystemPromptSegment.STATE_SOUL -> "SOUL.md"
+    SystemPromptSegment.STATE_USER -> "USER.md"
+    SystemPromptSegment.STATE_HEARTBEAT -> "HEARTBEAT.md"
+}
 
 /** 「当前生效提示词」的数据来源：最近一份真实的主对话请求快照，不再另算一份。 */
 internal data class EffectiveSnapshot(

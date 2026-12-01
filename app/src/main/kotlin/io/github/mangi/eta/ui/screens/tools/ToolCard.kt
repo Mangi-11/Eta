@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -71,94 +72,20 @@ internal fun ToolSwitchRow(
         AgentToolsAction.OpenEnhancements -> null
         else -> null
     }
-    val iconVector = iconForTool(tool.id)
-
-    BasicComponent(
-        modifier = modifier,
+    ToolSwitchRowContent(
+        toolId = tool.id,
+        title = tool.title,
+        description = description,
+        badge = requirementText,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
         onClick = { onCheckedChange(!checked) },
         role = Role.Switch,
-        startAction = {
-            Box(
-                modifier = Modifier
-                    .padding(end = 4.dp)
-                    .size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = iconVector,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = if (checked) {
-                        MiuixTheme.colorScheme.primary
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
-                    },
-                )
-            }
-        },
-        endActions = {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button) { showDescription = true }
-                    .align(Alignment.CenterVertically),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = stringResource(R.string.ui_description_named, tool.title),
-                    modifier = Modifier.size(16.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                modifier = Modifier.align(Alignment.CenterVertically),
-            )
-        },
+        detailIcon = Icons.Rounded.Info,
+        detailLabel = stringResource(R.string.ui_description_named, tool.title),
+        onDetailClick = { showDescription = true },
+        modifier = modifier,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = tool.title,
-                fontSize = MiuixTheme.textStyles.headline1.fontSize,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (requirementText != null) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = requirementText,
-                        style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(),
-                    )
-                }
-            }
-        }
-        Text(
-            text = description,
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
-        )
         if (action != null && actionLabel != null) {
             Row(
                 modifier = Modifier
@@ -191,6 +118,117 @@ internal fun ToolSwitchRow(
         description = fullDescription,
         onDismiss = { showDescription = false },
     )
+}
+
+@Composable
+internal fun ToolSwitchRowContent(
+    toolId: String,
+    title: String,
+    description: String,
+    badge: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    role: Role,
+    detailIcon: ImageVector,
+    detailLabel: String,
+    onDetailClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    extraContent: @Composable () -> Unit = {},
+) {
+    val iconVector = iconForTool(toolId)
+
+    BasicComponent(
+        modifier = modifier,
+        enabled = enabled,
+        onClick = onClick,
+        role = role,
+        startAction = {
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (checked) {
+                        MiuixTheme.colorScheme.primary
+                    } else {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
+                    },
+                )
+            }
+        },
+        endActions = {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onDetailClick)
+                    .align(Alignment.CenterVertically),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = detailIcon,
+                    contentDescription = detailLabel,
+                    modifier = Modifier.size(16.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                modifier = Modifier.align(Alignment.CenterVertically),
+            )
+        },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = MiuixTheme.textStyles.headline1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (badge != null) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = badge,
+                        style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(),
+                    )
+                }
+            }
+        }
+        Text(
+            text = description,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        extraContent()
+    }
 }
 
 @Composable

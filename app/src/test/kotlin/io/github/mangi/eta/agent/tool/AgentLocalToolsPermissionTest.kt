@@ -1,5 +1,14 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.ApprovalGrantStore
+import io.github.mangi.eta.agent.approval.ToolApprovalGate
+import io.github.mangi.eta.agent.approval.ToolRiskClassifier
+import io.github.mangi.eta.data.repository.AgentStateFile
+import io.github.mangi.eta.data.repository.AgentStateFilesRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,6 +19,9 @@ import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.GuiControlCoordinator
 import io.github.mangi.eta.core.AgentLogger
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -201,6 +213,52 @@ class AgentLocalToolsPermissionTest {
                     assertEquals(expected, JSONObject(result.content).getString("code"))
                 }
             }
+        }
+    }
+
+    @Test
+    fun readOnlyProactiveRunAllowsOpenVikingSearchThroughTheToolPermissionBoundary() {
+        val readTools = listOf("ov_memory_recall", "ov_search", "ov_read", "ov_list", "ov_grep", "ov_glob")
+        val reached = mutableListOf<String>()
+        tools(memoryEnabled = { true }, memoryWritable = false, readOnlyOpenViking = true,
+            beforeToolExecution = { name ->
+                reached += name
+                ToolExecutionDecision.Reject("FIXTURE_BOUNDARY", "The test stops before remote network I/O")
+            }).use { instance ->
+            for (name in readTools) {
+                val result = instance.execute(AgentModelClient.ToolCall("read-$name", name, "{}"))
+                assertEquals(name, "FIXTURE_BOUNDARY", JSONObject(result.content).getString("code"))
+            }
+            val forget = instance.execute(AgentModelClient.ToolCall("write", "ov_memory_forget", "{}"))
+            assertEquals("OPENVIKING_ROLEPLAY_BLOCKED", JSONObject(forget.content).getString("code"))
+            assertEquals(readTools, reached)
+        }
+    }
+
+    @Test
+    fun soulWriteRequiresAnExplicitSingleUseDecisionAndThenUpdatesTheRealFile() = runBlocking {
+        val context = RuntimeEnvironment.getApplication() as Context
+        AgentStateFilesRepository.init(context)
+        val snapshot = AgentStateFilesRepository.read(AgentStateFile.SOUL)
+        val args = JSONObject().put("file", "SOUL.md").put("revision", snapshot.revision).put("content", "Fixture persona")
+        val tool = "assistant_state_write"
+        fun write(approved: Boolean) = JSONObject(AssistantStateTools.execute(tool, args, writable = true, soulApproved = approved))
+        assertEquals("APPROVAL_REQUIRED", write(false).getString("code"))
+        val gate = ToolApprovalGate(ApprovalGrantStore(context.filesDir))
+        val decision = async(start = CoroutineStart.UNDISPATCHED) {
+            gate.evaluate("soul", "chat", tool, ToolRiskClassifier.classify(tool, args), AgentRunController())
+        }
+        val request = checkNotNull(gate.pending.value)
+        assertFalse(gate.resolve(request.id, ApprovalDecision.ALLOW_ALWAYS))
+        assertTrue(gate.resolve(request.id, ApprovalDecision.ALLOW_ONCE))
+        try {
+            assertTrue(write(decision.await() == ApprovalDecision.ALLOW_ONCE).getBoolean("ok"))
+            val changed = AgentStateFilesRepository.read(AgentStateFile.SOUL)
+            assertEquals("Fixture persona", changed.content)
+            assertEquals("APPROVAL_REQUIRED", write(false).getString("code"))
+        } finally {
+            val current = AgentStateFilesRepository.read(AgentStateFile.SOUL)
+            AgentStateFilesRepository.write(AgentStateFile.SOUL, current.revision, snapshot.content)
         }
     }
 
@@ -473,11 +531,60 @@ class AgentLocalToolsPermissionTest {
         tools.close()
     }
 
+    @Test
+    fun recipeExecutionUsesTheRunPermissionsForEveryStepIncludingComposedRecipes() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val store = AgentToolRecipeRepository.get(context)
+        val original = store.all()
+        var rootGranted = false
+        var recipesEnabled = true
+        fun recipe(name: String, step: ToolRecipeStep) = ToolRecipe(
+            name, "Fixture", JSONObject().put("type", "object").put("properties", JSONObject()), listOf(step),
+        )
+        val recipes = listOf(
+            recipe("plain_fixture", ToolRecipeStep.Literal("fixture executed")),
+            recipe("web_fixture", ToolRecipeStep.HttpRequest("https://example.invalid")),
+            recipe("file_fixture", ToolRecipeStep.FileRead("/tmp/eta-fixture")),
+            recipe("read_fixture", ToolRecipeStep.SettingsRead("system", "fixture")),
+            recipe("write_fixture", ToolRecipeStep.SettingsWrite("system", "fixture", "1")),
+            recipe("root_fixture", ToolRecipeStep.RootShell("id")),
+            recipe("composed_fixture", ToolRecipeStep.Compose("web_fixture")),
+        )
+        try {
+            store.restoreBackup(recipes)
+            AgentLocalTools(
+                context = context,
+                logger = NoOpLogger,
+                recipeToolsEnabled = { recipesEnabled },
+                browserToolsEnabled = { false },
+                terminalToolsEnabled = { false },
+                deviceSensitiveReadToolsEnabled = { false },
+                deviceSensitiveActionToolsEnabled = { false },
+                rootAvailable = { rootGranted },
+                isToolEnabled = { true },
+            ).use { tools ->
+                fun call(name: String) = JSONObject(tools.execute(AgentModelClient.ToolCall(name, name, "{}")).content)
+                assertEquals("fixture executed", call("recipe_plain_fixture").getString("result"))
+                assertEquals("ROOT_REQUIRED", call("recipe_root_fixture").getString("code"))
+                rootGranted = true
+                for (name in listOf("web", "file", "read", "write", "root", "composed")) {
+                    assertEquals(name, "RECIPE_STEP_DISABLED", call("recipe_${name}_fixture").getString("code"))
+                }
+                recipesEnabled = false
+                assertEquals("RECIPES_UNAVAILABLE", call("recipe_plain_fixture").getString("code"))
+                assertEquals("RECIPES_UNAVAILABLE", call("eta_list_recipes").getString("code"))
+            }
+        } finally {
+            store.restoreBackup(original)
+        }
+    }
+
     private fun tools(
         terminalEnabled: () -> Boolean = { false },
         browserEnabled: () -> Boolean = { false },
         memoryEnabled: () -> Boolean = { false },
         memoryWritable: Boolean = true,
+        readOnlyOpenViking: Boolean = false,
         rootAvailable: () -> Boolean = { false },
         sensitiveReadEnabled: () -> Boolean = { false },
         screenObservationProvider: (
@@ -496,6 +603,7 @@ class AgentLocalToolsPermissionTest {
             browserToolsEnabled = browserEnabled,
             memoryToolsEnabled = memoryEnabled,
             memoryWritable = memoryWritable,
+            readOnlyOpenViking = readOnlyOpenViking,
             rootAvailable = rootAvailable,
             deviceSensitiveReadToolsEnabled = sensitiveReadEnabled,
             screenObservationProvider = screenObservationProvider,

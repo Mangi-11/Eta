@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.model
 
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.agent.proactive.ProactiveFenceParser
+import io.github.mangi.eta.agent.proactive.ProactiveTurnPostProcessor
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -61,7 +64,12 @@ data class UserMessageUi(
     val images: List<String> = emptyList(),
     val isEdited: Boolean = false,
     val origin: UserMessageOrigin = UserMessageOrigin.Human,
-) : AgentChatMessageUi
+    val originLabel: String? = null,
+    val proactiveOrigin: String = "human",
+) : AgentChatMessageUi {
+    internal val turnOrigin: ProactiveTurnOrigin get() = if (origin == UserMessageOrigin.BackgroundJob && proactiveOrigin == "human")
+        ProactiveTurnOrigin.BACKGROUND_JOB else ProactiveTurnOrigin.fromWireValue(proactiveOrigin)
+}
 
 @Immutable
 data class AgentMessageUi(
@@ -75,7 +83,15 @@ data class AgentMessageUi(
     val selectedCandidate: Int = 0,
     /** 仅当前内存会话展示，不进入消息存储、归档与导出。 */
     val searchSuggestionsHtml: List<String> = emptyList(),
-) : AgentChatMessageUi
+    val origin: String = "human",
+    val originLabel: String? = null,
+    val proactiveMetaJson: String? = null,
+    val filterProactiveFences: Boolean = false,
+) : AgentChatMessageUi {
+    internal val turnOrigin get() = ProactiveTurnOrigin.fromWireValue(origin)
+    internal val proactiveMeta get() = ProactiveTurnPostProcessor.decode(proactiveMetaJson)
+    internal val displayContent get() = if (filterProactiveFences) ProactiveFenceParser.stripFences(content) else content
+}
 
 enum class SystemNoticeCode(val wireValue: String) {
     Stopped("stopped"),

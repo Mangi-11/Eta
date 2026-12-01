@@ -1,5 +1,13 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.screens.assistant.PersonalAssistantHubScreen
+import io.github.mangi.eta.ui.screens.assistant.AssistantStateFilesScreen
+import io.github.mangi.eta.ui.screens.assistant.AssistantStateFileEditorScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveGoalsScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveGoalEditorScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveRoutinesAndFeedScreen
+import io.github.mangi.eta.ui.screens.assistant.ApprovalGateSettingsScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveModelRoutingScreen
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
@@ -72,12 +80,14 @@ import io.github.mangi.eta.ui.screens.characters.CharacterMemoryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.ui.screens.tools.ToolRecipeEditScreen
 import io.github.mangi.eta.ui.screens.tools.ToolRecipesScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
-import io.github.mangi.eta.ui.screens.settings.CompactionModelSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
@@ -97,6 +107,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -202,6 +213,13 @@ class AppThemeAndScreensTest {
         val activity = controller.get()
         val appInfo = activity.application.applicationInfo
         val previousLocaleConfig = ReflectionHelpers.getField<Int>(appInfo, "localeConfigRes")
+        val recipeStore = AgentToolRecipeRepository.get(activity)
+        val originalRecipes = recipeStore.all()
+        val fixture = ToolRecipe(
+            "fixture_recipe", "A fixture recipe", JSONObject().put("type", "object").put("properties", JSONObject()),
+            listOf(ToolRecipeStep.Literal("fixture")), group = "Fixture group",
+        )
+        recipeStore.restoreBackup(listOf(fixture))
 
         var screenIndex by mutableIntStateOf(0)
         var backPressedCount = 0
@@ -314,26 +332,33 @@ class AppThemeAndScreensTest {
                             27 -> AgentAppRoot()
                             28 -> ConversationTitleSettingsScreen(onBack = { backPressedCount++ })
                             29 -> AssistantOverlaySettingsScreen(onBack = { backPressedCount++ })
-                            30 -> CompactionModelSettingsScreen(onBack = { backPressedCount++ })
-                            31 -> ToolRecipesScreen(onEdit = {}, onBack = { backPressedCount++ })
-                            32 -> ToolRecipeEditScreen(name = "fixture_recipe", onBack = { backPressedCount++ })
-                            33 -> PromptStudioScreen(onBack = {}, onNavigate = {})
-                            34 -> PromptEditorScreen(onBack = {})
-                            35 -> PromptVersionsScreen(onBack = {})
-                            36 -> PromptPresetsScreen(onBack = {}, onEditPreset = { _, _ -> })
-                            37 -> PromptEditorScreen(onBack = {}, presetMode = true)
-                            38 -> PromptSnapshotsScreen(onBack = {}, onOpen = {})
-                            39 -> PromptSnapshotDetailScreen(fileName = "snapshot-test.json", onBack = {})
-                            40 -> PromptEffectiveScreen(onBack = {}, onOpenSegment = { _, _ -> })
-                            41 -> PromptEffectiveItemScreen(segment = -1, fileName = "snapshot-test.json", onBack = {})
-                            42 -> PromptIntegrityScreen(onBack = {})
+                            30 -> ToolRecipesScreen(onEdit = {}, onBack = { backPressedCount++ })
+                            31 -> ToolRecipeEditScreen(name = "fixture_recipe", onBack = { backPressedCount++ })
+                            32 -> PromptStudioScreen(onBack = {}, onNavigate = {})
+                            33 -> PromptEditorScreen(onBack = {})
+                            34 -> PromptVersionsScreen(onBack = {})
+                            35 -> PromptPresetsScreen(onBack = {}, onEditPreset = { _, _ -> })
+                            36 -> PromptEditorScreen(onBack = {}, presetMode = true)
+                            37 -> PromptSnapshotsScreen(onBack = {}, onOpen = {})
+                            38 -> PromptSnapshotDetailScreen(fileName = "snapshot-test.json", onBack = {})
+                            39 -> PromptEffectiveScreen(onBack = {}, onOpenSegment = { _, _ -> })
+                            40 -> PromptEffectiveItemScreen(segment = -1, fileName = "snapshot-test.json", onBack = {})
+                            41 -> PromptIntegrityScreen(onBack = {})
+                            42 -> PersonalAssistantHubScreen(onNavigate = {}, onOpenChat = {}, onClearChat = {}, onBack = {}, requestNotifications = {})
+                            43 -> AssistantStateFilesScreen(onNavigate = {}, onBack = {})
+                            44 -> AssistantStateFileEditorScreen(fileName = "HEARTBEAT.md", onBack = {})
+                            45 -> ProactiveGoalsScreen(onNavigate = {}, onBack = {}, requestNotifications = {})
+                            46 -> ProactiveGoalEditorScreen(goalId = null, onBack = {})
+                            47 -> ProactiveRoutinesAndFeedScreen(onNavigate = {}, onBack = {}, requestNotifications = {})
+                            48 -> ApprovalGateSettingsScreen(pending = null, grants = emptyList(), onRevoke = {}, onClearGrants = {}, onBack = {})
+                            49 -> ProactiveModelRoutingScreen(onBack = {})
                         }
                     }
                 }
             }
 
             activity.setContentView(view)
-            for (index in 0..42) {
+            for (index in 0..49) {
                 screenIndex = index
                 repeat(3) { composeFrame(activity, frameClock) }
                 assertEquals(baseDensity, pageDensity, 0.001f)
@@ -343,24 +368,46 @@ class AppThemeAndScreensTest {
                     nodes.isNotEmpty(),
                 )
                 val promptTitle = when (index) {
-                    33 -> R.string.prompt_studio_title
-                    34 -> R.string.prompt_studio_editor_title
-                    35 -> R.string.prompt_studio_versions_title
-                    36 -> R.string.prompt_preset_title
-                    38 -> R.string.prompt_snapshot_title
-                    39 -> R.string.prompt_snapshot_detail_title
-                    40, 41 -> R.string.prompt_effective_title
-                    42 -> R.string.prompt_integrity_title
+                    32 -> R.string.prompt_studio_title
+                    33 -> R.string.prompt_studio_editor_title
+                    34 -> R.string.prompt_studio_versions_title
+                    35 -> R.string.prompt_preset_title
+                    37 -> R.string.prompt_snapshot_title
+                    38 -> R.string.prompt_snapshot_detail_title
+                    39, 40 -> R.string.prompt_effective_title
+                    41 -> R.string.prompt_integrity_title
                     else -> null
                 }
                 if (promptTitle != null) assertTrue("Expected prompt title for screenIndex=$index", showsText(activity, promptTitle))
-                if (index == 37) {
+                val assistantTitle = when (index) {
+                    42 -> R.string.route_personal_assistant_hub
+                    43 -> R.string.route_assistant_state_files
+                    45 -> R.string.route_proactive_goals
+                    46 -> R.string.assistant_goal_new
+                    47 -> R.string.route_proactive_routines_feed
+                    48 -> R.string.route_approval_gate_settings
+                    49 -> R.string.route_proactive_model_routing
+                    else -> null
+                }
+                if (assistantTitle != null) {
+                    assertTrue("Expected assistant title for screenIndex=$index", showsText(activity, assistantTitle))
+                }
+                if (index == 44) assertTrue(showsText(activity, "HEARTBEAT.md"))
+                if (index == 36) {
                     assertTrue(showsText(activity, R.string.prompt_preset_editor_new) ||
                         showsText(activity, R.string.prompt_preset_editor_title))
                 }
-                if (index == 30) assertTrue(showsText(activity, R.string.compaction_model_custom))
-                if (index == 31) assertTrue(showsText(activity, R.string.recipe_import))
-                if (index == 1 || index == 8) {
+                if (index == 30) {
+                    for (action in listOf(R.string.recipe_import, R.string.recipe_group_create)) {
+                        assertTrue(nodes.any { node ->
+                            activity.getString(action) in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                        })
+                    }
+                    awaitText(activity, frameClock, "Fixture group 1/1")
+                    assertTrue(showsText(activity, "Fixture group · 1/1"))
+                }
+                if (index == 31) awaitText(activity, frameClock, activity.getString(R.string.recipe_group_select))
+                if (index == 1 || index == 8 || index == 30) {
                     assertEquals("MCP exposure switch at screenIndex=$index", index == 8,
                         showsText(activity, R.string.tools_mcp_deferred_title))
                 }
@@ -388,6 +435,7 @@ class AppThemeAndScreensTest {
             storeScope.cancel()
             controller.pause().stop().destroy()
             ReflectionHelpers.setField(appInfo, "localeConfigRes", previousLocaleConfig)
+            recipeStore.restoreBackup(originalRecipes)
         }
     }
 
@@ -437,11 +485,21 @@ class AppThemeAndScreensTest {
         }
     }
 
-    private fun showsText(activity: ComponentActivity, resource: Int): Boolean {
-        val expected = activity.getString(resource)
-        return collectSemanticsNodes(activity.window.decorView).any { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == expected } == true
+    private fun showsText(activity: ComponentActivity, resource: Int): Boolean =
+        showsText(activity, activity.getString(resource))
+
+    private fun showsText(activity: ComponentActivity, text: String): Boolean =
+        collectSemanticsNodes(activity.window.decorView).any { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true
         }
+
+    private fun awaitText(activity: ComponentActivity, frameClock: BroadcastFrameClock, text: String) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos()
+        while (!showsText(activity, text) && System.nanoTime() < deadline) {
+            composeFrame(activity, frameClock)
+            Thread.yield()
+        }
+        assertTrue("Expected visible text $text", showsText(activity, text))
     }
 
     private fun composeFrame(activity: ComponentActivity, frameClock: BroadcastFrameClock) {

@@ -9,23 +9,17 @@ internal object AgentRecipeToolCatalog {
     const val DELETE_RECIPE = "eta_delete_recipe"
     val names = setOf(AUTHOR_TOOL, LIST_RECIPES, DELETE_RECIPE)
 
-    fun appendTo(tools: JSONArray, recipesViaCall: Boolean) {
+    fun appendTo(tools: JSONArray, recipeGroupsDeferred: Boolean) {
         tools
             .put(
                 AgentToolSchema.function(
                     name = AUTHOR_TOOL,
                     description = "Write yourself a new tool: a recipe is a declarative list of fixed steps, not code. " +
-                        (if (recipesViaCall) {
-                            "A recipe you save never appears as a native tool: from your NEXT turn onward call it " +
-                                "with tool_call ({name: recipe_<name>, arguments: {...}}), following the parameters " +
-                                "returned by this tool. "
-                        } else {
-                            "A recipe you save appears as a callable recipe_<name> tool in your NEXT request, so create it, " +
-                                "then call it on a later turn. "
-                        }) +
+                        "Starting on the NEXT turn, call a recipe you create or update with tool_call " +
+                        "({name: recipe_<name>, arguments: {...}}) using the returned parameters. " +
                         "action=create needs name, description, parameters and steps; action=update changes an existing one; " +
                         "action=delete removes it; action=enable and action=disable turn it on or off. " +
-                        "The recipe object is {name, description, parameters, steps}. " +
+                        "The recipe object is {name, description, group?, parameters, steps}. " +
                         "parameters is a JSON Schema object: {type:\"object\", properties:{<arg>:{type:\"string\",description:\"...\"}}, required:[...]}. " +
                         "steps is a list, each step is {op:..., ...}, and op is one of: " +
                         "http_request {url, method?, headers?, body?, body_is_json?}; " +
@@ -72,7 +66,7 @@ internal object AgentRecipeToolCatalog {
                                     .put(
                                         "description",
                                         "create and update only: the full recipe definition " +
-                                            "{name, description, parameters, steps}. Send every field, not a patch.",
+                                            "{name, description, group?, parameters, steps}. Send the complete definition.",
                                     )
                                     .put(
                                         "properties",
@@ -102,6 +96,12 @@ internal object AgentRecipeToolCatalog {
                                                     ),
                                             )
                                             .put(
+                                                "group",
+                                                JSONObject().put("type", "string").put("maxLength", 40)
+                                                    .put("description", "Optional group name. Blank uses the default group. " +
+                                                        "Omit on update to keep the existing group."),
+                                            )
+                                            .put(
                                                 "steps",
                                                 JSONObject()
                                                     .put("type", "array")
@@ -125,13 +125,12 @@ internal object AgentRecipeToolCatalog {
                     name = LIST_RECIPES,
                     description = "List the recipes you wrote earlier: their name, what they do, whether they are enabled, " +
                         "whether they need Root, their arguments and their steps. " +
-                        "Pass name to see one recipe in full, or leave it out to see them all. " +
-                        "Call this before updating a recipe, so you change the one you mean instead of guessing." +
-                        if (recipesViaCall) {
-                            " Recipes are not native tools in this mode: call them with tool_call " +
-                                "({name: recipe_<name>, arguments: {...}}) using the parameters listed here."
+                        "Filter by name or group and call this before updating a recipe. " +
+                        if (recipeGroupsDeferred) {
+                            "Use a native recipe when published, or open its group_id with tools_use_group to get " +
+                                "the schema and call it with tool_call."
                         } else {
-                            ""
+                            "Use the published recipe_<name> tools directly."
                         },
                     parameters = JSONObject()
                         .put("type", "object")
@@ -143,6 +142,10 @@ internal object AgentRecipeToolCatalog {
                                     .put("type", "string")
                                     .put("maxLength", 40)
                                     .put("description", "Optional: exact recipe name. Omit to list all of them."),
+                            ).put(
+                                "group",
+                                JSONObject().put("type", "string")
+                                    .put("description", "Optional group name or group_id. Blank selects the default group."),
                             ),
                         ),
                 ),

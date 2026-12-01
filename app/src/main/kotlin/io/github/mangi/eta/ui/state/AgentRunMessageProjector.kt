@@ -31,7 +31,7 @@ internal class AgentRunMessageProjector(
         messages: List<AgentChatMessageUi>,
         replayEpochMs: Long? = null,
     ): List<AgentChatMessageUi> = when (event) {
-        is AgentEvent.GuiControlChanged -> messages
+        is AgentEvent.GuiControlChanged, is AgentEvent.ApprovalPending, is AgentEvent.ApprovalResolved -> messages
         is AgentEvent.AssistantBlockStart ->
             startAssistantBlock(runId, event, messages, replayEpochMs = replayEpochMs)
         is AgentEvent.AssistantBlockDelta -> when (event.kind) {
@@ -793,12 +793,15 @@ internal class AgentRunMessageProjector(
             content: String,
             notice: SystemNoticeCode?,
             detail: String? = null,
+            proactiveMetaJson: String? = null,
+            origin: String = "human",
         ): List<AgentChatMessageUi> {
             val targetIndex = resultTargetIndex(runId, messages)
             if (targetIndex < 0) {
                 val id = resultFallbackId(runId, messages)
                 return messages + if (notice == null) {
-                    AgentMessageUi(id = id, content = content, isStreaming = false, renderMarkdown = true)
+                    AgentMessageUi(id = id, content = content, isStreaming = false,
+                        renderMarkdown = true, proactiveMetaJson = proactiveMetaJson, origin = origin)
                 } else {
                     SystemNoticeMessageUi(id, notice, detail)
                 }
@@ -810,7 +813,9 @@ internal class AgentRunMessageProjector(
                     messages.count { message -> message is AgentMessageUi && message.id.assistantRound(runId) == it }
                 } ?: 0
                 target.copy(
-                    content = if (sameRoundBlocks <= 1) content else target.content.ifBlank { content },
+                    content = if (sameRoundBlocks <= 1 || proactiveMetaJson != null) content else target.content.ifBlank { content },
+                    proactiveMetaJson = proactiveMetaJson,
+                    origin = origin,
                     isStreaming = false,
                     renderMarkdown = true,
                 )

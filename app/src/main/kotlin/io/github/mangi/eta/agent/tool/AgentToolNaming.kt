@@ -38,9 +38,9 @@ internal object AgentToolNaming {
         table[name]?.let { entry ->
             val parts = entry.split('|')
             Face(label = parts.getOrElse(1) { name }, category = parts[0])
-        } ?: mcpFace(name) ?: if (name.startsWith(ToolRecipeConstants.TOOL_PREFIX)) {
+        } ?: if (name.startsWith(ToolRecipeConstants.TOOL_PREFIX)) {
             Face(name.removePrefix(ToolRecipeConstants.TOOL_PREFIX), "技能与扩展")
-        } else Face(label = name, category = CATEGORY_OTHER)
+        } else mcpFace(name) ?: Face(label = name, category = CATEGORY_OTHER)
 
     /**
      * MCP 服务器带来的工具（`mt_apk_workspace_open_0659234f` 这种）名字由服务端决定，

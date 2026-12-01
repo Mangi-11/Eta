@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.scheduler
 
+import io.github.mangi.eta.agent.proactive.ProactiveAlarmScheduler
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -76,6 +77,7 @@ internal class ScheduledTaskSystemReceiver : BroadcastReceiver() {
                         rescheduleAlarm = true,
                         context = appContext,
                     )
+                    ProactiveAlarmScheduler.reconcile(appContext, clockChanged = recomputeAll)
                 }
             } catch (failure: Throwable) {
                 AndroidAgentLogger.warn("Scheduled system reconcile failed: type=${failure.safeLogType()}")

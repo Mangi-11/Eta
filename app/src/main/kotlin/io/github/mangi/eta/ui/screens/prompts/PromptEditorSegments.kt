@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.screens.prompts
 
+import io.github.mangi.eta.agent.model.catalog.AssistantStateToolAccess
+import io.github.mangi.eta.data.repository.AssistantStatePrompt
+import io.github.mangi.eta.data.repository.AgentStateFilesRepository
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -9,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.mcp.McpRunSnapshot
+import io.github.mangi.eta.agent.tool.RecipeRunSnapshot
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextCache
@@ -107,6 +112,11 @@ private suspend fun loadEnvironment(context: Context, roleplay: Boolean): List<S
     val progressiveEnabled = mode != Prefs.Keys.TOOL_LOADING_MODE_OFF
     val mcp = if (progressiveEnabled && Prefs.mcpToolExposureDeferred()) McpRunSnapshot.loadCached()
         else McpRunSnapshot.EMPTY
+    val recipesEnabled = !roleplay && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS)
+    val recipes = if (recipesEnabled) {
+        RecipeRunSnapshot.load(AgentToolRecipeRepository.get(context), capabilities.rootAvailable)
+    } else RecipeRunSnapshot.EMPTY
+    val dynamicGroups = mcp.deferredGroups() + recipes.deferredGroups()
     val directory = AgentToolDirectory.buildForRun(
         config = config,
         capabilities = capabilities,
@@ -116,16 +126,18 @@ private suspend fun loadEnvironment(context: Context, roleplay: Boolean): List<S
             mcp.appendModelTools(tools)
             if (!roleplay) ScheduledTaskToolCatalog.appendManageTool(tools)
         },
-        recipesViaCall = progressiveEnabled,
-        recipesEnabled = !roleplay && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS),
+        recipeTools = JSONArray().also { recipes.appendTools(it, null) },
+        recipeGroupsDeferred = progressiveEnabled,
+        recipesEnabled = recipesEnabled,
         memoryWritable = !roleplay,
+        stateToolAccess = if (roleplay) AssistantStateToolAccess.READ else AssistantStateToolAccess.WRITE,
     )
-    val progressive = if (progressiveEnabled) AgentProgressiveTools(
+    val progressive = if (progressiveEnabled || recipesEnabled) AgentProgressiveTools(
         mode = mode,
-        dynamicGroups = mcp.deferredGroups(),
+        dynamicGroups = dynamicGroups,
         nativeGroups = emptySet(),
         initialOpened = emptySet(),
-        recipeSchema = null,
+        liveRecipeSchema = if (recipesEnabled) recipes::schema else null,
     ) else null
     val publishedTools = progressive?.project(directory) ?: directory
     val openVikingTools = AgentToolDirectory.schemas(publishedTools).keys.intersect(AgentOpenVikingToolCatalog.names)
@@ -157,6 +169,8 @@ private suspend fun loadEnvironment(context: Context, roleplay: Boolean): List<S
         } else null,
         deferredToolIndex = progressive?.indexMessage(),
         openVikingPrompt = openVikingPrompt,
+        assistantState = if (roleplay) AssistantStatePrompt()
+            else AgentStateFilesRepository.prompt(includeHeartbeat = true),
     )
     return AgentPromptBuilder.editableSegments(
         config = config,

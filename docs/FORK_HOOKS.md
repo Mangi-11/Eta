@@ -83,12 +83,13 @@ New test code is under `agent/memory/openviking/`, `agent/model/catalog/`,
 
 ## Phase 2 · Compaction and tool runtime
 
+Context compaction uses the current conversation or subagent model. The
+separate model picker and its stored preference were removed.
+
 ### Fork-owned code
 
-- `data/repository/AgentFeaturePreferences.kt` stores the optional provider/model
-  reference in the existing fork preferences format. The default follows the
-  conversation model. `agent/runtime/ConversationRuntimeConfigResolver.kt` resolves
-  the reference and the conversation model, reasoning effort and runtime permissions.
+- `agent/runtime/ConversationRuntimeConfigResolver.kt` resolves the conversation
+  model, reasoning effort and runtime permissions.
 - `agent/model/AgentTokenEstimator.kt`, `AgentToolOutputFolder.kt`,
   `AgentReadRepeatGuard.kt` and `AgentUserWireReplay.kt` own token budgets, pressure
   folding, repeated-read detection and bounded, in-memory attachment replay.
@@ -99,16 +100,13 @@ New test code is under `agent/memory/openviking/`, `agent/model/catalog/`,
   unfinished calls for the checkpoint recorder.
 - `agent/terminal/TerminalCommandDiagnostics.kt` classifies command exit and
   timeout results and adds localized recovery guidance.
-- `ui/screens/settings/CompactionModelSettingsScreen.kt` uses the v4 model picker
-  and scaffold with lifecycle-aware state and off-main preference I/O.
 
 ### Upstream hook points
 
 | Files | Hook to verify after rebasing |
 | --- | --- |
-| `data/repository/ProviderRepository.kt` | Resolve only enabled text models for custom summaries. |
 | `agent/runtime/AgentRuntimePolicy.kt`, `ui/state/AgentAppState.kt` | Share model and permission resolution without losing the official thinking fallback, roleplay setup or default reasoning preference. Clear warm replay on conversation deletion. |
-| `agent/model/AgentContextCompactor.kt`, `AgentContextSession.kt`, `AgentContextSnapshot.kt`, `AgentContextSummarizer.kt`, `AgentPromptBuilder.kt` | Resolve custom models only when a prefix can be summarized. Preserve current model trigger budgets, closed tool exchanges and OpenViking epochs. Record calibrated baseline and apply cooldown after repeated no-progress attempts. |
+| `agent/model/AgentContextCompactor.kt`, `AgentContextSession.kt`, `AgentContextSnapshot.kt`, `AgentContextSummarizer.kt`, `AgentPromptBuilder.kt` | Summarize with the current model and provider. Preserve cache reuse, closed tool exchanges and OpenViking epochs. Trigger auto-compaction at 80% of the known window, target 60%, and apply cooldown after repeated no-progress attempts. |
 | `agent/model/AgentLoop.kt`, `AgentConversationCodec.kt`, `AssistantScreenContextProjection.kt`, `SignedToolContext.kt` | Keep stable content across retries, fold older tool bodies under pressure and reject repeated reads. Preserve complete signed tool exchanges, steering, generated image observations and image-free durable screenshot history. |
 | `agent/model/provider/AgentModelClient.kt`, `AgentModelFailure.kt`, `AgentModelRetry.kt`, `AgentProvider.kt` | Restore the frozen prefix by model/configuration/compaction epoch, scope wire replay to that epoch and advance on committed compaction. Keep pinned OpenViking data in its encrypted cache. |
 | `agent/model/provider/AnthropicMessagesProvider.kt`, `provider/openai/{OpenAiChatCompletionsProvider,OpenAiResponsesProvider,ResponsesEphemeralState}.kt`, `provider/gemini/{GeminiInteractionsProvider,GeminiInteractionsRequest,VertexGenerateContentProvider}.kt` | Apply summary output limits and context-overflow handling with each provider's own request and ephemeral state. |
@@ -120,7 +118,7 @@ New test code is under `agent/memory/openviking/`, `agent/model/catalog/`,
 | `agent/browser/{AgentBrowserSession,BrowserDomScripts}.kt`, `agent/model/catalog/{AgentBrowserToolCatalog,AgentWebToolCatalog}.kt`, `agent/web/AgentWebTools.kt` | Require visible and hittable click targets and keep scrolling and web data handling bounded. |
 | `agent/subagent/{AgentSubagentToolCatalog,SubagentActivitySnapshot,SubagentExecutor,SubagentProfile,SubagentSessionStore}.kt` | Persist and resume child tool sessions with safe wrap-up. Retain IPC snapshot truncation, concurrent archive locking and read-only enforcement. |
 | `agent/tool/chat/{AgentImageTools,ChatImageSearchTools}.kt`, `agent/tool/device/AgentStructuredDeviceTools.kt`, `agent/tool/personal/{AgentColorOsMemoryTools,AgentPersonalContextTools,AgentPrivateDatabaseTools}.kt` | Keep live tool results stable in transcripts. Existing sensitivity flags still govern presentation where applicable. |
-| `ui/navigation/AppRoute.kt`, `ui/app/{AgentAppRoot,AgentAppShell}.kt`, `ui/screens/settings/SettingsScreen.kt` | Register the Compaction Model page and its native row beside Automatic Compaction. |
+| `ui/screens/settings/SettingsScreen.kt` | Keep Automatic Compaction in Conversation and Memory settings. |
 | `app/src/main/res/values*/strings.xml` | Keep three-locale settings, compaction and terminal diagnostics in sync. |
 
 ### Rebase checks
@@ -128,8 +126,8 @@ New test code is under `agent/memory/openviking/`, `agent/model/catalog/`,
 - Keep the Room version at 31. Reuse the existing chunked `runtime_state_json`
   field. The branch repository accepts an inheritance callback so it adds no
   dependency on agent-side estimation or runtime serialization.
-- Check custom compaction, summary validity and anti-spin, token budgeting,
-  frozen prefix, repeat and parallel reads, and pressure folding together.
+- Check current-model compaction, summary validation, bounded retries, cooldown,
+  token budgeting, frozen prefixes, repeat and parallel reads, and pressure folding together.
   The old transcript-rewriting policy and its old test are removed.
 - Check file cursor splits and raw-byte edits, browser interaction guards,
   terminal diagnostics, subagent resume, checkpoint and branch persistence, and
@@ -223,24 +221,28 @@ Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
   and dispatches group discovery, search and wrapped calls.
   `agent/model/catalog/{AgentToolDirectory,AgentToolGroupCatalog,AgentToolGroups,AgentToolSearch,AgentRecipeToolCatalog}.kt`
   build and describe the per-run directory.
-- `agent/tool/{AgentToolNaming,AgentSelfAuthorTools,AgentToolRecipeExecutor}.kt`
-  handle tool labels and recipe execution. `data/model/{AgentToolRecipe,ToolRecipeShare}.kt`
+- `agent/tool/{AgentToolNaming,AgentSelfAuthorTools,AgentToolRecipeExecutor,RecipeRunSnapshot}.kt`
+  handle tool labels, grouped recipe projection, and execution. `data/model/{AgentToolRecipe,ToolRecipeShare}.kt`
   and `data/repository/AgentToolRecipeRepository.kt` own validation, storage
   and encoding. Recipe storage uses the existing app files directory.
 - `ui/state/LocalAgentPreferenceState.kt` observes local tool settings off
   Main. `ui/screens/tools/{ToolRecipesScreen,ToolRecipeEditScreen}.kt` use
-  native Miuix lazy pages and load or serialize recipes off Main.
+  share the built-in tool category filters and switch rows. Recipe groups are
+  stored on their members and share or back up with those recipes. Recipe I/O
+  runs off Main.
 
 ### Upstream hook points
 
 | Files | Hook to verify after rebasing |
 | --- | --- |
-| `config/Prefs.kt` | Read MCP exposure, progressive mode and recipe authoring preferences. Freeze built-in group selection until a new conversation or compaction. |
+| `config/Prefs.kt` | Read MCP exposure, progressive mode and recipe authoring preferences. Freeze built-in and recipe group selection until a new conversation or compaction. Recipes use the global loading mode. |
 | `agent/mcp/{McpRunContext,McpServerManager}.kt`, `data/repository/McpServerRepository.kt` | Build the full enabled MCP snapshot and derive per-server groups and aliases. Use cached discovery for the current run and persist refresh results alongside concurrent user selection changes. Preserve discovery truncation in the cache and UI. |
-| `agent/runtime/{AgentRuntimeRunExecutor,AgentConversationRuntimeState}.kt`, `agent/model/provider/AgentModelClient.kt`, `agent/model/AgentPromptBuilder.kt` | Hand the run snapshot and loading mode to the model. Freeze the deferred index and provider declarations with the request prefix. Publish and reuse the existing conversation runtime metadata. |
+| `agent/runtime/{AgentRuntimeRunExecutor,AgentConversationRuntimeState}.kt`, `agent/model/provider/AgentModelClient.kt`, `agent/model/AgentPromptBuilder.kt` | Hand the run snapshot and loading mode to the model. Freeze the deferred index and provider declarations with the request prefix. Let successful in-run authoring refresh a single recipe through `tool_call` on the next turn. Publish and reuse the existing conversation runtime metadata. |
 | `agent/model/{AgentLoop,AgentContextSession,AgentContextCompactor,AgentToolOutputFolder}.kt` | Track the effective tool for tracing, parallel reads and repeat-read handling. Preserve opened groups through compaction and folded discovery output. |
 | `agent/subagent/{SubagentExecutor,SubagentSessionStore}.kt` | Project the same MCP snapshot through the subagent profile and retain the child frozen prefix on resume. |
 | `agent/tool/{AgentLocalTools,AgentToolRequirements}.kt` | Expose recipe schemas and gate authoring and each recipe step using the existing tool, capability and Root checks. |
+| `agent/scheduler/ScheduledTaskRunContext.kt`, `data/model/ScheduledTaskModels.kt` | Carry the default-on recipe capability into scheduled runs. Apply GUI filtering to projected tools and preserve the scheduled capability checks for each recipe step. |
+| `ui/screens/prompts/PromptEditorSegments.kt` | Include the same deferred recipe groups and native declarations in the prompt preview. |
 | `agent/{overlay/AgentOverlayText,model/format/AgentTraceFormatter}.kt`, `ui/components/ToolIcons.kt`, `ui/state/AgentToolsCatalogUi.kt` | Show labels, icons, traces and capability metadata for discovery and recipe actions. |
 | `ui/screens/settings/SettingsScreen.kt`, `ui/screens/mcp/McpServersScreen.kt`, `ui/screens/tools/AgentToolsScreen.kt` | Present loading mode and recipe controls in Settings → Tools. Place the MCP exposure switch in MCP Servers and observe tool enablement off Main. |
 | `ui/navigation/AppRoute.kt`, `ui/app/{AgentAppRoot,AgentAppShell}.kt` | Register recipe list and edit destinations and their titles. |
@@ -307,3 +309,19 @@ Paths below are relative to `app/src/test/kotlin/io/github/mangi/eta/`.
 - `data/repository/backup/` · `EtaBackupRepositoryTest.kt`
 - `ui/app/` · `AppThemeAndScreensTest.kt`, `LocaleResourcesTest.kt`
 - `ui/navigation/` · `AppRouteSerializationTest.kt`
+
+## Phase 6 · Personal Assistant
+
+| Files | Hook to verify after rebasing |
+| --- | --- |
+| `data/db/{EtaDatabase,ConversationDao,ProactiveDao}.kt`, `data/repository/PersonalAssistantSessionRepository.kt` | Room v32 preserves ordinary chat rows and adds proactive message metadata, goals and run history. Keep the fixed assistant conversation out of drawer history and preserve its identity when clearing messages. Keep active and attention goals eligible for checks and retain the newest 200 run records. |
+| `data/repository/AgentStateFilesRepository.kt`, `agent/model/AgentPromptBuilder.kt`, `agent/memory/openviking/` | Keep revision-checked Markdown edits and the live schedule separate. Reuse the existing MEMORY.md store. Assistant and proactive prompts use all four local files with remote memory search available and remote persona omitted. Keep ordinary chat persona assembly and frozen-prefix validation compatible. |
+| `agent/proactive/`, `agent/scheduler/`, `AppContainer.kt` | Reconcile feed and goal alarms after startup and system time changes. Personal Assistant routines share the proactive execution limit. Commit delivered turns and the conversation checkpoint together before publishing updates or notifying the user. |
+| `agent/approval/`, `agent/runtime/AgentRuntimeRunExecutor.kt`, `agent/runtime/ipc/` | Resolve approvals before dispatch, including wrapped calls. Preserve cancellation, FIFO ordering, redacted previews, and single-use confirmation for SOUL.md writes. Proactive runs omit conversation grants. Keep the global approval overlay and notification handoff synchronized with runtime state. |
+| `data/datastore/SettingsDataStore.kt`, `data/repository/RuntimeConfigRepository.kt` | Store proactive settings and the four independent model and reasoning bindings. Resolve task overrides, role bindings and the primary fallback against enabled models. |
+| `ui/app/`, `ui/screens/assistant/`, `ui/components/chat/`, `app/src/main/res/values*/strings.xml` | Keep the Personal Assistant drawer entry between Skills and Scheduled Tasks. Register hub routes, chat cards and approval overlay with native Miuix components, and keep the English, Simplified Chinese and Traditional Chinese resources aligned. |
+
+Exercise OpenViking persona isolation and reads, goal scoping and retry, blank
+routine suppression, approval withdrawal and grant eligibility, Room migration,
+notification links, and the assistant routes, screens and locale resources in
+the Windows test gate.

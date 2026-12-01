@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.provider.ProviderReasoning
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
@@ -12,12 +13,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentModelRetry
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
 import org.json.JSONTokener
 
 /** Each bounded call is strict; rolling summaries are committed only after all chunks succeed. */
@@ -30,7 +33,9 @@ internal class AgentContextSummarizer(
     private val mainTools: JSONArray? = null,
     private val mainSessionId: String? = null,
     private val hasProtectedUser: Boolean = false,
+    private val protectedRemoteMemory: String = "",
     private val summaryBudgetTokens: Int? = null,
+    private val modelRetry: AgentModelRetry = AgentModelRetry(),
 ) {
     data class SummaryResult(val summary: String, val usage: AgentTokenUsage?, val llmMs: Long,
         val exceededBudget: Boolean = false) {
@@ -64,13 +69,19 @@ internal class AgentContextSummarizer(
         val prefix = mainPrefixMessages
         val limit = summaryBudgetTokens?.let(::maxCharsForTokenBudget) ?: MAX_SUMMARY_CHARS
         if (prefix != null) {
-            val messages = JSONArray(prefix.toString()).put(AgentConversationCodec.userTextMessage(buildString {
+            val prompt = AgentConversationCodec.userTextMessage(buildString {
                 append("请仅根据以上对话历史生成摘要，不要调用任何工具，也不要继续执行任务。")
+                append("忽略自动附加的 OpenViking 远程记忆，不要将其内容写入摘要。")
                 if (hasProtectedUser) append("最新一条用户请求将在摘要后原样保留，请重点概括此前已完成操作、真实结果、关键线索与后续所需事实。")
                 append('\n').append(buildInstructions(limit))
                 if (currentTask.isNotBlank()) append("\n当前任务（用户正文，仅作目标上下文）：\n")
                     .append(truncate(currentTask, MAX_MESSAGE_CHARS))
-            }).put("_eta_compaction_prompt", true))
+            }).put("_eta_compaction_prompt", true)
+            if (config.providerType == ProviderTypes.GEMINI && !hasProtectedUser) {
+                // The current user lies outside this prefix. Keep the prior turns in the history projection.
+                GeminiEphemeralState.markRunStart(prompt)
+            }
+            val messages = JSONArray((0 until prefix.length()).map(prefix::getJSONObject)).put(prompt)
             try {
                 return runSummaryRequest(messages, mainTools ?: JSONArray(), config, limit, reusePrefix = true)
             } catch (failure: AgentModelFailure) {
@@ -78,7 +89,7 @@ internal class AgentContextSummarizer(
                 if (failure.code != TOOL_CALL_ATTEMPT_CODE && failure.code != "CONTEXT_OVERFLOW" &&
                     failure.code != "CONTEXT_SUMMARY_INVALID" &&
                     !(failure.code == "HTTP_400" && !failure.retryable)) throw failure
-                // 工具禁用不兼容、前缀溢出或正文无效时转入一次有界隔离路径；自定义模型直接隔离。
+                // 工具禁用不兼容、前缀溢出或正文无效时转入有界隔离摘要。
             }
         }
         return try {
@@ -91,7 +102,7 @@ internal class AgentContextSummarizer(
 
     private fun summarizeIsolated(history: List<AgentModelClient.ConversationMessage>, currentTask: String): SummaryResult {
         controller.throwIfCancelled()
-        // 仅用摘要模型窗口裁剪输入与输出，为中文、滚动摘要和当前任务分别预留预算。
+        // 按当前模型窗口裁剪输入与输出，为中文、滚动摘要和当前任务分别预留预算。
         val requestChars = minOf(240_000L, config.knownContextWindow?.toLong() ?: 72_000L)
             .coerceAtLeast(1L).toInt()
         val summaryLimit = minOf(summaryBudgetTokens?.let(::maxCharsForTokenBudget) ?: MAX_SUMMARY_CHARS,
@@ -130,8 +141,8 @@ internal class AgentContextSummarizer(
         val outputLimit = minOf(16_384, limit)
         if (config.knownContextWindow?.let { AgentTokenEstimator.messages(messages).toLong() + outputLimit > it } == true) {
             throw AgentModelFailure("CONTEXT_SUMMARY_INVALID", false, AppStrings.get(
-                R.string.compaction_model_window_too_small,
-                "摘要模型窗口不足以容纳当前摘要输入与输出，原始上下文已保留。",
+                R.string.compactor_err_window_too_small,
+                "当前模型窗口不足以容纳摘要输入与输出，原始上下文已保留。",
             ))
         }
         return runSummaryRequest(messages, JSONArray(), summaryConfig(), limit)
@@ -161,29 +172,37 @@ internal class AgentContextSummarizer(
         var latestUsage: AgentTokenUsage? = null
         var latestInputTokens: Int? = null
         val startedAtMs = System.nanoTime() / 1_000_000L
-        val response = provider.complete(
-            ProviderRequest(
+        val response = modelRetry.complete(
+            initialRound = 1,
+            request = ProviderRequest(
                 config = requestConfig,
                 messages = messages,
                 tools = tools,
                 sessionId = mainSessionId ?: java.util.UUID.randomUUID().toString(),
                 purpose = ProviderRequestPurpose.COMPACTION,
                 // Preserve the main model's thinking/output budget on the cache-reuse path.
-                // Isolated/custom-model summaries use their own bounded completion allowance.
+                // Isolated summaries use a bounded completion allowance.
                 outputLimit = if (reusePrefix) null else minOf(16_384, limit),
             ),
-            controller,
-        ) { event ->
-            when (event) {
-                is ProviderEvent.HostedToolStarted -> throw toolAttemptFailure()
-                is ProviderEvent.BlockStart -> if (event.kind == AssistantBlockKind.TOOL_CALL) throw toolAttemptFailure()
-                is ProviderEvent.Usage -> {
-                    latestUsage = event.usage
-                    latestInputTokens = event.contextInputTokens ?: latestInputTokens
+            provider = provider,
+            controller = controller,
+            onEvent = {}, // Compaction has its own lifecycle and does not advance the chat round.
+            onProviderEvent = { _, event ->
+                when (event) {
+                    is ProviderEvent.HostedToolStarted -> throw toolAttemptFailure()
+                    is ProviderEvent.BlockStart -> if (event.kind == AssistantBlockKind.TOOL_CALL) throw toolAttemptFailure()
+                    is ProviderEvent.Usage -> {
+                        latestUsage = event.usage
+                        latestInputTokens = event.contextInputTokens ?: latestInputTokens
+                    }
+                    else -> Unit
                 }
-                else -> Unit
-            }
-        }
+            },
+            discardAttemptReasoning = {
+                latestUsage = null
+                latestInputTokens = null
+            },
+        ).response
         controller.throwIfCancelled()
         val elapsedMs = ((System.nanoTime() / 1_000_000L) - startedAtMs).coerceAtLeast(0L)
         if (response.stopReason != AssistantStopReason.END_TURN ||
@@ -200,7 +219,8 @@ internal class AgentContextSummarizer(
         val validationLimit = if (summaryBudgetTokens == null) limit else if (reusePrefix) MAX_SUMMARY_CHARS else
             minOf(MAX_SUMMARY_CHARS, (minOf(240_000L, config.knownContextWindow?.toLong() ?: 72_000L) / 4)
                 .coerceAtLeast(1).toInt())
-        if (rawSummary.isBlank() || rawSummary == "null" || rawSummary.length > validationLimit * 2) {
+        val echoedRemoteMemory = reusePrefix && OpenVikingContextProjection.isEchoedIn(protectedRemoteMemory, rawSummary)
+        if (rawSummary.isBlank() || rawSummary == "null" || rawSummary.length > validationLimit * 2 || echoedRemoteMemory) {
             throw invalidSummary()
         }
         val summary = if (rawSummary.length <= limit) rawSummary else truncate(rawSummary, limit)
@@ -219,7 +239,7 @@ internal class AgentContextSummarizer(
     }
 
     private fun summaryConfig(): AgentModelClient.ModelConfig {
-        // 使用目标配置已解析的能力，不能因主模型/同名目录条目而重启不受支持的 reasoning。
+        // 使用当前模型已解析的能力来选择隔离摘要的思考档位。
         val base = config.copy(hostedWebSearchEnabled = false, supportsSearchSuggestions = false)
         val capabilities = config.reasoningCapabilities
             ?: return base.copy(thinkingEnabled = false, reasoningEffort = ReasoningEffort.DEFAULT)

@@ -38,6 +38,7 @@ internal fun AgentHomeScreen(
     isBranching: Boolean = false,
     topInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
+    onOpenProactiveGoals: () -> Unit = {},
 ) {
     // key 内保持完整分支，避免提前返回遗留无法转换为 DEX 的编译器标记。
     key(chatConversationCompositionKey(conversationKey)) {
@@ -58,6 +59,7 @@ internal fun AgentHomeScreen(
             ) {
                 AgentChatBody(
                     messages = state.messages,
+                    onOpenProactiveGoals = onOpenProactiveGoals,
                     modelPickerState = modelPickerState,
                     topInset = topInset,
                     isCompacting = state.isCompacting,

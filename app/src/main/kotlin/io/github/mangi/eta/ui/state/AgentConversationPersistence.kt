@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.approval.RuntimeToolApprovals
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.repository.PersonalAssistantSessionRepository
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -73,6 +76,12 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         isPinned: Boolean = false,
     ) = mutex.withLock {
         saved = saved + (id to Content(state, title, updatedAt, isPinned))
+    }
+
+    suspend fun clearPersonalAssistant(context: Context) = mutex.withLock {
+        PersonalAssistantSessionRepository.clear(context)
+        RuntimeToolApprovals.clearConversation(PersonalAssistantSession.CONVERSATION_ID)
+        saved = saved - PersonalAssistantSession.CONVERSATION_ID
     }
 
     suspend fun forgetConversation(id: String) = mutex.withLock {

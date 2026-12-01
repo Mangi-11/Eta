@@ -93,6 +93,7 @@ import java.util.UUID
 internal fun ScheduledTaskEditorScreen(
     taskId: String? = null,
     presetId: String? = null,
+    personalAssistant: Boolean = false,
     onSaved: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -123,7 +124,8 @@ internal fun ScheduledTaskEditorScreen(
     val cronExpressionState = remember { TextFieldState("0 9 * * 1-5") }
     var deliveryMode by remember { mutableStateOf(preset?.deliveryMode ?: ScheduledTaskDeliveryMode.ALWAYS) }
     var showRunningNotification by remember { mutableStateOf(false) }
-    var sessionMode by remember { mutableStateOf(preset?.sessionMode ?: ScheduledTaskSessionMode.ISOLATED) }
+    var sessionMode by remember { mutableStateOf(if (personalAssistant) ScheduledTaskSessionMode.PERSONAL_ASSISTANT
+        else preset?.sessionMode ?: ScheduledTaskSessionMode.ISOLATED) }
     var misfirePolicy by remember { mutableStateOf(ScheduledTaskMisfirePolicy.RUN_ONCE_WITHIN_WINDOW) }
     var quietHoursEnabled by remember { mutableStateOf(false) }
     var selectedModelId by remember { mutableStateOf<String?>(null) }
@@ -317,6 +319,7 @@ internal fun ScheduledTaskEditorScreen(
     val sessionOptions = listOf(
         ScheduledTaskSessionMode.ISOLATED to stringResource(R.string.scheduled_session_option_isolated),
         ScheduledTaskSessionMode.DEDICATED to stringResource(R.string.scheduled_session_option_dedicated),
+        ScheduledTaskSessionMode.PERSONAL_ASSISTANT to stringResource(R.string.assistant_routine_delivery),
     )
     val misfireOptions = listOf(
         ScheduledTaskMisfirePolicy.RUN_ONCE_WITHIN_WINDOW to stringResource(R.string.scheduled_misfire_option_catchup),
@@ -682,6 +685,12 @@ internal fun ScheduledTaskEditorScreen(
                         summary = stringResource(R.string.scheduled_cap_mcp_summary),
                         checked = capabilities.mcpTools,
                         onCheckedChange = { capabilities = capabilities.copy(mcpTools = it) },
+                    )
+                    SwitchPreference(
+                        title = stringResource(R.string.scheduled_cap_recipe),
+                        summary = stringResource(R.string.scheduled_cap_recipe_summary),
+                        checked = capabilities.recipeTools,
+                        onCheckedChange = { capabilities = capabilities.copy(recipeTools = it) },
                     )
                     SwitchPreference(
                         title = stringResource(R.string.scheduled_cap_gui_title),

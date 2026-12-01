@@ -1,10 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
-import io.github.mangi.eta.config.Prefs
-import io.github.mangi.eta.data.repository.AgentFeaturePreferences
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
-import android.content.Context
 import android.content.SharedPreferences
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.db.ConversationMetadata
@@ -13,13 +10,6 @@ import io.github.mangi.eta.data.model.enabledModel
 
 /** UI 发送与后台恢复共用的模型、思考档位与本地权限解析边界。 */
 internal object ConversationRuntimeConfigResolver {
-    suspend fun compactionConfig(context: Context): AgentModelClient.ModelConfig? {
-        val selection = AgentFeaturePreferences.selection(context)
-        if (!selection.custom) return null
-        val (provider, model) = ProviderRepository.compactionModel(selection.providerId, selection.modelId) ?: return null
-        return RuntimeConfigRepository.buildRuntimeConfig(provider, model)
-    }
-
     data class Target(val localModelId: String, val config: AgentModelClient.ModelConfig, val toolCall: Boolean?)
     data class Resolved(
         val config: AgentModelClient.ModelConfig,

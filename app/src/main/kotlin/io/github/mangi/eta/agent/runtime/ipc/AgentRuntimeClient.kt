@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
+import io.github.mangi.eta.agent.approval.ApprovalDecision
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
@@ -155,6 +156,25 @@ internal class AgentRuntimeClient(
             lease.close()
         }
     }
+
+    /** 将用户决定发送给持有工具等待队列的 Runtime。 */
+    fun resolveApproval(requestId: String, decision: ApprovalDecision): Boolean =
+        withRuntimeMessenger(false) { messenger ->
+            val latch = CountDownLatch(1)
+            val accepted = AtomicReference(false)
+            val reply = Messenger(object : Handler(Looper.getMainLooper()) {
+                override fun handleMessage(msg: Message) {
+                    if (msg.what != AgentRuntimeWire.MSG_RESOLVE_APPROVAL_RESPONSE) return
+                    accepted.set(msg.data.getBoolean("accepted"))
+                    latch.countDown()
+                }
+            })
+            messenger.send(Message.obtain(null, AgentRuntimeWire.MSG_RESOLVE_APPROVAL).apply {
+                data = AgentRuntimeWire.approvalDecisionBundle(requestId, decision)
+                replyTo = reply
+            })
+            latch.await(3, TimeUnit.SECONDS) && accepted.get()
+        }
 
     fun cancelRun(runId: String) {
         if (runId.isBlank()) return

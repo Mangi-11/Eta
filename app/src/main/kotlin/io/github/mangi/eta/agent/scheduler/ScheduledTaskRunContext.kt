@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.scheduler
 
+import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.data.model.ScheduledTask
 import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
 import io.github.mangi.eta.data.model.ScheduledTaskDeliveryMode
@@ -9,6 +10,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -43,12 +45,26 @@ internal data class ScheduledTaskRunContext(
         .put(KEY_CAP_DEVICE_ACTION, capabilities.deviceActionTools)
         .put(KEY_CAP_TERMINAL, capabilities.terminalTools)
         .put(KEY_CAP_MCP, capabilities.mcpTools)
+        .put(KEY_CAP_RECIPE, capabilities.recipeTools)
         .put(KEY_CAP_GUI, capabilities.guiTools)
         .put(KEY_MEMO, memo.take(ScheduledTask.MAX_MEMO_CHARS))
         .put(KEY_STARTED_AT, startedAt)
         .also { json ->
             scheduledForAt?.let { json.put(KEY_SCHEDULED_FOR_AT, it) }
         }
+
+    fun toolFilter(): ((JSONArray) -> JSONArray)? {
+        if (capabilities.guiTools) return null
+        return { source ->
+            JSONArray().also { filtered ->
+                for (index in 0 until source.length()) {
+                    val tool = source.getJSONObject(index)
+                    val name = tool.optJSONObject("function")?.optString("name").orEmpty()
+                    if (!AgentToolRequirements.requiresGuiControl(name)) filtered.put(tool)
+                }
+            }
+        }
+    }
 
     /** 构建注入模型系统提示的无人值守运行契约与任务小记事本。 */
     fun buildSystemGuidance(zone: ZoneId = ZoneId.systemDefault()): String {
@@ -105,6 +121,7 @@ internal data class ScheduledTaskRunContext(
         private const val KEY_CAP_DEVICE_ACTION = "cap_device_action"
         private const val KEY_CAP_TERMINAL = "cap_terminal"
         private const val KEY_CAP_MCP = "cap_mcp"
+        private const val KEY_CAP_RECIPE = "cap_recipe"
         private const val KEY_CAP_GUI = "cap_gui"
         private const val KEY_MEMO = "memo"
         private const val KEY_SCHEDULED_FOR_AT = "scheduled_for_at"
@@ -132,6 +149,7 @@ internal data class ScheduledTaskRunContext(
                     deviceActionTools = json.optBoolean(KEY_CAP_DEVICE_ACTION, false),
                     terminalTools = json.optBoolean(KEY_CAP_TERMINAL, true),
                     mcpTools = json.optBoolean(KEY_CAP_MCP, true),
+                    recipeTools = json.optBoolean(KEY_CAP_RECIPE, true),
                     guiTools = json.optBoolean(KEY_CAP_GUI, false),
                 ),
                 memo = json.optString(KEY_MEMO),

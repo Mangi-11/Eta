@@ -28,6 +28,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.ToolRecipe
 import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.data.model.ToolRecipeExport
+import io.github.mangi.eta.data.model.ToolRecipeParser
 import io.github.mangi.eta.data.model.ToolRecipeShareFormat
 import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.ui.components.DialogActions
@@ -46,6 +47,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -56,16 +58,18 @@ internal fun ToolRecipeEditScreen(name: String, onBack: () -> Unit) {
         flow {
             val repository = AgentToolRecipeRepository.get(context)
             repository.changes.collect {
-                val record = repository.find(name)?.let { recipe ->
+                val all = repository.all()
+                val record = all.firstOrNull { it.name == name }?.let { recipe ->
                     EditableRecipe(
                         parametersJson = recipe.parameters.toString(2),
                         parameterCount = recipe.parameters.optJSONObject("properties")?.length() ?: 0,
                         stepsJson = ToolRecipeExport.stepsOf(recipe).toString(2),
                         stepCount = recipe.steps.size,
                         description = recipe.description,
+                        group = recipe.group,
                     )
                 }
-                emit(RecipeLoad(record))
+                emit(RecipeLoad(record, all.map(ToolRecipe::group).toSortedSet().toList()))
             }
         }.flowOn(Dispatchers.IO)
     }
@@ -73,6 +77,7 @@ internal fun ToolRecipeEditScreen(name: String, onBack: () -> Unit) {
     val record = load?.recipe
     var draftName by rememberSaveable(name) { mutableStateOf(name) }
     var draftDescription by rememberSaveable(name) { mutableStateOf<String?>(null) }
+    var draftGroup by rememberSaveable(name) { mutableStateOf<String?>(null) }
     LaunchedEffect(record) {
         if (record != null && draftDescription == null) draftDescription = record.description
     }
@@ -142,7 +147,11 @@ internal fun ToolRecipeEditScreen(name: String, onBack: () -> Unit) {
             }
             return@ScaffoldPage
         }
+        val group = draftGroup ?: record.group
+        val validGroup = ToolRecipeParser.normalizeGroup(group) != null
+        val groupOptions = (listOf(ToolRecipeConstants.DEFAULT_GROUP) + load?.groups.orEmpty() + group).distinct()
         item(key = "recipe-details") {
+            val defaultGroupLabel = stringResource(R.string.recipe_group_default)
             Card(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsTextField(
@@ -159,24 +168,40 @@ internal fun ToolRecipeEditScreen(name: String, onBack: () -> Unit) {
                         onChange = { draftDescription = it },
                     )
                 }
+                GlassDropdownPreference(
+                    backdrop = currentGlassOverlayBackdrop(),
+                    title = stringResource(R.string.recipe_group_select),
+                    items = groupOptions.map { it.ifBlank { defaultGroupLabel } },
+                    selectedIndex = groupOptions.indexOf(group),
+                    enabled = !working,
+                    onSelectedIndexChange = { draftGroup = groupOptions[it] },
+                )
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    SettingsTextField(
+                        label = stringResource(R.string.recipe_group_name),
+                        value = group,
+                        inputTransformation = null,
+                        enabled = !working,
+                        onChange = { draftGroup = it },
+                    )
+                    if (!validGroup) Text(stringResource(R.string.recipe_group_invalid), color = MiuixTheme.colorScheme.error)
+                }
                 BasicComponent(
                     title = stringResource(R.string.recipe_model_name),
                     summary = ToolRecipeConstants.TOOL_PREFIX + draftName.trim(),
                 )
                 BasicComponent(
                     title = stringResource(R.string.action_save),
-                    enabled = !working && draftName.isNotBlank() && (draftDescription ?: record.description).isNotBlank(),
+                    enabled = !working && draftName.isNotBlank() && (draftDescription ?: record.description).isNotBlank() && validGroup,
                     onClick = {
                         val targetName = draftName.trim()
                         val description = (draftDescription ?: record.description).trim()
+                        val targetGroup = draftGroup
                         working = true
                         scope.launch {
                             try {
                                 val result = withContext(Dispatchers.IO) {
-                                    val repository = AgentToolRecipeRepository.get(context)
-                                    val latest = repository.find(name)
-                                    if (latest == null) AgentToolRecipeRepository.SaveResult.Failed("RECIPE_NOT_FOUND", "")
-                                    else repository.rename(name, latest.copy(name = targetName, description = description))
+                                    AgentToolRecipeRepository.get(context).edit(name, targetName, description, targetGroup)
                                 }
                                 when (result) {
                                     is AgentToolRecipeRepository.SaveResult.Ok -> {
@@ -244,7 +269,7 @@ internal fun ToolRecipeEditScreen(name: String, onBack: () -> Unit) {
     }
 }
 
-private data class RecipeLoad(val recipe: EditableRecipe?)
+private data class RecipeLoad(val recipe: EditableRecipe?, val groups: List<String>)
 
 private data class EditableRecipe(
     val parametersJson: String,
@@ -252,6 +277,7 @@ private data class EditableRecipe(
     val stepsJson: String,
     val stepCount: Int,
     val description: String,
+    val group: String,
 )
 
 private fun recipeSharePayload(context: Context, name: String): String {

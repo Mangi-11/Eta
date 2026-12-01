@@ -46,7 +46,9 @@ enum class ScheduledTaskSessionMode(val wireValue: String) {
     /** 每次运行生成独立归档，不刷屏主聊天列表；点通知或时间线可随时打开并继续追问。 */
     ISOLATED("isolated"),
     /** 固定归属到该任务的专属会话频道，每次运行按时间续写。 */
-    DEDICATED("dedicated");
+    DEDICATED("dedicated"),
+    /** 将例程结论送入个人助理主会话。 */
+    PERSONAL_ASSISTANT("personal_assistant");
 
     companion object {
         fun fromWireValue(raw: String?): ScheduledTaskSessionMode =
@@ -112,6 +114,7 @@ data class ScheduledTaskCapabilities(
     val terminalTools: Boolean = true,
     val mcpTools: Boolean = true,
     val guiTools: Boolean = false,
+    val recipeTools: Boolean = true,
 )
 
 /** 定时任务单次执行终态或进行中状态。 */

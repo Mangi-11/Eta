@@ -189,13 +189,14 @@ internal fun AgentChatBody(
     isDrawerOpen: Boolean = false,
     topInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
+    onOpenProactiveGoals: () -> Unit = {},
 ) {
     val visibleMessages = remember(messages, messageEdit?.targetMessageId, messageEdit?.preserveFollowingMessages) {
         AgentConversationRevisionReducer.visibleMessagesForEdit(
             messages = messages,
             targetMessageId = messageEdit?.takeUnless { it.preserveFollowingMessages }?.targetMessageId,
         ).filterNot { message ->
-            message is AgentMessageUi && message.content.isBlank()
+            message is AgentMessageUi && message.content.isBlank() && message.proactiveMetaJson == null
         }
     }
     val initialScrollIndex = remember {
@@ -308,6 +309,7 @@ internal fun AgentChatBody(
             onSuggestionClick = onSuggestionClick,
             onRunTraceClick = onRunTraceClick,
             onOpenBrowser = onOpenBrowser,
+            onOpenProactiveGoals = onOpenProactiveGoals,
             currentBrowserMessageId = currentBrowserMessageId,
             hasEarlierMessages = hasEarlierMessages,
             messageStartIndex = messageStartIndex,
@@ -377,6 +379,7 @@ private fun AgentChatScaffold(
     onHistoryViewportChanged: (Boolean) -> Unit,
     topInset: Dp,
     modifier: Modifier = Modifier,
+    onOpenProactiveGoals: () -> Unit = {},
 ) {
     val chatBackdrop = rememberGlassBackdrop()
 
@@ -451,6 +454,7 @@ private fun AgentChatScaffold(
                     onSuggestionClick = onSuggestionClick,
                     onRunTraceClick = onRunTraceClick,
                     onOpenBrowser = onOpenBrowser,
+                    onOpenProactiveGoals = onOpenProactiveGoals,
                     onEditMessage = onEditMessage,
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
@@ -501,6 +505,7 @@ internal fun AgentConversationMessages(
     onLoadEarlierMessages: () -> Unit = {},
     onHistoryViewportChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenProactiveGoals: () -> Unit = {},
 ) {
     // 上一版条目只作复用比对，不参与组合观察。
     val timelineCache = remember { TimelineEntriesCache() }
@@ -599,7 +604,7 @@ internal fun AgentConversationMessages(
         derivedStateOf {
             currentTailMessage?.let { message ->
                 streamingMarkdownStates[message.id]?.let { state ->
-                    state.revealedContent != message.content
+                    state.revealedContent != message.displayContent
                 }
             } == true
         }
@@ -815,6 +820,7 @@ internal fun AgentConversationMessages(
                             val message = entry.message
                             ChatMessageItem(
                                 message = message,
+                                onOpenProactiveGoals = onOpenProactiveGoals,
                                 assistantOverlay = assistantOverlay,
                                 retainedStreamingState = (message as? AgentMessageUi)
                                     ?.let { streamingMarkdownStates[it.id] },
@@ -1005,7 +1011,7 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is UserMessageUi && origin == UserMessageOrigin.BackgroundJob) ||
+        (this is UserMessageUi && origin == UserMessageOrigin.BackgroundJob && !turnOrigin.isProactive) ||
         (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
 
 /**
@@ -1021,7 +1027,7 @@ internal fun resolveFinalResultMessageIds(
     var lastAgentMessageId: String? = null
     messages.forEach { message ->
         when (message) {
-            is UserMessageUi -> if (message.origin == UserMessageOrigin.Human) {
+            is UserMessageUi -> if (message.origin == UserMessageOrigin.Human || message.turnOrigin.isProactive) {
                 lastAgentMessageId?.let(ids::add)
                 lastAgentMessageId = null
             }

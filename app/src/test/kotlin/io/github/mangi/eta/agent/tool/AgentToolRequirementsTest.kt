@@ -18,7 +18,7 @@ class AgentToolRequirementsTest {
         val tools = catalog(root = true)
             .also { CharacterMemoryTools.appendSchemas(it) }
             .also { ImageGenToolCatalog.appendTo(it) }
-            .also { AgentRecipeToolCatalog.appendTo(it, recipesViaCall = false) }
+            .also { AgentRecipeToolCatalog.appendTo(it, recipeGroupsDeferred = false) }
         val executionOnly = setOf("input_text", "replace_text", "clear_text", "paste_text")
         assertEquals(AgentToolRequirements.toolNames - executionOnly, tools.names())
         executionOnly.forEach { name -> assertFalse("$name 仅保留执行兼容，不再向模型暴露", name in tools.names()) }

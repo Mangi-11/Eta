@@ -1,5 +1,10 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.ApprovalRequest
+import io.github.mangi.eta.agent.approval.ToolRiskAssessment
+import io.github.mangi.eta.agent.approval.ToolRiskClass
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Parcel
@@ -35,6 +40,30 @@ import io.github.mangi.eta.agent.runtime.archive.replayProjection
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 36])
 class AgentRuntimeWireTest {
+    @Test
+    fun approvalAndProactiveMetadataRoundTripAcrossBinder() {
+        val request = ApprovalRequest("approval", "run", "chat", "terminal", "删除文件",
+            ToolRiskAssessment(ToolRiskClass.DESTRUCTIVE, "删除"), true, false, 10L, 180_000L)
+        val pending = AgentEvent.ApprovalPending(request)
+        val resolved = AgentEvent.ApprovalResolved(request.id, ApprovalDecision.ALLOW_ONCE)
+        listOf(pending, resolved).forEach {
+            assertEquals(it, AgentRuntimeWire.eventFromBundle(AgentRuntimeWire.eventToBundle(it)))
+            assertNull(it.recoveryProjection())
+        }
+        assertEquals(request.id to ApprovalDecision.DENY, AgentRuntimeWire.approvalDecisionFromBundle(
+            AgentRuntimeWire.approvalDecisionBundle(request.id, ApprovalDecision.DENY),
+        ))
+        val run = AgentRuntimeWire.RunRequest("run", "check", AgentModelClient.ModelConfig(
+            baseUrl = "https://example.invalid", apiKey = "fixture", model = "fixture", systemPrompt = "",
+        ), emptyList(), proactiveOrigin = ProactiveTurnOrigin.GOAL_CHECK, proactiveSourceId = "goal")
+        val decoded = AgentRuntimeWire.runRequestFromBundle(AgentRuntimeWire.toLegacyBundle(run))
+        assertEquals(run.proactiveOrigin, decoded.proactiveOrigin)
+        assertEquals("goal", decoded.proactiveSourceId)
+        val result = AgentRuntimeWire.RunResult("run", true, "done", proactiveMetaJson = """{"feed":[]}""",
+            origin = ProactiveTurnOrigin.FEED.wireValue)
+        assertEquals(result, AgentRuntimeWire.runResultFromBundle(AgentRuntimeWire.toBundle(result)))
+    }
+
     @Test fun supplementEventWireDefaultsToUserAndPreservesBackgroundSource() {
         val old = AgentRuntimeWire.eventToBundle(AgentEvent.UserSupplementReceived(1, "旧补充"))
         old.remove("source")

@@ -1,5 +1,11 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.agent.proactive.ProactiveFenceParser
+import io.github.mangi.eta.agent.proactive.ProactiveTurnPostProcessor
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.agent.approval.ApprovalNotificationManager
+import io.github.mangi.eta.agent.approval.RuntimeToolApprovals
 import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointStore
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -240,6 +246,20 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 AgentRuntimeWire.MSG_CANCEL -> {
                     val runId = msg.data?.let(AgentRuntimeWire::runIdFromBundle).orEmpty()
                     if (runId.isNotBlank()) cancelRun(runId)
+                }
+
+                AgentRuntimeWire.MSG_RESOLVE_APPROVAL -> {
+                    val target = msg.replyTo
+                    AgentRuntimeWire.approvalDecisionFromBundle(msg.data)?.let { (id, decision) ->
+                        dispatchResultIo {
+                            val accepted = RuntimeToolApprovals.get(this@AgentRuntimeService).resolve(id, decision)
+                            runCatching {
+                                target?.send(Message.obtain(null, AgentRuntimeWire.MSG_RESOLVE_APPROVAL_RESPONSE).apply {
+                                    data = Bundle().apply { putBoolean("accepted", accepted) }
+                                })
+                            }
+                        }
+                    }
                 }
 
                 AgentRuntimeWire.MSG_STEER -> {
@@ -595,20 +615,21 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         request: AgentRuntimeWire.RunRequest,
         result: AgentRuntimeWire.RunResult,
         events: List<AgentEvent>,
-    ) {
+    ): AgentRuntimeWire.RunResult {
         // outbox 是终态与在途 checkpoint 之间的提交点；失败时保留 checkpoint 供下次恢复。
-        persistCompletedRun(request, result)
-        runCatching { persistArchivedRun(request, result, events) }
+        val committed = persistCompletedRun(request, result)
+        runCatching { persistArchivedRun(request, committed, events) }
             .onFailure { throwable ->
                 AndroidAgentLogger.error(
                     "Agent runtime archive persistence failed: type=${throwable.safeLogType()}"
                 )
             }
-        runCatching { AgentJobWakePolicy.saveCompletedTurn(this, request, result) }
+        runCatching { AgentJobWakePolicy.saveCompletedTurn(this, request, committed) }
             .onFailure { AndroidAgentLogger.warn("Background continuation save failed: type=${it.safeLogType()}") }
         val payload = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
             ?.let { AgentUiHandoffPayload.from(it.payload) }
         if (payload?.origin == AgentUiHandoffPayload.ORIGIN_JOB_WAKEUP) publishRun(request, started = false)
+        return committed
     }
 
     private fun postTerminalOverlay(
@@ -816,16 +837,23 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     private fun persistCompletedRun(
         request: AgentRuntimeWire.RunRequest,
         result: AgentRuntimeWire.RunResult
-    ) {
-        val handoff = request.handoff ?: return
-        AgentRuntimeResultStore.add(
-            this,
-            AgentRuntimeWire.CompletedRun(
-                handoff = handoff,
-                result = result,
-                createdAt = System.currentTimeMillis()
-            )
-        )
+    ): AgentRuntimeWire.RunResult {
+        if (request.proactiveOrigin?.isProactive == true) return result
+        val handoff = request.handoff ?: return result
+        val completed = AgentRuntimeWire.CompletedRun(handoff, result, System.currentTimeMillis())
+        val userAssistantTurn = result.ok && result.operation == AgentRuntimeWire.OP_CHAT &&
+            result.origin == ProactiveTurnOrigin.HUMAN.wireValue &&
+            handoff.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE &&
+            AgentUiHandoffPayload.from(handoff.payload).conversationId == PersonalAssistantSession.CONVERSATION_ID
+        if (!userAssistantTurn) {
+            AgentRuntimeResultStore.add(this, completed)
+            return result
+        }
+        return AgentRuntimeResultStore.addPrepared(this, completed) { candidate ->
+            val cards = ProactiveTurnPostProcessor.process(this, candidate.runId, candidate.content, ProactiveTurnOrigin.HUMAN)
+            candidate.copy(content = ProactiveFenceParser.stripFences(candidate.content),
+                proactiveMetaJson = ProactiveTurnPostProcessor.encode(cards))
+        }
     }
 
     private fun persistArchivedRun(
@@ -833,6 +861,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         result: AgentRuntimeWire.RunResult,
         events: List<AgentEvent>
     ) {
+        if (request.proactiveOrigin?.isProactive == true) return
         val handoff = request.handoff ?: return
         AgentExternalArchivePayload.from(handoff.payload) ?: return
         val userImagePreviews = if (
@@ -1043,6 +1072,10 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun handleEtaUiVisibilityChanged() {
+        RuntimeToolApprovals.get(this).pending.value?.let { request ->
+            if (MainActivity.isInForeground) ApprovalNotificationManager.dismiss(this, request.id)
+            else ApprovalNotificationManager.show(this, request)
+        }
         if (destroyed) return
         val run = displayedRun ?: return
         val suppress = AgentOverlayVisibilityPolicy.shouldSuppressOverlayInEtaUi(
@@ -1155,6 +1188,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean {
+        if (request.proactiveOrigin?.isProactive == true && request.handoff == null) return true
         val handoff = request.handoff ?: return false
         if (handoff.source != AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE) return false
         val scheduled = AgentExternalArchivePayload.from(handoff.payload)

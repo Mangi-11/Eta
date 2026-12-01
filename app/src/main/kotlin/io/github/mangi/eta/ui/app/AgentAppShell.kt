@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import top.yukonga.miuix.kmp.icon.glass.SettingsFill
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -109,6 +110,7 @@ internal fun AgentAppShell(
     onConversationDelete: (ConversationSummaryUi) -> Unit,
     onOpenTools: () -> Unit,
     onOpenSkills: () -> Unit,
+    onOpenPersonalAssistant: () -> Unit = {},
     onOpenScheduledTasks: () -> Unit = {},
     onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
@@ -116,6 +118,7 @@ internal fun AgentAppShell(
     onOpenModelProviders: () -> Unit,
     modifier: Modifier = Modifier,
     homeTitle: String? = null,
+    onOpenPersonalAssistantHub: (() -> Unit)? = null,
     homeCharacter: RoleplayChatUi? = null,
     homeModelPickerState: AgentModelPickerUiState? = null,
     isHomeStreaming: Boolean = false,
@@ -146,6 +149,7 @@ internal fun AgentAppShell(
                         onOpenTerminal = onOpenTerminal,
                         onOpenBrowser = onOpenBrowser,
                         homeTitle = homeTitle,
+                        onOpenPersonalAssistantHub = onOpenPersonalAssistantHub,
                         homeCharacter = homeCharacter,
                         homeModelPickerState = homeModelPickerState,
                         isHomeStreaming = isHomeStreaming,
@@ -190,6 +194,7 @@ internal fun AgentAppShell(
                 onOpenModelProviders = onOpenModelProviders,
                 onOpenTools = onOpenTools,
                 onOpenSkills = onOpenSkills,
+                onOpenPersonalAssistant = onOpenPersonalAssistant,
                 onOpenScheduledTasks = onOpenScheduledTasks,
                 onOpenCharacters = onOpenCharacters,
                 onOpenPermissions = onOpenPermissions,
@@ -226,6 +231,7 @@ private fun AgentTopBar(
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     homeTitle: String?,
+    onOpenPersonalAssistantHub: (() -> Unit)?,
     homeCharacter: RoleplayChatUi?,
     homeModelPickerState: AgentModelPickerUiState?,
     isHomeStreaming: Boolean,
@@ -241,6 +247,7 @@ private fun AgentTopBar(
             onNewConversation = onNewConversation,
             onOpenTerminal = onOpenTerminal,
             onOpenBrowser = onOpenBrowser,
+            onOpenPersonalAssistantHub = onOpenPersonalAssistantHub,
         ) {
             AgentTopBarChatHeader(
                 conversationTitle = homeTitle,
@@ -272,6 +279,7 @@ private fun HomeTopBar(
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenPersonalAssistantHub: (() -> Unit)?,
     centerContent: @Composable () -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -334,12 +342,20 @@ private fun HomeTopBar(
             ) {
                 centerContent()
             }
+            if (onOpenPersonalAssistantHub != null) {
+                GlassIconButton(onClick = onOpenPersonalAssistantHub, backdrop = buttonBackdrop) {
+                    Icon(imageVector = MiuixIcons.Glass.SettingsFill, modifier = Modifier.size(26.dp),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        contentDescription = stringResource(R.string.route_personal_assistant_hub))
+                }
+            }
             TopBarOverflowMenu(
                 backdrop = buttonBackdrop,
                 isCurrentRoute = isCurrentRoute,
                 onNewConversation = onNewConversation,
                 onOpenTerminal = onOpenTerminal,
                 onOpenBrowser = onOpenBrowser,
+                onOpenPersonalAssistantHub = onOpenPersonalAssistantHub,
             )
         }
     }
@@ -352,6 +368,7 @@ private fun TopBarOverflowMenu(
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenPersonalAssistantHub: (() -> Unit)?,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     LaunchedEffect(isCurrentRoute) {
@@ -429,6 +446,13 @@ private fun TopBarOverflowMenu(
                         onOpenBrowser()
                     },
                 )
+                if (onOpenPersonalAssistantHub != null) {
+                    GlassPopupItem(
+                        text = stringResource(R.string.route_personal_assistant_hub),
+                        icon = MiuixIcons.Glass.SettingsFill,
+                        onClick = { showMenu = false; onOpenPersonalAssistantHub() },
+                    )
+                }
                 if (hasSpeechPlayback) {
                     GlassPopupItem(
                         text = autoReadText,
@@ -469,6 +493,14 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.ImageGenSettings -> stringResource(R.string.image_gen_settings_title)
     is AppRoute.ImageGenGallery -> stringResource(R.string.image_gen_gallery_title)
     is AppRoute.Skills -> stringResource(R.string.route_skills)
+    is AppRoute.PersonalAssistantHub -> stringResource(R.string.route_personal_assistant_hub)
+    is AppRoute.AssistantStateFiles -> stringResource(R.string.route_assistant_state_files)
+    is AppRoute.AssistantStateFileEditor -> stringResource(R.string.route_assistant_state_file_editor)
+    is AppRoute.ProactiveGoals -> stringResource(R.string.route_proactive_goals)
+    is AppRoute.ProactiveGoalEditor -> stringResource(R.string.route_proactive_goal_editor)
+    is AppRoute.ProactiveRoutinesAndFeed -> stringResource(R.string.route_proactive_routines_feed)
+    is AppRoute.ApprovalGateSettings -> stringResource(R.string.route_approval_gate_settings)
+    is AppRoute.ProactiveModelRouting -> stringResource(R.string.route_proactive_model_routing)
     is AppRoute.ScheduledTasks -> stringResource(R.string.route_scheduled_tasks)
     is AppRoute.ScheduledTaskDetail -> stringResource(R.string.route_scheduled_task_detail)
     is AppRoute.ScheduledTaskEditor -> stringResource(
@@ -493,7 +525,6 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.DataBackup -> stringResource(R.string.data_backup_title)
     is AppRoute.Memory -> stringResource(R.string.route_memory)
     is AppRoute.OpenVikingSettings -> stringResource(R.string.openviking_settings_title)
-    is AppRoute.CompactionModelSettings -> stringResource(R.string.compaction_model_title)
     is AppRoute.LinuxEnvironment -> stringResource(R.string.route_linux_environment)
     is AppRoute.Workspace -> stringResource(R.string.capability_workspace)
     is AppRoute.SharedFolders -> stringResource(R.string.route_shared_folders)

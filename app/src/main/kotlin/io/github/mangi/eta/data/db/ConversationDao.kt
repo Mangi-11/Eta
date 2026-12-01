@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import io.github.mangi.eta.data.model.PersonalAssistantSession
 
 @Dao
 internal interface ConversationDao : ChunkedTextDao {
@@ -14,7 +15,7 @@ internal interface ConversationDao : ChunkedTextDao {
     suspend fun conversationCount(id: String): Int
 
     @Query(
-        "SELECT * FROM conversation_messages WHERE conversation_id = :conversationId AND type = 'user' " +
+        "SELECT * FROM conversation_messages WHERE conversation_id = :conversationId AND type = 'user' AND origin = 'human' " +
             "ORDER BY sort_index DESC LIMIT 1",
     )
     suspend fun latestHumanMessageRow(conversationId: String): ConversationMessageEntity?
@@ -24,7 +25,7 @@ internal interface ConversationDao : ChunkedTextDao {
         latestHumanMessageRow(conversationId)?.let { restoreMessage(it) }
 
     @Query(
-        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, c.is_pinned, " +
+        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, c.is_pinned, c.kind, " +
             "(c.roleplay_json != '') AS has_roleplay, " +
             "m.id AS message_id, m.type AS message_type, m.tool_name, " +
             "COALESCE((SELECT substr(content, 1, 256) FROM agent_text_chunks " +
@@ -32,9 +33,14 @@ internal interface ConversationDao : ChunkedTextDao {
             "AND chunk_index = 0), substr(m.content, 1, 256)) AS message_preview " +
             "FROM conversations c LEFT JOIN conversation_messages m ON m.conversation_id = c.id " +
             "AND m.sort_index = (SELECT MAX(sort_index) FROM conversation_messages WHERE conversation_id = c.id) " +
+            "WHERE :includePersonalAssistant OR c.kind != 'personal_assistant' " +
             "ORDER BY c.updated_at DESC, c.id ASC"
     )
-    suspend fun conversationIndex(): List<ConversationIndexRow>
+    suspend fun conversationIndex(includePersonalAssistant: Boolean = false): List<ConversationIndexRow>
+
+    @Query("SELECT * FROM conversation_messages WHERE conversation_id = :id AND sort_index >= :start " +
+        "AND origin IN ('routine', 'feed', 'goal_check') ORDER BY sort_index")
+    suspend fun proactiveDeliveryRows(id: String, start: Int): List<ConversationMessageEntity>
 
     @Query("SELECT id, title, created_at, updated_at, is_pinned FROM conversations")
     suspend fun conversationIdentities(): List<ConversationIdentity>
@@ -44,7 +50,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, kind " +
             "FROM conversations WHERE id = :conversationId"
     )
     suspend fun conversationMetadataRow(conversationId: String): ConversationMetadata?
@@ -55,7 +61,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, kind " +
             "FROM conversations ORDER BY updated_at DESC"
     )
     suspend fun conversationMetadataRows(): List<ConversationMetadata>
@@ -65,7 +71,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, kind " +
             "FROM conversations ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun conversationMetadataPage(limit: Int, offset: Int): List<ConversationMetadata>
@@ -309,10 +315,25 @@ internal interface ConversationDao : ChunkedTextDao {
             storeText("conversation_context_checkpoints", conversationId, "runtime", state)))
     }
 
-    @Query("DELETE FROM conversations")
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun ensureConversationRow(conversation: ConversationEntity)
+
+    @Query("UPDATE conversations SET kind = 'personal_assistant' WHERE id = :id AND kind != 'personal_assistant'")
+    suspend fun markAssistantConversation(id: String)
+
+    @Query("UPDATE conversations SET updated_at = MAX(updated_at, :now) WHERE id = :id")
+    suspend fun touchConversation(id: String, now: Long)
+
+    @Query("DELETE FROM conversation_context_checkpoints WHERE conversation_id = :id")
+    suspend fun deleteContextCheckpoint(id: String)
+
+    @Query("UPDATE conversations SET applied_runtime_run_ids_json = '[]', revisions_json = '', history_json = '[]' WHERE id = :id")
+    suspend fun resetAssistantConversationMetadata(id: String)
+
+    @Query("DELETE FROM conversations WHERE id != '" + PersonalAssistantSession.CONVERSATION_ID + "'")
     suspend fun deleteConversations()
 
-    @Query("DELETE FROM conversations WHERE id = :conversationId")
+    @Query("DELETE FROM conversations WHERE id = :conversationId AND id != '" + PersonalAssistantSession.CONVERSATION_ID + "'")
     suspend fun deleteConversation(conversationId: String)
 
     @Query("DELETE FROM conversation_messages")

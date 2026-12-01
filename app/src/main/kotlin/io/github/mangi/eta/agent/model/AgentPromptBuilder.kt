@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.data.repository.AssistantStatePrompt
 import io.github.mangi.eta.agent.prompt.PromptCustomization
 import io.github.mangi.eta.agent.prompt.SystemPromptDefault
 import io.github.mangi.eta.agent.prompt.SystemPromptSegment
@@ -34,6 +35,7 @@ internal object AgentPromptBuilder {
         openVikingTools: Set<String> = emptySet(),
         openVikingPrompt: OpenVikingOpening.SystemPrompt = OpenVikingOpening.SystemPrompt(),
         customization: PromptCustomization = PromptCustomization(),
+        assistantState: AssistantStatePrompt = AssistantStatePrompt(),
     ): JSONArray {
         val messages = buildSystemMessages(
             config,
@@ -47,6 +49,7 @@ internal object AgentPromptBuilder {
             openVikingTools,
             openVikingPrompt,
             customization = customization,
+            assistantState = assistantState,
         )
         history.forEach { item ->
             runCatching { AgentConversationCodec.toJsonObject(item) }.getOrNull()?.let(messages::put)
@@ -73,13 +76,14 @@ internal object AgentPromptBuilder {
         openVikingPrompt: OpenVikingOpening.SystemPrompt = OpenVikingOpening.SystemPrompt(),
         deferredToolIndex: String? = null,
         customization: PromptCustomization = PromptCustomization(),
+        assistantState: AssistantStatePrompt = AssistantStatePrompt(),
     ): JSONArray = buildLocalSystemMessages(
         config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
-        extraSystemContext, openVikingEnabled, deferredToolIndex, customization,
+        extraSystemContext, openVikingEnabled, deferredToolIndex, customization, assistantState.independentPersona,
     ).also { messages ->
-        if (openVikingEnabled && roleplayContext == null) {
-            appendOpenVikingSystemMessages(messages, openVikingTools, openVikingPrompt, customization)
-        }
+        if (roleplayContext == null) appendStateAndRemoteMemory(
+            messages, assistantState, openVikingEnabled, openVikingTools, openVikingPrompt, customization,
+        )
     }
 
     fun buildLocalSystemMessages(
@@ -93,13 +97,15 @@ internal object AgentPromptBuilder {
         openVikingEnabled: Boolean,
         deferredToolIndex: String?,
         customization: PromptCustomization,
+        independentState: Boolean = false,
     ): JSONArray {
         val roleplay = roleplayContext != null
         val prefix = snapshotPrompt(config, skillContext, memoryContext, rootAvailable, executionContext,
             deferredToolIndex, OpenVikingOpening.SystemPrompt())
-        val defaults = editableSegments(config, memoryContext.enabled, rootAvailable, roleplay,
-            false, emptySet(), prefix)
-            .filterNot { openVikingEnabled && !roleplay && it.segment in setOf(MEMORY, MEMORY_SNAPSHOT) }
+        // 冻结前缀只包含本地基础段，状态文件由每轮后缀统一追加。
+        val defaults = buildLocalSegmentDefaults(
+            config, memoryContext.enabled, rootAvailable, roleplay, openVikingEnabled && !roleplay, prefix,
+        ).filterNot { independentState && it.segment == MEMORY_SNAPSHOT }
         val messages = JSONArray()
         val full = customization.overrideFor(FULL)
         when {
@@ -133,7 +139,7 @@ internal object AgentPromptBuilder {
                 append(WEB)
                 append(SUBAGENT)
                 roleplayContext?.personaMessage()?.let(messages::put)
-                content[MEMORY]?.let { messages.put(systemMessage("$it\n${prefix.memorySnapshot}")) }
+                content[MEMORY]?.let { messages.put(systemMessage(if (independentState) it else "$it\n${prefix.memorySnapshot}")) }
                 content[SKILLS_CATALOG]?.let { messages.put(systemMessage("$it\n\n$skillGuidance")) }
             }
         }
@@ -142,6 +148,30 @@ internal object AgentPromptBuilder {
             defaults.firstOrNull { it.segment == DEFERRED_TOOLS }?.let { messages.appendSegment(it, customization) }
         }
         return messages
+    }
+
+    /** 助理会话独立装配本地文件，仍保留远程记忆规则。 */
+    fun appendStateAndRemoteMemory(
+        messages: JSONArray, state: AssistantStatePrompt, openVikingEnabled: Boolean, tools: Set<String>,
+        remote: OpenVikingOpening.SystemPrompt, customization: PromptCustomization,
+    ) {
+        val prompt = if (state.independentPersona) OpenVikingOpening.SystemPrompt() else remote
+        appendAssistantState(messages, state, openVikingEnabled && hasRemoteSoul(prompt, customization), customization)
+        if (openVikingEnabled) appendOpenVikingSystemMessages(messages, tools, prompt, customization)
+    }
+
+    private fun hasRemoteSoul(prompt: OpenVikingOpening.SystemPrompt, customization: PromptCustomization): Boolean =
+        prompt.soul.isNotBlank() && customization.overrideFor(OPENVIKING_SOUL)?.isBlank() != true
+
+    fun appendAssistantState(
+        messages: JSONArray,
+        state: AssistantStatePrompt,
+        remoteSoulPresent: Boolean,
+        customization: PromptCustomization,
+    ) {
+        stateSegments(state, remoteSoulPresent).forEach {
+            messages.appendSegment(it, if (state.independentPersona) PromptCustomization() else customization)
+        }
     }
 
     fun appendOpenVikingSystemMessages(
@@ -169,6 +199,7 @@ internal object AgentPromptBuilder {
         val memorySnapshot: String,
         val deferredToolIndex: String?,
         val openVikingPrompt: OpenVikingOpening.SystemPrompt,
+        val assistantState: AssistantStatePrompt = AssistantStatePrompt(),
     )
 
     fun snapshotPrompt(
@@ -179,12 +210,14 @@ internal object AgentPromptBuilder {
         executionContext: TerminalExecutionContext?,
         deferredToolIndex: String?,
         openVikingPrompt: OpenVikingOpening.SystemPrompt,
+        assistantState: AssistantStatePrompt = AssistantStatePrompt(),
     ): PromptInputs = PromptInputs(
         terminalExecutionDescription = executionContext?.takeIf { config.terminalTools }?.description(rootAvailable),
         skillCatalogSummary = skillCatalog(skillContext).removeSuffix("\n"),
         memorySnapshot = if (memoryContext.enabled) memorySnapshot(memoryContext) else "",
         deferredToolIndex = deferredToolIndex,
         openVikingPrompt = openVikingPrompt,
+        assistantState = assistantState,
     )
 
     fun editableSegments(
@@ -195,17 +228,23 @@ internal object AgentPromptBuilder {
         openVikingEnabled: Boolean,
         openVikingToolNames: Set<String>,
         prefix: PromptInputs,
-    ): List<SystemPromptDefault> = buildSegmentDefaults(
-        config, memoryEnabled, rootAvailable, roleplay, openVikingEnabled, openVikingToolNames, prefix,
-    )
+    ): List<SystemPromptDefault> = buildList {
+        val state = prefix.assistantState
+        addAll(buildLocalSegmentDefaults(config, memoryEnabled, rootAvailable, roleplay, openVikingEnabled, prefix)
+            .filterNot { state.independentPersona && !roleplay && it.segment == MEMORY_SNAPSHOT })
+        if (!roleplay) {
+            val remote = if (state.independentPersona) OpenVikingOpening.SystemPrompt() else prefix.openVikingPrompt
+            addAll(stateSegments(state, openVikingEnabled && remote.soul.isNotBlank()))
+            if (openVikingEnabled) addAll(openVikingSegments(openVikingToolNames, remote))
+        }
+    }
 
-    private fun buildSegmentDefaults(
+    private fun buildLocalSegmentDefaults(
         config: AgentModelClient.ModelConfig,
         memoryEnabled: Boolean,
         rootAvailable: Boolean,
         roleplay: Boolean,
         openVikingEnabled: Boolean,
-        openVikingToolNames: Set<String>,
         prefix: PromptInputs,
     ): List<SystemPromptDefault> = buildList {
         fun addSegment(segment: SystemPromptSegment, text: String) {
@@ -234,7 +273,19 @@ internal object AgentPromptBuilder {
             addSegment(SKILLS, skillGuidance)
         }
         prefix.deferredToolIndex?.takeIf(String::isNotBlank)?.let { addSegment(DEFERRED_TOOLS, it) }
-        if (openVikingEnabled && !roleplay) addAll(openVikingSegments(openVikingToolNames, prefix.openVikingPrompt))
+    }
+
+    private fun stateSegments(state: AssistantStatePrompt, remoteSoulPresent: Boolean): List<SystemPromptDefault> = buildList {
+        if (!remoteSoulPresent) state.soul?.takeIf { state.independentPersona || it.isNotBlank() }?.let {
+            add(SystemPromptDefault(STATE_SOUL, "SOUL.md · 助理人格\n$it"))
+        }
+        state.user?.takeIf { state.independentPersona || it.isNotBlank() }?.let {
+            add(SystemPromptDefault(STATE_USER, "USER.md · 用户资料与偏好\n$it"))
+        }
+        state.memory?.let { add(SystemPromptDefault(MEMORY_SNAPSHOT, "MEMORY.md · 本地记忆\n$it")) }
+        state.heartbeat?.takeIf { state.independentPersona || it.isNotBlank() }?.let {
+            add(SystemPromptDefault(STATE_HEARTBEAT, "HEARTBEAT.md · 助理唤醒规则\n$it"))
+        }
     }
 
     private fun openVikingSegments(
@@ -283,6 +334,11 @@ internal object AgentPromptBuilder {
                 "角色正文使用合法的 GitHub Flavored Markdown；剧情段落和对白排版遵循角色风格与用户要求；"
             }) +
             "表格的表头、分隔行和每个数据行必须各自独占一行，表格前后留空行；不要为了显得结构化而滥用格式。"
+
+    internal const val approvalPolicy =
+        "高风险工具可能暂停等待用户审批。遇到 APPROVAL_DENIED、APPROVAL_TIMEOUT 或 HANDOFF_CANCELLED，明确说明结果，禁止重试或换工具绕过。" +
+            "不得索要、存储或输入密码、验证码或支付凭据。遇到登录、验证码、CAPTCHA 或付款确认界面，调用 present_to_user 并说明接管理由。" +
+            "收到 HANDOFF_COMPLETED 后重新观察现场，继续剩余工作，避免重复用户已完成的动作。"
 
     private const val guiScreenRules =
         "用户消息已附助理唤醒时的截图或应用内容时，优先据此理解当前应用和画面并回答，不要重复获取同一上下文；" +

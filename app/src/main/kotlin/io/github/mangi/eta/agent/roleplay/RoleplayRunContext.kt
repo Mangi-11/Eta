@@ -26,7 +26,9 @@ internal data class RoleplayRunContext(
         .put(PERSONA_MARKER, true).put("content", personaPrompt("", ""))
 
     /** 世界书与深度提示只投影到当前请求，不写入 transcript 或覆盖历史。 */
-    fun projectMessages(source: JSONArray): JSONArray {
+    fun projectMessages(source: JSONArray, prefixEnd: Int? = null): JSONArray {
+        // Resolve the persona and prompt positions against the full chat even when sending a compaction prefix.
+        val end = prefixEnd ?: source.length()
         val conversationText = (0 until source.length()).mapNotNull { index ->
             source.optJSONObject(index)?.takeIf(::isDialogue)
                 ?.let(::dialogueText)
@@ -37,7 +39,7 @@ internal data class RoleplayRunContext(
             inputTokenBudget = contextWindow ?: AgentMemoryContextBuilder.DEFAULT_CONTEXT_WINDOW,
             estimateTokens = { CharacterWorldbook.estimateEntryTokens(expand(it)) },
         )
-        val projected = (0 until source.length()).map { index ->
+        val projected = (0 until end).map { index ->
             val message = source.getJSONObject(index)
             if (message is EditableSystemMessage) {
                 return@map EditableSystemMessage(message.segment, message.overridden, message.getString("content"))
@@ -50,18 +52,20 @@ internal data class RoleplayRunContext(
             }
         }.toMutableList()
         card.depthPrompt?.takeIf { it.prompt.isNotBlank() }?.let { depth ->
-            val dialogueIndices = projected.indices.filter { isDialogue(projected[it]) }
-            val index = if (depth.depth <= 0) projected.size else {
-                dialogueIndices.getOrNull((dialogueIndices.size - depth.depth).coerceAtLeast(0)) ?: projected.size
+            val dialogueIndices = (0 until source.length()).filter { isDialogue(source.getJSONObject(it)) }
+            val index = if (depth.depth <= 0) source.length() else {
+                dialogueIndices.getOrNull((dialogueIndices.size - depth.depth).coerceAtLeast(0)) ?: source.length()
             }
-            projected.add(index, JSONObject().put("role", depth.role.takeIf { it in setOf("user", "assistant", "system") } ?: "system")
-                .put("content", expand(depth.prompt)))
+            val role = depth.role.takeIf { it in setOf("user", "assistant", "system") } ?: "system"
+            if (prefixEnd == null || index < end || role == "system") {
+                projected.add(minOf(index, end), JSONObject().put("role", role).put("content", expand(depth.prompt)))
+            }
         }
         if (card.postHistoryInstructions.isNotBlank()) {
             projected += JSONObject().put("role", "system").put("content",
                 "以下是角色补充设定，只约束人物表达，不改变真实工具权限与执行事实：\n" + expand(card.postHistoryInstructions))
         }
-        return JSONArray(projected)
+        return JSONArray(if (prefixEnd == null) projected else projected.filterNot { it.optBoolean("_eta_observation") })
     }
 
     private fun expand(text: String): String = CharacterMacros.expand(

@@ -8,6 +8,7 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import java.io.EOFException
 import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -97,8 +98,8 @@ class AgentContextRecoveryTest {
     }
 
     @Test
-    fun automaticCompactionUsesObservedBaselinePlusEstimatedDeltaAtNinetyPercent() {
-        for (input in listOf(null, 300_000, 809_000, 810_000)) {
+    fun automaticCompactionUsesObservedBaselinePlusEstimatedDeltaAtEightyPercent() {
+        for (input in listOf(null, 300_000, 719_000, 720_000)) {
             var summaries = 0
             val events = mutableListOf<AgentEvent>()
             val result = AgentModelClient.complete(config, "继续",
@@ -113,11 +114,11 @@ class AgentContextRecoveryTest {
                         response("完成")
                     }
                 })
-            assertEquals(if (input == 810_000) 1 else 0, summaries)
+            assertEquals(if (input == 720_000) 1 else 0, summaries)
             assertEquals("完成", result.content)
             val completed = events.filterIsInstance<AgentEvent.ContextCompaction>().lastOrNull()
-            if (input == 810_000) {
-                assertTrue(completed!!.tokensBefore!! >= 810_000)
+            if (input == 720_000) {
+                assertTrue(completed!!.tokensBefore!! >= 720_000)
                 assertNull(completed.tokensAfter)
             } else assertNull(completed)
         }
@@ -159,7 +160,7 @@ class AgentContextRecoveryTest {
             summaries++
             response("历史已完成。")
         }, AgentRunController(), {}, {})
-        session.observeInputTokens(810_000)
+        session.observeInputTokens(720_000)
         session.compact()
         session.compact()
         assertEquals(1, summaries)
@@ -167,21 +168,102 @@ class AgentContextRecoveryTest {
     }
 
     @Test
-    fun summaryFailureDoesNotSplitOrRetryAndKeepsOriginalHistory() {
-        for (code in listOf("CONTEXT_OVERFLOW", "MODEL_TIMEOUT")) {
+    fun exhaustedAndNonRetryableSummaryFailuresKeepOriginalHistory() {
+        for ((code, retryDelays) in listOf(
+            "CONTEXT_OVERFLOW" to emptyList(),
+            "MODEL_TIMEOUT" to listOf(2_000L, 4_000L, 8_000L),
+        )) {
             val messages = messages()
             val original = messages.toString()
             var requests = 0
+            val delays = mutableListOf<Long>()
             val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
                 requests++
                 throw AgentModelFailure(code, true, "fixture")
-            }, AgentRunController(), {}, { fail("失败摘要不能提交") })
+            }, AgentRunController(), {}, { fail("失败摘要不能提交") },
+                modelRetry = AgentModelRetry { _, delay -> delays += delay })
             val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
             assertEquals(code, failure.code)
-            assertEquals(1, requests)
+            assertEquals(retryDelays.size + 1, requests)
+            assertEquals(retryDelays, delays)
             assertEquals(original, messages.toString())
             assertNull(session.snapshot())
         }
+    }
+
+    @Test
+    fun midTurnCompactionRetriesEofAndIncompleteStreamWithTheLastSentTools() {
+        val calls = listOf(AgentModelClient.ToolCall("read", "fixture", "{}"))
+        val firstTools = JSONArray().put(JSONObject().put("type", "function")
+            .put("function", JSONObject().put("name", "fixture")))
+        val nextTools = JSONArray(firstTools.toString()).put(JSONObject().put("type", "function")
+            .put("function", JSONObject().put("name", "next")))
+        val events = mutableListOf<AgentEvent>()
+        val delays = mutableListOf<Long>()
+        var chatRequests = 0
+        var summaryRequests = 0
+        var toolExecutions = 0
+        var firstSummary: ProviderRequest? = null
+        val loop = AgentLoop(
+            config, messages(), firstTools, provider { request, emit ->
+                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                    assertEquals(firstTools.toString(), request.tools.toString())
+                    assertTrue(request.messages.getJSONObject(request.messages.length() - 1).optBoolean("_eta_compaction_prompt"))
+                    if (firstSummary == null) firstSummary = request else assertSame(firstSummary, request)
+                    when (++summaryRequests) {
+                        1 -> {
+                            emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 700_000, cachedTokens = 699_999)))
+                            throw EOFException("fixture")
+                        }
+                        2 -> throw AgentModelFailure.incompleteStream("fixture")
+                        else -> {
+                            emit(ProviderEvent.Usage(AgentTokenUsage(outputTokens = 3)))
+                            response("历史摘要")
+                        }
+                    }
+                } else if (++chatRequests == 1) {
+                    assertEquals(firstTools.toString(), request.tools.toString())
+                    emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 721_000)))
+                    ProviderResponse(AgentConversationCodec.assistantHistoryMessage(JSONObject().put("content", ""), calls)
+                        .put("finish_reason", "tool_calls"))
+                } else {
+                    assertEquals(nextTools.toString(), request.tools.toString())
+                    response("完成")
+                }
+            }, AgentModelClient.ToolExecutor {
+                toolExecutions++
+                AgentModelClient.ToolResult("读取结果")
+            }, AgentRunController(), AgentTraceFormatter(), events::add,
+            toolsForRound = { if (chatRequests == 0) firstTools else nextTools },
+            modelRetry = AgentModelRetry { _, delay -> delays += delay }, systemCount = 1,
+        )
+        assertEquals("完成", loop.run().content)
+        assertEquals(listOf(2_000L, 4_000L), delays)
+        assertEquals(2, chatRequests)
+        assertEquals(3, summaryRequests)
+        assertEquals(1, toolExecutions)
+        val usage = events.filterIsInstance<AgentEvent.ContextCompaction>()
+            .single { it.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED }.usage!!
+        assertNull(usage.inputTokens)
+        assertNull(usage.cachedTokens)
+        assertEquals(3, usage.outputTokens)
+    }
+
+    @Test
+    fun cancellingDuringSummaryRetryDelayKeepsTheOriginalContext() {
+        val messages = messages()
+        val original = messages.toString()
+        val controller = AgentRunController()
+        var requests = 0
+        val session = AgentContextSession(config, messages, 1, "retry-cancel", provider { _, _ ->
+            requests++
+            throw EOFException("fixture")
+        }, controller, {}, { fail("cancelled summary must not persist") },
+            modelRetry = AgentModelRetry { activeController, _ -> activeController.cancel() })
+        assertThrows(AgentRunCancelledException::class.java) { session.compact(force = true, emergency = true) }
+        assertEquals(1, requests)
+        assertEquals(original, messages.toString())
+        assertNull(session.snapshot())
     }
 
     @Test
@@ -287,7 +369,7 @@ class AgentContextRecoveryTest {
         )
         assertEquals("完成", loop.run().content)
         assertEquals(2, requests)
-        assertTrue(loop.contextSnapshot()!!.lastContextTokens!! < 810_000)
+        assertTrue(loop.contextSnapshot()!!.lastContextTokens!! < 720_000)
     }
 
     @Test

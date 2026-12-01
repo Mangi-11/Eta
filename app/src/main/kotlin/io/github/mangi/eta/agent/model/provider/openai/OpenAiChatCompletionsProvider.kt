@@ -89,14 +89,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 remove(if (modern) "max_tokens" else "max_completion_tokens")
                 put(field, limit.coerceIn(1, 16_384))
             }
-            if (request.purpose == ProviderRequestPurpose.COMPACTION) {
-                if (optJSONArray("tools")?.length()?.let { it > 0 } == true) {
-                    put("tool_choice", "none")
-                } else {
-                    remove("tools")
-                    remove("tool_choice")
-                }
-            } else if (!request.purpose.allowsTools) {
+            if (!request.purpose.allowsTools && request.purpose != ProviderRequestPurpose.COMPACTION) {
                 remove("tools")
                 remove("tool_choice")
             }
@@ -144,39 +137,22 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             baseUrl = config.baseUrl,
             providerType = config.providerType,
         )
-        if (purpose == ProviderRequestPurpose.COMPACTION) {
-            return JSONObject().also { request ->
-                mergeExtraBody(request, config.extraBodyJson)
-                RequestBodyMerge.mergeCustomBody(request, config.customBody)
-                COMPACTION_FORBIDDEN_FIELDS.forEach(request::remove)
-                request.put("model", config.model)
-                request.put("stream", true)
-                request.put("messages", OpenAiRequestMessages.forChatCompletions(messages))
-                if (tools.length() > 0) {
-                    request.put("tools", tools)
-                    request.put("tool_choice", "none")
-                } else {
-                    request.remove("tools")
-                    request.remove("tool_choice")
-                }
-                if (sourceType != ProviderSourceTypes.OPENROUTER) {
-                    request.put("stream_options", JSONObject().put("include_usage", true))
-                }
-                ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
-            }
-        }
+        val compaction = purpose == ProviderRequestPurpose.COMPACTION
+        val blockedFields = if (compaction) COMPACTION_FORBIDDEN_FIELDS else emptySet()
         return JSONObject()
             .put("model", config.model)
             .put("stream", true)
             .put("messages", OpenAiRequestMessages.forChatCompletions(messages))
-            .put("tools", tools)
-            .put("tool_choice", "auto")
             .also { request ->
+                if (!compaction || tools.length() > 0) {
+                    request.put("tools", tools)
+                    request.put("tool_choice", if (compaction) "none" else "auto")
+                }
                 if (sourceType != ProviderSourceTypes.OPENROUTER) {
                     request.put("stream_options", JSONObject().put("include_usage", true))
                 }
-                mergeExtraBody(request, config.extraBodyJson)
-                RequestBodyMerge.mergeCustomBody(request, config.customBody)
+                mergeExtraBody(request, config.extraBodyJson, blockedFields)
+                RequestBodyMerge.mergeCustomBody(request, config.customBody.filterNot { it.key in blockedFields })
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
             }
     }
@@ -415,11 +391,11 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         }
     }
 
-    private fun mergeExtraBody(request: JSONObject, extraBodyJson: String) {
+    private fun mergeExtraBody(request: JSONObject, extraBodyJson: String, blockedFields: Set<String>) {
         if (extraBodyJson.isBlank()) return
         val extraBody = JSONObject(extraBodyJson)
         extraBody.keys().forEach { key ->
-            request.put(key, extraBody.get(key))
+            if (key !in blockedFields) request.put(key, extraBody.get(key))
         }
     }
 

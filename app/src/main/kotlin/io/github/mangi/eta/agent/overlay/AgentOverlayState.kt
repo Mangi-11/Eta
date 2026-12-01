@@ -54,6 +54,8 @@ internal fun AgentOverlayState.applyEvent(event: AgentEvent): AgentOverlayState 
 }
 
 private fun AgentOverlayState.projectEvent(event: AgentEvent): AgentOverlayState = when (event) {
+    is AgentEvent.ApprovalPending -> copy(detailText = event.request.assessment.handoffHint ?: event.request.argumentsPreview)
+    is AgentEvent.ApprovalResolved -> copy(detailText = "")
     is AgentEvent.GuiControlChanged -> when (event.status) {
         GuiControlStatus.UserPaused -> copy(phase = AgentOverlayPhase.PAUSED, status = AgentOverlayStatus.Paused)
         GuiControlStatus.Acquired -> copy(phase = AgentOverlayPhase.RUNNING, status = AgentOverlayStatus.Continuing)

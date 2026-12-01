@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.model.catalog.AgentStateToolCatalog
+import io.github.mangi.eta.agent.approval.ToolRiskAssessment
 import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.data.model.ToolRecipeStep
 import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
@@ -88,9 +90,12 @@ internal class AgentLocalTools(
         runBlocking { AgentMemoryRepository.isEnabled() }
     },
     private val memoryWritable: Boolean = true,
-    private val recipesViaCall: Boolean = false,
+    private val soulWriteApproved: (String) -> Boolean = { false },
+    private val approveRecipeStep: (String, ToolRiskAssessment) -> AgentModelClient.ToolResult? = { _, _ -> null },
+    private val recipeGroupsDeferred: Boolean = false,
     private val recipeToolsEnabled: () -> Boolean = { Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS) },
     private val openVikingAllowed: Boolean = true,
+    private val readOnlyOpenViking: Boolean = false,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val screenObservationProvider: (
         (AgentScreenObservationContract.Options) -> RootShellDeviceController.Observation
@@ -142,13 +147,13 @@ internal class AgentLocalTools(
         runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(context) } },
     )
     private val recipeStore by lazy { AgentToolRecipeRepository.get(context) }
-    private val selfAuthorTools by lazy { AgentSelfAuthorTools(recipeStore, rootAvailable, recipesViaCall) }
+    private val selfAuthorTools by lazy { AgentSelfAuthorTools(recipeStore, rootAvailable, recipeGroupsDeferred) }
     private val recipeExecutor by lazy {
-        AgentToolRecipeExecutor(context, rootCommandExecutor, recipeStore, rootAvailable, ::recipeStepAllowed)
+        AgentToolRecipeExecutor(context, rootCommandExecutor, recipeStore, rootAvailable, ::recipeStepAllowed, approveRecipeStep)
     }
 
-    fun recipeSchemas(rootAvailable: Boolean): JSONArray =
-        JSONArray(recipeStore.schemas(rootAvailable))
+    fun recipeSnapshot(rootAvailable: Boolean): RecipeRunSnapshot =
+        RecipeRunSnapshot.load(recipeStore, rootAvailable)
 
     private fun recipeStepAllowed(step: ToolRecipeStep): Boolean = when (step) {
         is ToolRecipeStep.HttpRequest -> browserToolsEnabled() && isToolEnabled("fetch_url")
@@ -228,7 +233,7 @@ internal class AgentLocalTools(
         isClosed = closed::get,
     )
 
-    private val remoteTools = OpenVikingTools(context) { openVikingAllowed && memoryWritable }
+    private val remoteTools = OpenVikingTools(context) { openVikingAllowed && (memoryWritable || readOnlyOpenViking) }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -242,6 +247,17 @@ internal class AgentLocalTools(
         skillTools.close()
         guiControl?.close()
     }
+
+    /** 读缓存的同一观察快照，为审批补充实际控件标记。 */
+    fun approvalTarget(call: AgentModelClient.ToolCall): String? =
+        when (call.name) {
+            "browser_use" -> if (browserToolsEnabled()) browserSessionRef.value.approvalTarget(
+                context, JSONObject(call.argumentsJson), browserRunId, ::checkCancellation,
+            ) else null
+            "tap_element", "long_press_element", "type_text", "input_text", "replace_text", "press_key" ->
+                runCatching { guiTools.approvalTarget(JSONObject(call.argumentsJson)) }.getOrNull()
+            else -> null
+        }
 
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
         if (closed.get()) throw AgentRunCancelledException()
@@ -380,6 +396,10 @@ internal class AgentLocalTools(
                     },
                 )
                 in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
+                in AgentStateToolCatalog.names -> AgentModelClient.ToolResult(
+                    content = AssistantStateTools.execute(toolCall.name, args, memoryWritable, soulWriteApproved(toolCall.id)),
+                    sensitive = true,
+                )
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
                 in AgentOpenVikingToolCatalog.names -> remoteTools.execute(toolCall)
@@ -470,7 +490,9 @@ internal class AgentLocalTools(
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
         if (toolName in AgentOpenVikingToolCatalog.names) {
-            if (openVikingAllowed && memoryWritable) {
+            val allowed = openVikingAllowed &&
+                if (readOnlyOpenViking) toolName in AgentOpenVikingToolCatalog.reads else memoryWritable
+            if (allowed) {
                 return if (memoryToolsEnabled()) null else AgentModelClient.ToolResult(
                     errorResult("MEMORY_DISABLED", "Memory is disabled"),
                     sensitive = true,
@@ -625,8 +647,8 @@ internal class AgentLocalTools(
     private fun textResult(content: String): AgentModelClient.ToolResult =
         AgentModelClient.ToolResult(content)
 
-    private companion object {
-        val DEVICE_DIRECT_TOOL_NAMES = AgentPhoneToolCatalog.direct + setOf(
+    internal companion object {
+        private val DEVICE_DIRECT_TOOL_NAMES = AgentPhoneToolCatalog.direct + setOf(
             "set_alarm",
             "set_timer",
             "device_status",
@@ -637,7 +659,7 @@ internal class AgentLocalTools(
             "media_control",
             "set_volume",
         )
-        val DEVICE_SENSITIVE_READ_TOOL_NAMES = PersonalSearchTools.names + AgentPhoneToolCatalog.reads + setOf(
+        private val DEVICE_SENSITIVE_READ_TOOL_NAMES = PersonalSearchTools.names + AgentPhoneToolCatalog.reads + setOf(
             "search_notes", "search_system_memories",
             "get_setting",
             "wifi_credentials",
@@ -671,14 +693,14 @@ internal class AgentLocalTools(
             "search_qq_chat_images",
             "search_wechat_chat_images",
         )
-        val DEVICE_SENSITIVE_ACTION_TOOL_NAMES = AgentPhoneToolCatalog.writes + setOf(
+        internal val DEVICE_SENSITIVE_ACTION_TOOL_NAMES = AgentPhoneToolCatalog.writes + setOf(
             "set_setting",
             "set_device_state",
             "app_state_control",
         )
-        val DEVICE_TOOL_NAMES =
+        private val DEVICE_TOOL_NAMES =
             DEVICE_DIRECT_TOOL_NAMES + DEVICE_SENSITIVE_READ_TOOL_NAMES +
                 DEVICE_SENSITIVE_ACTION_TOOL_NAMES
-        val MEMORY_TOOL_NAMES = setOf("memory_get", "memory_write")
+        private val MEMORY_TOOL_NAMES = setOf("memory_get", "memory_write")
     }
 }

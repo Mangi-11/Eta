@@ -21,6 +21,7 @@ internal data class PromptCustomization(
 
     val active: Boolean get() = enabled && segmentOverrides.isNotEmpty()
 
+    /** 状态文件仍按文件是否存在及当前会话类型决定是否装配。 */
     fun overrideFor(segment: SystemPromptSegment): String? =
         if (enabled) segmentOverrides[segment.id] else null
 

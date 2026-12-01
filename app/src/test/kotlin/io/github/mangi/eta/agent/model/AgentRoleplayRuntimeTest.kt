@@ -140,7 +140,13 @@ class AgentRoleplayRuntimeTest {
         val toolCallIndex = (0 until first.length()).first { first.getJSONObject(it).has("tool_calls") }
         assertEquals("tool", first.getJSONObject(toolCallIndex + 1).getString("role"))
         source.put(AgentConversationCodec.userTextMessage("我们去钟楼"))
-        assertTrue(context.projectMessages(source).toString().contains("塔顶住着信使"))
+        val chat = context.projectMessages(source)
+        val prefix = context.projectMessages(source, prefixEnd = 4)
+        assertTrue(prefix.toString().contains("塔顶住着信使"))
+        assertEquals(4, prefix.length())
+        for (index in 0 until prefix.length()) {
+            assertEquals(chat.getJSONObject(index).toString(), prefix.getJSONObject(index).toString())
+        }
     }
 
     @Test

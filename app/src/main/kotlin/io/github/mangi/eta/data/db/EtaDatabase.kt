@@ -33,8 +33,10 @@ import androidx.room.migration.Migration
         OpenVikingInjectionEntity::class,
         OpenVikingCacheEntity::class,
         OpenVikingSyncStateEntity::class,
+        ProactiveGoalEntity::class,
+        ProactiveRunEntity::class,
     ],
-    version = 31,
+    version = 32,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -46,6 +48,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
     abstract fun openVikingDao(): OpenVikingDao
+    abstract fun proactiveDao(): ProactiveDao
 
     companion object {
         @Volatile
@@ -84,6 +87,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_28_29,
                         MIGRATION_29_30,
                         MIGRATION_30_31,
+                        MIGRATION_31_32,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -245,6 +249,42 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 "UPDATE provider_models SET context_window = 131072 WHERE is_built_in = 1 " +
                     "AND id IN ('builtin-deepseek-flash', 'builtin-deepseek-v4-pro', 'builtin-bailian-deepseek-v4-1-flash') " +
                     "AND context_window IN (1048576, 1000000)"
+            )
+        }
+
+        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
+            fun addColumn(table: String, column: String, definition: String) {
+                val exists = database.query("PRAGMA table_info($table)").use { cursor ->
+                    val name = cursor.getColumnIndexOrThrow("name")
+                    generateSequence { if (cursor.moveToNext()) cursor.getString(name) else null }
+                        .any { it == column }
+                }
+                if (!exists) database.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
+            }
+            addColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'chat'")
+            addColumn("conversation_messages", "origin", "TEXT NOT NULL DEFAULT 'human'")
+            addColumn("conversation_messages", "origin_label", "TEXT")
+            addColumn("conversation_messages", "proactive_meta_json", "TEXT")
+            addColumn("runtime_results", "origin", "TEXT NOT NULL DEFAULT 'human'")
+            addColumn("runtime_results", "proactive_meta_json", "TEXT")
+            database.execSQL(
+                """CREATE TABLE IF NOT EXISTS proactive_goals (
+                    id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, why TEXT NOT NULL,
+                    category TEXT NOT NULL, status TEXT NOT NULL, progress INTEGER NOT NULL,
+                    steps_json TEXT NOT NULL, check_every_hours INTEGER NOT NULL,
+                    check_hour INTEGER NOT NULL, check_minute INTEGER NOT NULL, due_date TEXT,
+                    last_note TEXT, last_checked_at INTEGER, next_check_at INTEGER, model_id TEXT,
+                    reasoning_effort TEXT, enabled INTEGER NOT NULL, created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )""",
+            )
+            database.execSQL(
+                """CREATE TABLE IF NOT EXISTS proactive_runs (
+                    id TEXT NOT NULL PRIMARY KEY, origin TEXT NOT NULL, source_id TEXT,
+                    label TEXT NOT NULL, model_label TEXT NOT NULL, status TEXT NOT NULL,
+                    summary TEXT NOT NULL, merged_message_id TEXT, started_at INTEGER NOT NULL,
+                    finished_at INTEGER
+                )""",
             )
         }
 

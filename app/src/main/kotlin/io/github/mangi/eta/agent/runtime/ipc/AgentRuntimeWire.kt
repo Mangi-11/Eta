@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.ApprovalRequest
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 
@@ -105,6 +108,20 @@ internal object AgentRuntimeWire {
 
     /** service -> client：返回 steering 是否已被当前活跃 run 接纳及分配的补充序号。 */
     const val MSG_STEER_RESPONSE = 19
+    const val MSG_RESOLVE_APPROVAL = 20
+    const val MSG_RESOLVE_APPROVAL_RESPONSE = 21
+
+    fun approvalDecisionBundle(id: String, decision: ApprovalDecision): Bundle = Bundle().apply {
+        putString("approval_id", id)
+        putString("approval_decision", decision.name)
+    }
+
+    fun approvalDecisionFromBundle(bundle: Bundle): Pair<String, ApprovalDecision>? {
+        val id = bundle.getString("approval_id")?.takeIf(String::isNotBlank) ?: return null
+        val decision = ApprovalDecision.entries.firstOrNull { it.name == bundle.getString("approval_decision") }
+            ?: return null
+        return id to decision
+    }
 
     private const val MODULE_PACKAGE = "io.github.mangi.eta"
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
@@ -194,6 +211,8 @@ internal object AgentRuntimeWire {
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
         val assistantScreenContext: String = "",
+        val proactiveOrigin: ProactiveTurnOrigin? = null,
+        val proactiveSourceId: String? = null,
     ) {
         // 旧入口沿用会话 handoff；无持久会话的入口以首个 run 为会话起点。
         val effectiveModelSessionId: String
@@ -270,6 +289,8 @@ internal object AgentRuntimeWire {
         val transcript: List<AgentModelClient.ConversationMessage> = emptyList(),
         val contextSnapshot: AgentContextSnapshot? = null,
         val contextSnapshotRef: String = "",
+        val proactiveMetaJson: String? = null,
+        val origin: String = ProactiveTurnOrigin.HUMAN.wireValue,
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
     )
@@ -340,6 +361,8 @@ internal object AgentRuntimeWire {
         AgentWireText.put(this, KEY_PROMPT, request.prompt, payloadDirectory)
         putString(KEY_ASSISTANT_SCREEN_CONTEXT, request.assistantScreenContext)
         putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
+        request.proactiveOrigin?.let { putString("proactive_origin", it.wireValue) }
+        request.proactiveSourceId?.let { putString("proactive_source_id", it) }
         putString(KEY_PROVIDER_ID, request.config.providerId)
         putString(KEY_PROVIDER_NAME, request.config.providerName)
         putString(KEY_PROVIDER_TYPE, request.config.providerType)
@@ -478,6 +501,9 @@ internal object AgentRuntimeWire {
                 require(it.isNotBlank() && it.length <= 256) { "Invalid rewrite target" }
             },
             modelSessionId = bundle.getString(KEY_MODEL_SESSION_ID).orEmpty(),
+            proactiveOrigin = bundle.getString("proactive_origin")?.let(ProactiveTurnOrigin::fromWireValue)
+                ?.takeIf { it.isProactive },
+            proactiveSourceId = bundle.getString("proactive_source_id")?.take(256),
             config = AgentModelClient.ModelConfig(
                 providerId = bundle.getString(KEY_PROVIDER_ID).orEmpty(),
                 providerName = bundle.getString(KEY_PROVIDER_NAME).orEmpty(),
@@ -586,6 +612,8 @@ internal object AgentRuntimeWire {
     private fun RunResult.toBundle(compactForDrain: Boolean, payloadDirectory: File? = null): Bundle = Bundle().apply {
         if (!compactForDrain) AgentWireText.put(this, "complete_result_json", json.encodeToString(this@toBundle), payloadDirectory)
         putString("operation", operation)
+        putString("origin", origin)
+        proactiveMetaJson?.takeIf { it.length <= 20_000 }?.let { putString("proactive_meta_json", it) }
         rewriteTargetMessageId?.let { putString("rewrite_target_message_id", it) }
         if (compactForDrain && runId.isNotBlank()) {
             putString("context_snapshot_ref", runId)
@@ -621,6 +649,8 @@ internal object AgentRuntimeWire {
         AgentWireText.read(bundle, "complete_result_json")?.let { json.decodeFromString<RunResult>(it) } ?: RunResult(
             contextSnapshot = AgentContextSnapshot.decode(bundle.getString("context_snapshot")),
             contextSnapshotRef = bundle.getString("context_snapshot_ref").orEmpty(),
+            proactiveMetaJson = bundle.getString("proactive_meta_json"),
+            origin = ProactiveTurnOrigin.fromWireValue(bundle.getString("origin")).wireValue,
             operation = bundle.getString("operation") ?: OP_CHAT,
             rewriteTargetMessageId = bundle.getString("rewrite_target_message_id"),
             runId = bundle.getString(KEY_RUN_ID).orEmpty(),
@@ -737,6 +767,14 @@ internal object AgentRuntimeWire {
     /** 将 [AgentEvent] 打包为可跨进程传递的 [Bundle]。 */
     fun eventToBundle(event: AgentEvent): Bundle = Bundle().apply {
         when (event) {
+            is AgentEvent.ApprovalPending -> {
+                putString(KEY_TYPE, "approval_pending")
+                putString("approval_request", json.encodeToString(event.request))
+            }
+            is AgentEvent.ApprovalResolved -> {
+                putString(KEY_TYPE, "approval_resolved")
+                putAll(approvalDecisionBundle(event.requestId, event.decision))
+            }
             is AgentEvent.GuiControlChanged -> {
                 putString(KEY_TYPE, "gui_control_changed")
                 putString("status", event.status.wireValue)
@@ -933,6 +971,12 @@ internal object AgentRuntimeWire {
 
     /** 将 [Bundle] 还原为 [AgentEvent]，无法识别时返回 null。 */
     fun eventFromBundle(bundle: Bundle): AgentEvent? = when (bundle.getString(KEY_TYPE)) {
+        "approval_pending" -> bundle.getString("approval_request")?.let {
+            runCatching { AgentEvent.ApprovalPending(json.decodeFromString<ApprovalRequest>(it)) }.getOrNull()
+        }
+        "approval_resolved" -> approvalDecisionFromBundle(bundle)?.let { (id, decision) ->
+            AgentEvent.ApprovalResolved(id, decision)
+        }
         "gui_control_changed" -> GuiControlStatus.fromWireValue(bundle.getString("status").orEmpty())
             ?.let { AgentEvent.GuiControlChanged(it) }
         "run_started" -> AgentEvent.RunStarted(

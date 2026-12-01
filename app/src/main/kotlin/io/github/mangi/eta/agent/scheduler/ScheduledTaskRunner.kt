@@ -1,5 +1,15 @@
 package io.github.mangi.eta.agent.scheduler
 
+import io.github.mangi.eta.agent.proactive.ProactiveRunner
+import io.github.mangi.eta.agent.proactive.ProactivePromptBuilder
+import io.github.mangi.eta.agent.proactive.ProactiveScheduleCalculator
+import io.github.mangi.eta.data.db.ProactiveRunEntity
+import io.github.mangi.eta.data.model.ProactiveRunStatus
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.data.repository.ProactiveRunRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.PowerManager
@@ -83,8 +93,16 @@ internal object ScheduledTaskRunner {
         val appContext = context.applicationContext
         val nowMs = System.currentTimeMillis()
         val dueTasks = ScheduledTaskRepository.dueTasks(nowMs, appContext)
+        val assistantSettings = RuntimeConfigRepository.proactiveSettings()
         for (task in dueTasks) {
             val scheduledFor = task.nextRunAt ?: nowMs
+            if (task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT &&
+                assistantSettings.enabled && ProactiveScheduleCalculator.isQuiet(nowMs, assistantSettings)
+            ) {
+                ScheduledTaskRepository.deferNextRun(task.id, scheduledFor,
+                    ProactiveScheduleCalculator.deferQuiet(nowMs, assistantSettings), appContext)
+                continue
+            }
             val decision = ScheduledTaskScheduleCalculator.evaluateMisfire(
                 task = task,
                 scheduledForAt = scheduledFor,
@@ -128,6 +146,9 @@ internal object ScheduledTaskRunner {
         val appContext = context.applicationContext
         val task = ScheduledTaskRepository.getTask(taskId, appContext)
             ?: return ManualTriggerResult.NotFound
+        if (task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT &&
+            !RuntimeConfigRepository.proactiveSettings().enabled
+        ) return ManualTriggerResult.AssistantDisabled
         if (isTaskRunning(taskId)) {
             return ManualTriggerResult.AlreadyRunning
         }
@@ -145,6 +166,7 @@ internal object ScheduledTaskRunner {
         data object Started : ManualTriggerResult
         data object AlreadyRunning : ManualTriggerResult
         data object NotFound : ManualTriggerResult
+        data object AssistantDisabled : ManualTriggerResult
     }
 
     private suspend fun launchExecution(
@@ -154,6 +176,11 @@ internal object ScheduledTaskRunner {
         scheduledForAt: Long?,
         advanceSchedule: Boolean,
     ): Boolean {
+        val assistantRoutine = task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT
+        if (assistantRoutine && !RuntimeConfigRepository.proactiveSettings().enabled) {
+            recordSkippedAndAdvance(context, task, triggerSource, scheduledForAt, "主动助理已关闭", advanceSchedule)
+            return false
+        }
         val startedAt = System.currentTimeMillis()
         val runId = "sched-${UUID.randomUUID()}"
 
@@ -192,8 +219,8 @@ internal object ScheduledTaskRunner {
         // 跳过 AgentExecutionService，仅持有有界 WakeLock 与绑定服务，实现运行时 0 通知静默执行。
         val leaseId = "scheduled:$runId"
         val executionJobHolder = arrayOfNulls<ActiveExecution>(1)
-        val allowBoundFallback = RootAccess.isGranted
-        val needForegroundLease = task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
+        val allowBoundFallback = !assistantRoutine && RootAccess.isGranted
+        val needForegroundLease = assistantRoutine || task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
         if (needForegroundLease) {
             val fgsAcquired = AgentExecutionService.acquire(
                 context = context,
@@ -203,12 +230,15 @@ internal object ScheduledTaskRunner {
                 cancelRunningTask(context, task.id)
             }
             if (!fgsAcquired && !allowBoundFallback) {
+                if (assistantRoutine) recordAssistantRun(context, task, runId, startedAt, ProactiveRunStatus.FAILED,
+                    context.getString(R.string.scheduled_skip_fgs_denied))
                 recordSkippedAndAdvance(
                     context = context,
                     task = task,
                     triggerSource = triggerSource,
                     scheduledForAt = scheduledForAt,
                     reason = context.getString(R.string.scheduled_skip_fgs_denied),
+                    advanceSchedule = advanceSchedule,
                 )
                 return false
             }
@@ -220,7 +250,7 @@ internal object ScheduledTaskRunner {
         ) * 1000L
         val wakeLock = acquireBoundedWakeLock(context, timeoutMs + 30_000L)
 
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val execution = executionJobHolder[0]
             try {
                 executeInternal(
@@ -235,6 +265,16 @@ internal object ScheduledTaskRunner {
                     execution = execution,
                 )
             } catch (cancelled: CancellationException) {
+                if (assistantRoutine) withContext(NonCancellable) {
+                    if (ProactiveRunRepository.get(runId, context) == null) {
+                        recordAssistantRun(context, task, runId, startedAt, ProactiveRunStatus.CANCELLED, "运行已取消")
+                    }
+                    val now = System.currentTimeMillis()
+                    ScheduledTaskRepository.recordRunFinished(ScheduledTaskRun(
+                        runId, task.id, triggerSource, scheduledForAt, startedAt, now,
+                        ScheduledTaskRunStatus.CANCELLED, "运行已取消",
+                    ), advanceSchedule, nowMs = now, context = context)
+                }
                 throw cancelled
             } catch (failure: Throwable) {
                 AndroidAgentLogger.warn("Scheduled task execution crashed: type=${failure.safeLogType()}")
@@ -267,7 +307,7 @@ internal object ScheduledTaskRunner {
                 }
             } finally {
                 ScheduledTaskRunReportRegistry.clear(runId)
-                activeByTaskId.remove(task.id)
+                if (execution != null) activeByTaskId.remove(task.id, execution)
                 publishActiveTasks()
                 if (needForegroundLease) AgentExecutionService.release(leaseId)
                 releaseWakeLockSafely(wakeLock)
@@ -283,6 +323,14 @@ internal object ScheduledTaskRunner {
             return false
         }
         publishActiveTasks()
+        job.invokeOnCompletion {
+            if (activeByTaskId.remove(task.id, active)) {
+                publishActiveTasks()
+                if (needForegroundLease) AgentExecutionService.release(leaseId)
+                releaseWakeLockSafely(wakeLock)
+            }
+        }
+        job.start()
         return true
     }
 
@@ -297,15 +345,17 @@ internal object ScheduledTaskRunner {
         timeoutMs: Long,
         execution: ActiveExecution?,
     ) {
+        val assistantRoutine = task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT
         val archiveKey = when (task.sessionMode) {
             ScheduledTaskSessionMode.DEDICATED ->
                 task.dedicatedConversationKey?.takeIf { it.isNotBlank() } ?: "task-${task.id}"
-            ScheduledTaskSessionMode.ISOLATED -> runId
+            ScheduledTaskSessionMode.ISOLATED, ScheduledTaskSessionMode.PERSONAL_ASSISTANT -> runId
         }
         val baseModelConfig = resolveTaskModelConfig(task)
         if (baseModelConfig == null) {
             val finishedAt = System.currentTimeMillis()
             val message = context.getString(R.string.scheduled_error_no_model_configured)
+            if (assistantRoutine) recordAssistantRun(context, task, runId, startedAt, ProactiveRunStatus.FAILED, message)
             val failedRun = ScheduledTaskRun(
                 id = runId,
                 taskId = task.id,
@@ -346,7 +396,7 @@ internal object ScheduledTaskRunner {
                 scheduledForAt = scheduledForAt,
                 startedAt = startedAt,
                 status = ScheduledTaskRunStatus.RUNNING,
-                archiveConversationKey = archiveKey,
+                archiveConversationKey = archiveKey.takeUnless { assistantRoutine },
                 modelLabel = modelLabel,
             ),
             context = context,
@@ -375,7 +425,8 @@ internal object ScheduledTaskRunner {
         )
         val request = AgentRuntimeWire.RunRequest(
             runId = runId,
-            prompt = task.prompt,
+            prompt = if (assistantRoutine) ProactivePromptBuilder.trigger(ProactiveTurnOrigin.ROUTINE, task.name) +
+                "\n" + task.prompt else task.prompt,
             images = emptyList(),
             config = baseModelConfig,
             handoff = AgentRuntimeWire.EntryHandoff(
@@ -385,7 +436,30 @@ internal object ScheduledTaskRunner {
                 dismissEntrySurfaceOnForegroundOperation = false,
             ),
             modelSessionId = archiveKey,
+            proactiveOrigin = ProactiveTurnOrigin.ROUTINE.takeIf { assistantRoutine },
+            proactiveSourceId = task.id.takeIf { assistantRoutine },
         )
+
+        if (assistantRoutine) {
+            val result = ProactiveRunner.executeRoutine(context, ProactiveRunEntity(
+                runId, ProactiveTurnOrigin.ROUTINE.wireValue, task.id, task.name, modelLabel,
+                ProactiveRunStatus.RUNNING.wireValue, startedAt = startedAt,
+            ), request, timeoutMs, allowQuiet = task.deliveryMode == ScheduledTaskDeliveryMode.ON_CHANGE,
+                silent = task.deliveryMode == ScheduledTaskDeliveryMode.SILENT)
+            val status = when (result.status) {
+                ProactiveRunStatus.DELIVERED -> ScheduledTaskRunStatus.DELIVERED
+                ProactiveRunStatus.QUIET -> ScheduledTaskRunStatus.NO_CHANGE
+                ProactiveRunStatus.CANCELLED -> ScheduledTaskRunStatus.CANCELLED
+                ProactiveRunStatus.TIMEOUT -> ScheduledTaskRunStatus.TIMEOUT
+                ProactiveRunStatus.FAILED, ProactiveRunStatus.RUNNING -> ScheduledTaskRunStatus.FAILED
+            }
+            val finishedAt = System.currentTimeMillis()
+            ScheduledTaskRepository.recordRunFinished(ScheduledTaskRun(
+                runId, task.id, triggerSource, scheduledForAt, startedAt, finishedAt, status,
+                result.summary, result.notified, modelLabel = modelLabel,
+            ), advanceSchedule, nowMs = finishedAt, context = context)
+            return
+        }
 
         // 硬超时看门狗：超出单次任务墙钟预算时主动取消 Runtime run，防止无限耗电或死循环。
         val watchdog = scope.launch {
@@ -488,6 +562,7 @@ internal object ScheduledTaskRunner {
         triggerSource: ScheduledTaskTriggerSource,
         scheduledForAt: Long?,
         reason: String,
+        advanceSchedule: Boolean = true,
     ) {
         val nowMs = System.currentTimeMillis()
         val skippedRun = ScheduledTaskRun(
@@ -503,14 +578,23 @@ internal object ScheduledTaskRunner {
         )
         ScheduledTaskRepository.recordRunFinished(
             run = skippedRun,
-            advanceSchedule = true,
+            advanceSchedule = advanceSchedule,
             nowMs = nowMs,
             context = context,
         )
     }
 
+    private suspend fun recordAssistantRun(
+        context: Context, task: ScheduledTask, runId: String, startedAt: Long,
+        status: ProactiveRunStatus, summary: String,
+    ) = ProactiveRunRepository.save(ProactiveRunEntity(runId, ProactiveTurnOrigin.ROUTINE.wireValue,
+        task.id, task.name, status = status.wireValue, summary = summary.take(300),
+        startedAt = startedAt, finishedAt = System.currentTimeMillis()), context)
+
     private suspend fun resolveTaskModelConfig(task: ScheduledTask): AgentModelClient.ModelConfig? {
-        val base = RuntimeConfigRepository.runtimeConfigFor(task.modelId) ?: return null
+        val base = (if (task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT) {
+            RuntimeConfigRepository.proactiveModelConfigFor(ProactiveTurnOrigin.ROUTINE, task.modelId, task.resolvedReasoningEffort)
+        } else RuntimeConfigRepository.runtimeConfigFor(task.modelId)) ?: return null
         return applyTaskPolicyToModelConfig(
             base = base,
             task = task,

@@ -1,6 +1,20 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
+import io.github.mangi.eta.agent.runtime.recipesEnabledForRun
+import io.github.mangi.eta.agent.tool.AgentSelfAuthorTools
+import io.github.mangi.eta.agent.tool.RecipeRunSnapshot
+import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
+import io.github.mangi.eta.data.model.ScheduledTaskDeliveryMode
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeShareFormat
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -18,7 +32,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
@@ -38,6 +54,8 @@ import io.github.mangi.eta.agent.model.provider.openai.OpenAiRequestMessages
 import io.github.mangi.eta.agent.model.provider.openai.ResponsesRequestBuilder
 
 class AgentModelClientLoopTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     @Test
     fun rootProbeStatesKeepThePrefixStableUntilGrantActuallyChanges() {
         var root = RootAccessState(isChecking = true)
@@ -1106,6 +1124,117 @@ class AgentModelClientLoopTest {
         assertFalse(coldRequest.contains("aW1hZ2U="))
         assertFalse(coldRequest.contains("wakeup screen context"))
     }
+
+    @Test
+    fun scheduledGuiFilterKeepsRecipesOnlyWhenTaskAndGlobalSettingsAllowThem() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val recipe = literalRecipe()
+        store.save(recipe)
+        for ((taskEnabled, globallyEnabled) in listOf(true to true, false to true, true to false)) {
+            val context = ScheduledTaskRunContext(
+                taskId = "fixture", taskName = "Check fixture", runId = "run",
+                triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                deliveryMode = ScheduledTaskDeliveryMode.SILENT,
+                sessionMode = ScheduledTaskSessionMode.ISOLATED,
+                capabilities = ScheduledTaskCapabilities(recipeTools = taskEnabled),
+                memo = "", scheduledForAt = null, startedAt = 0L,
+            )
+            val allow = taskEnabled && globallyEnabled
+            val dispatched = mutableListOf<String>()
+            val provider = ScriptedProvider(buildList {
+                add { request, _ ->
+                    val names = AgentToolDirectory.schemas(request.tools).keys
+                    assertFalse("tap" in names)
+                    assertFalse(recipe.modelToolName in names)
+                    assertEquals(allow, request.messages.toString().contains("recipe:fixtures"))
+                    if (allow) assistant(finishReason = "tool_calls", toolCalls = listOf(
+                        toolCall("recipes", AgentToolGroupCatalog.USE_GROUP, """{"group":"recipe:fixtures"}"""),
+                    )) else assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("guess", recipe.modelToolName, "{}")))
+                }
+                if (allow) add { request, _ ->
+                    val receipt = JSONObject(request.messages.getJSONObjectFromEnd(1).getString("content"))
+                    assertEquals("recipe:fixtures", receipt.getString("group"))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(
+                        toolCall("call", AgentToolGroupCatalog.CALL, """{"name":"${recipe.modelToolName}"}"""),
+                    ))
+                }
+                add { request, _ ->
+                    if (allow) assertTrue(request.messages.toString().contains("fixture executed"))
+                    else assertTrue(request.messages.toString().contains("TOOL_NOT_AVAILABLE"))
+                    assistant("done", "stop")
+                }
+            })
+            AgentModelClient.complete(
+                modelConfig(), "Use the saved check", AgentModelClient.ToolExecutor { call ->
+                    dispatched += call.name
+                    AgentModelClient.ToolResult("""{"ok":true,"result":"fixture executed"}""")
+                },
+                recipesEnabled = recipesEnabledForRun(context, roleplay = false, globallyEnabled = globallyEnabled),
+                recipeProjectionProvider = { RecipeRunSnapshot.load(store, it.rootAvailable) },
+                toolLoadingMode = "search", toolFilter = checkNotNull(context.toolFilter()),
+                extraSystemContext = context.buildSystemGuidance(),
+                additionalTools = JSONArray().put(AgentToolSchema.function("tap", "GUI fixture", JSONObject().put("type", "object"))),
+                provider = provider,
+            )
+            assertEquals(if (allow) listOf(recipe.modelToolName) else emptyList<String>(), dispatched)
+        }
+    }
+
+    @Test
+    fun newRecipeUsesTheSamePrefixAndLiveSchemaOnTheNextTurnEvenInOffMode() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val recipe = literalRecipe()
+        val author = AgentSelfAuthorTools(store)
+        val prefixes = mutableListOf<String>()
+        val authorArgs = JSONObject().put("action", "create").put("name", recipe.name)
+            .put("recipe", ToolRecipeShareFormat.entryOf(recipe)).toString()
+        val provider = ScriptedProvider(listOf(
+            { request, _ ->
+                prefixes += request.tools.toString()
+                assistant(finishReason = "tool_calls", toolCalls = listOf(
+                    toolCall("create", AgentRecipeToolCatalog.AUTHOR_TOOL, authorArgs),
+                ))
+            },
+            { request, _ ->
+                prefixes += request.tools.toString()
+                val receipt = JSONObject(request.messages.getJSONObjectFromEnd(1).getString("content"))
+                assertEquals("recipe:fixtures", receipt.getString("group_id"))
+                assertEquals("tool_call", receipt.getString("call_via"))
+                assistant(finishReason = "tool_calls", toolCalls = listOf(
+                    toolCall("invoke", AgentToolGroupCatalog.CALL, """{"name":"${recipe.modelToolName}"}"""),
+                ))
+            },
+            { request, _ ->
+                prefixes += request.tools.toString()
+                assertTrue(request.messages.toString().contains("fixture executed"))
+                assistant("done", "stop")
+            },
+        ))
+        var called = false
+        AgentModelClient.complete(
+            modelConfig(), "Save and run the fixture",
+            AgentModelClient.ToolExecutor { call ->
+                val authored = author.execute(call.name, JSONObject(call.argumentsJson))
+                if (authored != null) AgentModelClient.ToolResult(authored) else {
+                    assertEquals(recipe.modelToolName, call.name)
+                    assertEquals(recipe.group, store.find(recipe.name)?.group)
+                    called = true
+                    AgentModelClient.ToolResult("""{"ok":true,"result":"fixture executed"}""")
+                }
+            },
+            recipesEnabled = true,
+            recipeProjectionProvider = { RecipeRunSnapshot.load(store, it.rootAvailable) },
+            toolLoadingMode = "off", provider = provider,
+        )
+        assertTrue(called)
+        assertEquals(1, prefixes.distinct().size)
+        assertFalse(recipe.modelToolName in AgentToolDirectory.schemas(JSONArray(prefixes.first())))
+    }
+
+    private fun literalRecipe() = ToolRecipe(
+        "check_fixture", "Check a fixture", JSONObject().put("type", "object").put("properties", JSONObject()),
+        listOf(ToolRecipeStep.Literal("fixture")), group = "Fixtures",
+    )
 
     private fun modelConfig(): AgentModelClient.ModelConfig =
         AgentModelClient.ModelConfig(

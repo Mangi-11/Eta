@@ -1,6 +1,9 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.catalog.AssistantStateToolAccess
+import io.github.mangi.eta.data.repository.AssistantStatePrompt
 import io.github.mangi.eta.agent.model.AgentProgressiveTools
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
@@ -26,6 +29,7 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
+import io.github.mangi.eta.agent.tool.RecipeRunSnapshot
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
@@ -36,6 +40,7 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
@@ -60,7 +65,7 @@ internal object AgentModelClient {
     }
     private val traceFormatter = AgentTraceFormatter()
 
-    interface McpToolProjection {
+    interface DynamicToolGroupProjection {
         fun deferredGroups(): List<AgentToolGroup>
         fun appendTools(destination: JSONArray, openedGroupIds: Set<String>?)
     }
@@ -146,12 +151,12 @@ internal object AgentModelClient {
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
-        mcpProjection: McpToolProjection? = null,
+        mcpProjection: DynamicToolGroupProjection? = null,
         mcpDeferred: Boolean = true,
         toolLoadingMode: String = Prefs.Keys.TOOL_LOADING_MODE_OFF,
         toolLoadingConversationId: String? = null,
         recipesEnabled: Boolean = false,
-        recipeToolsProvider: (AgentToolCapabilities) -> JSONArray = { JSONArray() },
+        recipeProjectionProvider: (AgentToolCapabilities) -> RecipeRunSnapshot = { RecipeRunSnapshot.EMPTY },
         frozenPrefix: FrozenPrefixState? = null,
         onFrozenPrefix: (FrozenPrefixState) -> Unit = {},
         maxToolRounds: Int? = null,
@@ -164,28 +169,58 @@ internal object AgentModelClient {
         openVikingPrewarm: ((Set<String>) -> OpenVikingOpening.SystemPrompt)? = null,
         openVikingPromptAfterCompaction: (() -> OpenVikingOpening.SystemPrompt?)? = null,
         promptCustomization: PromptCustomization = PromptCustomizationStore.load(),
+        assistantState: AssistantStatePrompt = AssistantStatePrompt(),
+        assistantTurnGuidance: String = "",
+        stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
         val initialCapabilities = capabilitiesProvider()
         val freezePrefix = roleplayContext == null && !rewriteReply
         val progressiveMode = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF && !rewriteReply
-        val allowRecipes = recipesEnabled && roleplayContext == null && toolFilter == null && !rewriteReply
-        val dynamicGroups = mcpProjection?.deferredGroups().orEmpty()
+        val allowRecipes = recipesEnabled && roleplayContext == null && !rewriteReply
+        fun recipeSnapshot(capabilities: AgentToolCapabilities) =
+            if (allowRecipes) recipeProjectionProvider(capabilities) else RecipeRunSnapshot.EMPTY
+
+        var recipes = recipeSnapshot(initialCapabilities)
+        val mcpGroups = mcpProjection?.deferredGroups().orEmpty()
+        fun deferredGroups() = if (progressiveMode) {
+            mcpGroups.takeIf { mcpDeferred }.orEmpty() + recipes.deferredGroups()
+        } else emptyList()
         val mcpTools = JSONArray().also { mcpProjection?.appendTools(it, null) }
         val extraTools = JSONArray(additionalTools.toString()).apply {
             for (index in 0 until mcpTools.length()) put(mcpTools.getJSONObject(index))
         }
-        fun recipeSchemas(capabilities: AgentToolCapabilities): Map<String, JSONObject> =
-            if (!allowRecipes) emptyMap() else AgentToolDirectory.schemas(recipeToolsProvider(capabilities))
-                .filterKeys { Prefs.isToolEnabled(it) }
+        fun fullDirectory(capabilities: AgentToolCapabilities): JSONArray =
+            AgentToolDirectory.buildForRun(
+                config = config,
+                capabilities = capabilities,
+                memoryEnabled = memoryContext.enabled && !openVikingEnabled,
+                memoryWritable = roleplayContext == null,
+                openVikingTools = openVikingToolNames,
+                additionalTools = extraTools,
+                recipeTools = JSONArray().also { recipes.appendTools(it, null) },
+                recipesEnabled = allowRecipes,
+                recipeGroupsDeferred = progressiveMode,
+                toolFilter = toolFilter,
+                rewriteReply = rewriteReply,
+                stateToolAccess = stateToolAccess,
+            )
 
-        var directRecipes = if (!progressiveMode) JSONArray(recipeSchemas(initialCapabilities).values) else JSONArray()
+        val directory = fullDirectory(initialCapabilities)
+        val dynamicGroups = deferredGroups()
+        val historyGroups = if (progressiveMode) mcpGroups + recipes.deferredGroups() else emptyList()
         val prefixInputs = JSONArray(additionalTools.toString()).apply {
             if (promptCustomization.active) put(promptCustomization.revision)
-            if (progressiveMode && mcpDeferred) put(JSONArray(dynamicGroups.map { it.id }.sorted()))
-            else put(mcpTools)
-            if (!progressiveMode) put(directRecipes)
+            if (assistantState.independentPersona) put("assistant-state")
+            if (stateToolAccess != AssistantStateToolAccess.NONE) put(stateToolAccess.name)
+            if (!progressiveMode || !mcpDeferred) put(mcpTools)
+            put(JSONArray(dynamicGroups.map { group ->
+                JSONArray(listOf(group.id, group.summary, JSONArray(group.toolNames)))
+            }))
+            put(JSONArray(AgentToolDirectory.schemas(directory).filterKeys {
+                it.startsWith(ToolRecipeConstants.TOOL_PREFIX) || it in AgentRecipeToolCatalog.names
+            }.values))
             put(toolLoadingMode).put(mcpDeferred).put(allowRecipes)
         }
         var epoch = FrozenPrefixState.Epoch(
@@ -210,55 +245,48 @@ internal object AgentModelClient {
                 }
             }.getOrNull()
         }
-        fun fullDirectory(capabilities: AgentToolCapabilities): JSONArray =
-            AgentToolDirectory.buildForRun(
-                config = config,
-                capabilities = capabilities,
-                memoryEnabled = memoryContext.enabled && !openVikingEnabled,
-                memoryWritable = roleplayContext == null,
-                openVikingTools = openVikingToolNames,
-                additionalTools = extraTools,
-                recipeTools = directRecipes,
-                recipesEnabled = allowRecipes,
-                recipesViaCall = progressiveMode,
-                toolFilter = toolFilter,
-                rewriteReply = rewriteReply,
-            )
-
-        val directory = fullDirectory(initialCapabilities)
         val initialOpened = if (progressiveMode) {
-            AgentToolGroups.openedGroupsFromHistory(history, dynamicGroups)
+            AgentToolGroups.openedGroupsFromHistory(history, historyGroups)
         } else emptySet()
         val nativeGroups = if (progressiveMode) {
             restored?.nativeGroups ?: resolveNativeGroups(
-                toolLoadingConversationId, prompt, history, initialOpened, toolNames(directory),
+                toolLoadingConversationId, prompt, history, initialOpened, toolNames(directory), recipes.deferredGroups(),
             )
         } else emptySet()
-        val progressive = if (progressiveMode) AgentProgressiveTools(
+        val projection = if (progressiveMode || allowRecipes) AgentProgressiveTools(
             mode = toolLoadingMode,
-            dynamicGroups = if (mcpDeferred) dynamicGroups else emptyList(),
+            dynamicGroups = dynamicGroups,
             nativeGroups = nativeGroups,
             initialOpened = initialOpened,
-            recipeSchema = if (allowRecipes) {
-                { name -> recipeSchemas(capabilitiesProvider())[name] }
+            liveRecipeSchema = if (allowRecipes) {
+                { name ->
+                    recipeSnapshot(capabilitiesProvider()).schema(name)?.let { schema ->
+                        val candidate = JSONArray().put(schema)
+                        AgentToolDirectory.schemas(toolFilter?.invoke(candidate) ?: candidate)[name]
+                    }
+                }
             } else null,
         ) else null
-        val tools = progressive?.project(directory, restoredTools) ?: restoredTools ?: directory
+        val tools = projection?.project(directory, restoredTools) ?: restoredTools ?: directory
         val useOpenVikingPrompt = openVikingEnabled && roleplayContext == null && !rewriteReply
         val activeOpenVikingTools = toolNames(tools).intersect(AgentOpenVikingToolCatalog.names)
         var openVikingPrompt = openVikingPrewarm?.takeIf { useOpenVikingPrompt }?.invoke(activeOpenVikingTools)
             ?: OpenVikingOpening.SystemPrompt()
         fun localSystemMessages(rootAvailable: Boolean): JSONArray = AgentPromptBuilder.buildLocalSystemMessages(
             config, skillContext, memoryContext, rootAvailable, roleplayContext, executionContext,
-            extraSystemContext, useOpenVikingPrompt, progressive?.indexMessage(), promptCustomization,
+            extraSystemContext, useOpenVikingPrompt, projection?.indexMessage(), promptCustomization,
+            independentState = assistantState.independentPersona,
         )
 
+        // 状态文件和远程人格都是后缀，编辑文件时不回收已保存的稳定系统段。
         fun appendRemotePrompt(messages: JSONArray) {
-            if (useOpenVikingPrompt) {
-                AgentPromptBuilder.appendOpenVikingSystemMessages(
-                    messages, activeOpenVikingTools, openVikingPrompt, promptCustomization,
-                )
-            }
+            if (roleplayContext == null) AgentPromptBuilder.appendStateAndRemoteMemory(
+                messages, assistantState, useOpenVikingPrompt, activeOpenVikingTools, openVikingPrompt, promptCustomization,
+            )
+            if (assistantTurnGuidance.isNotBlank()) messages.put(
+                JSONObject().put("role", "system").put("content", assistantTurnGuidance),
+            )
+
         }
 
         // Only the local system prefix is stored in the conversation checkpoint.
@@ -346,22 +374,25 @@ internal object AgentModelClient {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
                 promptRootAvailable = capabilities.rootAvailable
-                if (!progressiveMode) directRecipes = JSONArray(recipeSchemas(capabilities).values)
+                recipes = recipeSnapshot(capabilities)
                 val fresh = fullDirectory(capabilities)
-                publishedTools = progressive?.project(fresh) ?: fresh
+                publishedTools = projection?.project(fresh, dynamicGroups = deferredGroups()) ?: fresh
                 refreshSystemMessages(capabilities.rootAvailable)
                 publishPrefix(capabilities, publishedTools)
                 return publishedTools
             }
             // Discovery mutates the available groups without republishing the provider prefix.
-            if (progressive != null) return publishedTools
+            if (progressiveMode) return publishedTools
             val published = toolNames(publishedTools)
-            val added = fullDirectory(capabilities).let { fresh ->
-                (0 until fresh.length()).map(fresh::getJSONObject).filter { toolName(it) !in published }
-            }
+            val fresh = fullDirectory(capabilities)
+            val projected = projection?.project(fresh) ?: fresh
+            val added = (0 until projected.length()).map(projected::getJSONObject).filter { toolName(it) !in published }
             if (added.isNotEmpty()) {
                 publishedTools = JSONArray(publishedTools.toString()).also { merged -> added.forEach(merged::put) }
                 publishPrefix(capabilities, publishedTools)
+            }
+            if (projection != null && !toolNames(projected).containsAll(published)) {
+                projection.usePublishedTools(publishedTools)
             }
             return publishedTools
         }
@@ -385,7 +416,7 @@ internal object AgentModelClient {
             tools = tools,
             provider = provider,
             toolExecutor = ToolExecutor { call ->
-                progressive?.execute(call, ::dispatch) ?: dispatch(call)
+                projection?.execute(call, ::dispatch) ?: dispatch(call)
             },
             runController = runController,
             traceFormatter = traceFormatter,
@@ -408,7 +439,7 @@ internal object AgentModelClient {
             requestContext = requestContext,
             maxToolRounds = maxToolRounds,
             systemCountProvider = { systemCount },
-            dynamicToolGroups = if (progressiveMode) dynamicGroups else emptyList(),
+            dynamicToolGroups = historyGroups,
             preserveOpenedToolGroups = progressiveMode,
             initialTokenBaseline = initialTokenBaseline,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,
@@ -418,7 +449,7 @@ internal object AgentModelClient {
                 val blank = edits.segmentOverrides.filterValues(String::isBlank).keys
                 if (edits.overrideFor(SystemPromptSegment.FULL) == null) blank
                 else blank + SystemPromptSegment.entries.filterNot {
-                    it == SystemPromptSegment.FULL || it.remotePersona
+                    it == SystemPromptSegment.FULL || it.remotePersona || it.assistantState
                 }.map { it.id }
             },
             toolsForRound = ::toolsForRound,
@@ -469,9 +500,10 @@ internal object AgentModelClient {
         history: List<ConversationMessage>,
         historyGroups: Set<String>,
         availableTools: Set<String>,
+        recipeGroups: List<AgentToolGroup>,
     ): Set<String> {
         conversationId?.let(Prefs::nativeToolGroups)?.let { return it.groups }
-        val eligible = AgentToolGroups.deferredGroups.filter { it.toolNames.any(availableTools::contains) }
+        val eligible = (AgentToolGroups.deferredGroups + recipeGroups).filter { it.toolNames.any(availableTools::contains) }
             .mapTo(linkedSetOf()) { it.id }
         val used = historyGroups.intersect(eligible)
         val groups = if (history.none { it.role == "user" }) {

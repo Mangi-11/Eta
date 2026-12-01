@@ -47,6 +47,7 @@ internal class SubagentExecutor(
     private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
     private val maxToolRounds: Int = 48,
     private val onSessionChanged: () -> Unit = {},
+    private val approveTool: (AgentModelClient.ToolCall, AgentRunController) -> AgentModelClient.ToolResult? = { _, _ -> null },
 ) {
     fun execute(
         parentRound: Int,
@@ -176,7 +177,7 @@ internal class SubagentExecutor(
                         .toString(),
                 )
             } else {
-                baseToolExecutor.execute(subCall)
+                approveTool(subCall, childController) ?: baseToolExecutor.execute(subCall)
             }
         }
 

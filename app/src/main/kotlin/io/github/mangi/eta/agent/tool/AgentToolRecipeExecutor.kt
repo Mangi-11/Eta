@@ -1,5 +1,9 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.approval.ShellRiskAnalyzer
+import io.github.mangi.eta.agent.approval.ToolRiskAssessment
+import io.github.mangi.eta.agent.approval.ToolRiskClass
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.ToolRecipe
 import io.github.mangi.eta.data.model.ToolRecipeArguments
 import io.github.mangi.eta.data.model.ToolRecipeConstants
@@ -34,6 +38,7 @@ internal class AgentToolRecipeExecutor(
     private val store: AgentToolRecipeRepository,
     private val rootAvailable: () -> Boolean = { false },
     private val stepAllowed: (ToolRecipeStep) -> Boolean = { true },
+    private val approveStep: (String, ToolRiskAssessment) -> AgentModelClient.ToolResult? = { _, _ -> null },
 ) {
 
     /**
@@ -147,6 +152,15 @@ internal class AgentToolRecipeExecutor(
             )
         }
         val bodyText = step.body?.let { ToolRecipeTemplate.interpolate(it, values) }
+        if (step.method in setOf("POST", "PUT", "PATCH", "DELETE")) {
+            val kind = when {
+                ShellRiskAnalyzer.moneyWords.containsMatchIn("$url ${bodyText.orEmpty()}") -> ToolRiskClass.MONEY
+                step.method == "DELETE" -> ToolRiskClass.DESTRUCTIVE
+                else -> ToolRiskClass.OUTBOUND
+            }
+            val target = runCatching { java.net.URI(url).host }.getOrNull()
+            approvalError("recipe_http", ToolRiskAssessment(kind, "配方向外部发送或修改数据", target))?.let { return it }
+        }
         val requestBody = when {
             bodyText == null -> null
             step.bodyIsJson -> bodyText.toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -199,6 +213,7 @@ internal class AgentToolRecipeExecutor(
                 "命令里的占位符没有对应实参，请补齐参数后重试一次",
             )
         }
+        approvalError("recipe_shell", ShellRiskAnalyzer.assess(command))?.let { return it }
         val result = root.execute(command, timeoutMillis = step.timeoutMillis)
         if (!result.ok) {
             val code = result.errorCode.ifBlank { if (result.timedOut) "RECIPE_TIMEOUT" else "RECIPE_COMMAND_FAILED" }
@@ -236,6 +251,8 @@ internal class AgentToolRecipeExecutor(
             return StepOutcome.Failed("RECIPE_MISSING_PARAMETERS", "settings 键缺少实参")
         }
         val resolver = context.contentResolver
+        approvalError("recipe_settings_write", ToolRiskAssessment(ToolRiskClass.DESTRUCTIVE,
+            "配方修改系统设置", key))?.let { return it }
         val canWrite = Settings.System.canWrite(context)
         val wrote = if (canWrite) {
             runCatching {
@@ -301,6 +318,10 @@ internal class AgentToolRecipeExecutor(
             return StepOutcome.Failed("RECIPE_MISSING_PARAMETERS", "文件路径缺少实参")
         }
         val file = File(path)
+        if (!step.append && file.exists()) {
+            approvalError("recipe_file_write", ToolRiskAssessment(ToolRiskClass.DESTRUCTIVE,
+                "配方覆盖已有文件", file.toPath().normalize().toString()))?.let { return it }
+        }
         val written = runCatching {
             file.parentFile?.mkdirs()
             if (step.append) {
@@ -360,6 +381,12 @@ internal class AgentToolRecipeExecutor(
             .take(ToolRecipeConstants.MAX_OUTPUT_CHARS))
     }
 
+    private fun approvalError(tool: String, assessment: ToolRiskAssessment): StepOutcome.Failed? {
+        val result = approveStep(tool, assessment) ?: return null
+        val detail = JSONObject(result.content)
+        return StepOutcome.Failed(detail.getString("code"), detail.getString("message"))
+    }
+
     private fun error(code: String, message: String): String =
         JSONObject()
             .put("ok", false)
@@ -401,10 +428,12 @@ internal class AgentToolRecipeExecutor(
 internal object ToolRecipeSummary {
 
     /** 单个配方的摘要 JSON。 */
-    fun of(recipe: ToolRecipe, rootNeeding: Set<String>): JSONObject =
+    fun of(recipe: ToolRecipe, rootNeeding: Set<String>, groupId: String): JSONObject =
         JSONObject()
             .put("name", recipe.name)
             .put("tool_name", recipe.modelToolName)
+            .put("group", recipe.group)
+            .put("group_id", groupId)
             .put("description", recipe.description)
             .put("enabled", recipe.enabled)
             .put("version", recipe.version)

@@ -182,25 +182,35 @@ internal class AgentRuntimeSession(
     fun complete(
         result: AgentRuntimeWire.RunResult,
         beforePublish: () -> Unit = {},
+    ): Boolean = completePrepared(result) {
+        beforePublish()
+        it
+    }
+
+    /** 赢得提交权后可补齐卡片；取消不能在副作用与结果之间插入。 */
+    fun completePrepared(
+        result: AgentRuntimeWire.RunResult,
+        prepare: (AgentRuntimeWire.RunResult) -> AgentRuntimeWire.RunResult,
     ): Boolean {
         lock.withLock {
             if (state != State.RUNNING) return false
             require(result.runId == runId) { "Result runId does not match the active session" }
             state = State.COMMITTING
         }
-        val commitFailure = runCatching(beforePublish).exceptionOrNull()
+        val commit = runCatching { prepare(result).also { require(it.runId == runId) } }
+        val published = commit.getOrDefault(result)
         lock.withLock {
             state = State.TERMINAL
         }
         // 客户端收到结果即可续发；释放会话占用不能晚于结果，也不能持锁回调宿主。
-        beforeTerminalPublish(result)
+        beforeTerminalPublish(published)
         lock.withLock {
-            subscribers.forEach { it.resultSink(result) }
+            subscribers.forEach { it.resultSink(published) }
             subscribers.clear()
             replayEvents.clear()
             searchSuggestionsBudget.clear()
         }
-        commitFailure?.let { throw it }
+        commit.exceptionOrNull()?.let { throw it }
         return true
     }
 

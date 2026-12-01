@@ -1,6 +1,9 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
 import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import io.github.mangi.eta.data.model.ToolRecipeParser
 import io.github.mangi.eta.data.model.ToolRecipeStep
 import io.github.mangi.eta.data.model.ToolRecipeTemplate
@@ -8,43 +11,21 @@ import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * 模型自写工具的接口工具。
- *
- * 提供两个动作：
- * - [AUTHOR_TOOL] `eta_author_tool`：新建/更新/删除/启停一份配方
- * - [LIST_TOOLS] `eta_list_recipes`：列出已有配方
- *
- * 关键约束（写进 schema 描述里，也是模型最容易踩的坑）：
- * - 配方是**声明式步骤**，不是代码；步骤类型是白名单
- * - 新建/更新后**下一轮**才可调用（当前这一轮调用会拿到 UNKNOWN_TOOL）；
- *   缓存优先档下它永远不会成为原生工具，而是经 `tool_call` 转发，参数说明由回执给出
- * - 名字冲突时返回候选列表让模型选，不要自己猜
- * - 配方不能组合自己、不能形成环
- */
+/** Model-facing authoring and inventory tools for declarative recipes. */
 internal class AgentSelfAuthorTools(
     private val store: AgentToolRecipeRepository,
     private val rootAvailable: () -> Boolean = { false },
-    /**
-     * 缓存优先档：配方 schema 不进 `tools`，改经 `tool_call` 转发。
-     * 回执必须自带参数说明与调用方式，否则模型拿不到任何可照着调用的文档。
-     */
-    private val recipesViaCall: Boolean = false,
+    private val recipeGroupsDeferred: Boolean = false,
 ) {
     companion object {
-        const val AUTHOR_TOOL = io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog.AUTHOR_TOOL
-        const val LIST_TOOLS = io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog.LIST_RECIPES
+        const val AUTHOR_TOOL = AgentRecipeToolCatalog.AUTHOR_TOOL
+        const val LIST_TOOLS = AgentRecipeToolCatalog.LIST_RECIPES
 
-        /** 名字命中多个时最多返回的候选数。 */
         private const val MAX_CANDIDATES = 10
     }
 
-    /** 配方的调用方式：缓存优先档经固定入口转发，其余档位是原生工具。 */
-    private val callVia: String
-        get() = if (recipesViaCall) io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog.CALL else "direct"
-
     fun execute(name: String, args: JSONObject): String? = when (name) {
-        io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog.DELETE_RECIPE -> delete(args)
+        AgentRecipeToolCatalog.DELETE_RECIPE -> delete(args)
         AUTHOR_TOOL -> author(args)
         LIST_TOOLS -> list(args)
         else -> null
@@ -59,33 +40,37 @@ internal class AgentSelfAuthorTools(
         val filter = args.optString("name").trim()
         val all = store.all()
         val rootNeeding = store.rootDependentRecipes(all)
-        val matched = if (filter.isBlank()) {
-            all
-        } else {
-            all.filter { it.name.equals(filter, ignoreCase = true) }
-        }
-        if (filter.isNotBlank() && matched.isEmpty()) {
-            val candidates = store.candidates(filter)
-            if (candidates.isNotEmpty()) {
-                return ambiguous(filter, candidates)
+        val groupIds = RecipeRunSnapshot.groupIds(all.map(ToolRecipe::group))
+        val grouped = if (args.has("group")) {
+            val raw = args.opt("group") as? String
+                ?: return error("INVALID_RECIPE_GROUP", "group 必须是分组名称或 group_id")
+            val trimmed = raw.trim()
+            if (trimmed.startsWith(ToolRecipeConstants.GROUP_PREFIX)) {
+                all.filter { groupIds[it.group] == trimmed }
+            } else {
+                val group = ToolRecipeParser.normalizeGroup(raw)
+                    ?: return error("INVALID_RECIPE_GROUP", "group 必须是分组名称或 group_id")
+                all.filter { it.group == group }
             }
+        } else all
+        val matched = grouped.filter { filter.isEmpty() || it.name.equals(filter, ignoreCase = true) }
+        if (filter.isNotEmpty() && matched.isEmpty()) {
+            val candidates = store.candidates(filter).filter { it in grouped }
+            if (candidates.isNotEmpty()) return ambiguous(filter, candidates)
             return error("RECIPE_NOT_FOUND", "没有名为「$filter」的配方")
         }
-        val items = JSONArray()
-        matched.forEach { items.put(ToolRecipeSummary.of(it, rootNeeding)) }
         return JSONObject()
             .put("ok", true)
             .put("action", "list")
             .put("count", matched.size)
             .put("total", all.size)
-            .put("recipes", items)
-            .put("call_via", callVia)
+            .put("recipes", JSONArray(matched.map { ToolRecipeSummary.of(it, rootNeeding, groupIds.getValue(it.group)) }))
             .put(
                 "note",
-                if (recipesViaCall) {
-                    "已启用的配方经 $callVia 调用：name 填 tool_name，arguments 按每条的 parameters 填写；它们不会作为原生工具出现"
+                if (recipeGroupsDeferred) {
+                    "可直接调用已公开的 recipe_<name>；按需加载的配方请先用 tools_use_group 打开 group_id，再用 tool_call 调用。"
                 } else {
-                    "已启用的配方会在下一轮请求里作为 recipe_<name> 工具出现；新建后本轮还不能调用它"
+                    "可直接调用已公开的 recipe_<name>。"
                 },
             )
             .toString()
@@ -182,7 +167,7 @@ internal class AgentSelfAuthorTools(
             .put(
                 "note",
                 if (enabled) {
-                    "该配方将在下一轮作为 recipe_${updated.name} 工具出现"
+                    "配方已启用，下次运行将按工具加载设置公开。"
                 } else {
                     "该配方已从下一轮的模型工具列表中移除"
                 },
@@ -199,13 +184,17 @@ internal class AgentSelfAuthorTools(
      * 3. 参数占位符与 schema 的一致性检查（避免模型写了永远填不上的模板）
      */
     private fun persist(args: JSONObject, isCreate: Boolean, existing: ToolRecipe? = null): String {
-        val definition = args.optJSONObject("recipe")
+        val rawDefinition = args.optJSONObject("recipe")
             ?: return error(
                 "INVALID_ARGUMENT",
                 "需要提供 recipe 对象，含 name / description / parameters / steps",
             )
-        val all = store.all()
-        val existingNames = all.map { it.name }.toMutableSet()
+        val definition = JSONObject(rawDefinition.toString()).apply {
+            if (!has("group")) {
+                put("group", if (args.has("group")) args.get("group") else existing?.group ?: ToolRecipeConstants.DEFAULT_GROUP)
+            }
+        }
+        val existingNames = store.all().mapTo(hashSetOf()) { it.name }
 
         when (val parsed = ToolRecipeParser.parse(
             raw = definition,
@@ -254,33 +243,28 @@ internal class AgentSelfAuthorTools(
                     is AgentToolRecipeRepository.SaveResult.Failed -> return error(result.code, result.message)
                     is AgentToolRecipeRepository.SaveResult.Ok -> result.recipe
                 }
-                val needsRoot = saved.name in store.rootDependentRecipes(store.all())
+                val all = store.all()
+                val needsRoot = saved.name in store.rootDependentRecipes(all)
+                val groupId = RecipeRunSnapshot.groupIds(all.map(ToolRecipe::group)).getValue(saved.group)
 
                 return JSONObject()
                     .put("ok", true)
                     .put("action", if (isCreate) "create" else "update")
                     .put("name", saved.name)
                     .put("tool_name", saved.modelToolName)
+                    .put("group", saved.group)
+                    .put("group_id", groupId)
                     .put("version", saved.version)
                     .put("requires_root", needsRoot)
                     .put("enabled", saved.enabled)
-                    // 缓存优先档不下发配方 schema，回执是模型唯一能拿到参数说明的地方。
                     .put("parameters", saved.parameters)
-                    .put("call_via", callVia)
+                    .put("call_via", AgentToolGroupCatalog.CALL)
                     .put(
                         "note",
-                        buildString {
-                            append("已保存。")
-                            if (needsRoot && !rootAvailable()) {
-                                append("该配方需要 Root，当前设备没有 Root 授权，因此不可调用。")
-                            } else if (recipesViaCall) {
-                                append(
-                                    "下一轮起用 $callVia 调用：name=${saved.modelToolName}，" +
-                                        "arguments 按 parameters 填写；它不会作为原生工具出现，本轮还不能调用。",
-                                )
-                            } else {
-                                append("它会在下一轮请求中作为 ${saved.modelToolName} 工具出现；本轮还不能调用。")
-                            }
+                        when {
+                            needsRoot && !rootAvailable() -> "已保存。该配方需要 Root 授权。"
+                            !saved.enabled -> "已保存。该配方目前处于停用状态。"
+                            else -> "已保存。下一轮起用 tool_call 调用：name=${saved.modelToolName}，arguments 按 parameters 填写。"
                         },
                     )
                     .toString()

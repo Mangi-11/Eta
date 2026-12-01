@@ -111,7 +111,7 @@ class AgentRuntimeRunExecutorCompactionTest {
                 snapshotRequest = { it },
                 guiControl = GuiControlCoordinator(),
                 onAcceptedEvent = { _, _ -> },
-                persistArtifacts = { _, _, _ -> },
+                persistArtifacts = { _, result, _ -> result },
             )
 
             val chatRequest = AgentRuntimeWire.RunRequest(

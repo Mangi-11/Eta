@@ -1,5 +1,9 @@
 package io.github.mangi.eta.agent.runtime.archive
 
+import io.github.mangi.eta.data.db.ProactiveGoalEntity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import io.github.mangi.eta.data.db.EtaDatabase
 import android.content.Context
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -39,6 +43,32 @@ class AgentRuntimeResultStoreTest {
         assertEquals(target, AgentRuntimeResultStore.readOwned(context, runId, handoff.payload)!!.result.rewriteTargetMessageId)
         assertEquals(target, AgentRunArchiveStore.list(context).single().result.rewriteTargetMessageId)
         assertEquals(target, AgentRunCheckpointStore.list(context).single().rewriteTargetMessageId)
+    }
+
+    @Test
+    fun preparedCardsAndGoalMutationCommitTogetherAndRecoverAfterReopen() {
+        val runId = "prepared-${System.nanoTime()}"
+        val handoff = AgentRuntimeWire.EntryHandoff(runId, AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE, "eta_personal_assistant_main")
+        val data = AgentRuntimeWire.CompletedRun(handoff, AgentRuntimeWire.RunResult(runId, true, "reply"), 10L)
+        val database = EtaDatabase.get(context)
+        assertThrows(IllegalStateException::class.java) {
+            AgentRuntimeResultStore.addPrepared(context, data) {
+                database.proactiveDao().saveGoal(ProactiveGoalEntity("g", "rolled back", createdAt = 10L, updatedAt = 10L))
+                error("aborted preparation")
+            }
+        }
+        assertNull(runBlocking { database.proactiveDao().goal("g") })
+        assertNull(AgentRuntimeResultStore.readOwned(context, runId, handoff.payload))
+
+        val metadata = "{\"goalsCreated\":[{\"title\":\"Read a book\"}]}"
+        val committed = AgentRuntimeResultStore.addPrepared(context, data) {
+            database.proactiveDao().saveGoal(ProactiveGoalEntity("g", "Read a book", createdAt = 10L, updatedAt = 10L))
+            it.copy(proactiveMetaJson = metadata)
+        }
+        assertEquals(metadata, committed.proactiveMetaJson)
+        EtaDatabase.closeForTests()
+        assertEquals(metadata, AgentRuntimeResultStore.readOwned(context, runId, handoff.payload)?.result?.proactiveMetaJson)
+        assertEquals("Read a book", runBlocking { EtaDatabase.get(context).proactiveDao().goal("g")?.title })
     }
 
     @Test

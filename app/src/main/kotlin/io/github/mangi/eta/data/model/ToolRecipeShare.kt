@@ -40,6 +40,7 @@ internal object ToolRecipeShareFormat {
         JSONObject()
             .put("name", recipe.name)
             .put("description", recipe.description)
+            .put("group", recipe.group)
             .put("parameters", JSONObject(recipe.parameters.toString()))
             .put("steps", ToolRecipeExport.stepsOf(recipe))
 

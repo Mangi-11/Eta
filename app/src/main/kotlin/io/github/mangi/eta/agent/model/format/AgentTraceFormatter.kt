@@ -15,6 +15,7 @@ import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.core.AppStrings
 import java.net.URI
 import java.util.Locale
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
@@ -27,8 +28,11 @@ internal class AgentTraceFormatter {
     fun summarizeArguments(toolCall: AgentModelClient.ToolCall): String =
         when (toolCall.name) {
             AgentToolGroupCatalog.USE_GROUP -> runCatching { JSONObject(toolCall.argumentsJson).optString("group") }
-                .getOrNull()?.takeIf(String::isNotBlank)
-                ?: AppStrings.get(R.string.tool_tools_use_group, "加载工具组")
+                .getOrNull()?.takeIf(String::isNotBlank)?.let { group ->
+                    if (group == ToolRecipeConstants.DEFAULT_GROUP_ID) {
+                        AppStrings.get(R.string.recipe_group_default, "默认分组")
+                    } else group
+                } ?: AppStrings.get(R.string.tool_tools_use_group, "加载工具组")
             in AgentRecipeToolCatalog.names -> toolDisplayNameResource(toolCall.name)?.let { AppStrings.get(it, toolCall.name) }
                 ?: toolCall.name
             AgentToolSearchCatalog.SEARCH -> AppStrings.get(R.string.tool_tools_search, "搜索工具")
@@ -126,7 +130,9 @@ internal class AgentTraceFormatter {
             "skills_inspect_github" -> AppStrings.get(R.string.trace_arg_skills_inspect_github, "查看技能详情")
             "skills_install_from_github" -> AppStrings.get(R.string.trace_arg_skills_install_from_github, "安装技能")
             else -> {
-                val label = DEVICE_ACTION_LABELS[toolCall.name]?.resolve()
+                val label = toolCall.name.takeIf { it.startsWith(ToolRecipeConstants.TOOL_PREFIX) }
+                    ?.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
+                    ?: DEVICE_ACTION_LABELS[toolCall.name]?.resolve()
                     ?: AgentPhoneToolCatalog.entries.firstOrNull { it.name == toolCall.name }?.title
                     ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == toolCall.name }?.title
                     ?: when (toolCall.name) {

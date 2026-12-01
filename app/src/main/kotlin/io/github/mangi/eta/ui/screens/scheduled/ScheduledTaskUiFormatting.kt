@@ -34,6 +34,7 @@ internal object ScheduledTaskUiFormatting {
     fun sessionModeLabel(mode: ScheduledTaskSessionMode): String = when (mode) {
         ScheduledTaskSessionMode.ISOLATED ->
             AppStrings.get(R.string.scheduled_session_mode_isolated_label, "每次独立归档（不刷主聊天）")
+        ScheduledTaskSessionMode.PERSONAL_ASSISTANT -> AppStrings.get(R.string.assistant_routine_delivery, "回流个人助理主会话")
         ScheduledTaskSessionMode.DEDICATED ->
             AppStrings.get(R.string.scheduled_session_mode_dedicated_label, "固定专属对话频道")
     }

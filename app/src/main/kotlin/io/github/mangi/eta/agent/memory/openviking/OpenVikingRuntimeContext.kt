@@ -60,6 +60,7 @@ internal class OpenVikingRuntimeContext(
     /** Starts both first-turn lookups before any wait for the optional system prompt. */
     fun startPrewarm(history: List<AgentModelClient.ConversationMessage>, id: String?, text: String,
         tools: Set<String>,
+        injectPersona: Boolean = true,
     ): OpenVikingOpening.SystemPrompt = guarded("prewarm", OpenVikingOpening.SystemPrompt()) {
         toolNames = tools
         initialId = id
@@ -70,7 +71,7 @@ internal class OpenVikingRuntimeContext(
             val epoch = cache.epoch(connection, scope)
             val deadline = openVikingDeadline(settings.foregroundDeadlineMs)
             initial = id?.takeUnless { it == skipRecallMessageId }?.let { startTurn(epoch, it, text, deadline) }
-            if (settings.soulPromptEnabled) systemPrompt(epoch, deadline) else OpenVikingOpening.SystemPrompt()
+            if (injectPersona && settings.soulPromptEnabled) systemPrompt(epoch, deadline) else OpenVikingOpening.SystemPrompt()
         }
     }
 

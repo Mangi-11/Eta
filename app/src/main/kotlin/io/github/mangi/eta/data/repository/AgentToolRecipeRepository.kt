@@ -17,7 +17,6 @@ import kotlin.concurrent.write
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -28,8 +27,7 @@ import org.json.JSONObject
  * - 用户可以直接查看、编辑、删除（可审计）
  * - 不需要数据库迁移
  *
- * 注册表负责把「已启用的配方」投影成模型可见的 function schema，并在每轮请求前
- * 重新读取，因此模型创建配方后，**下一轮**就能调用它。
+ * 运行开始时读取目录快照，运行中保存的配方可单独查找。
  */
 internal class AgentToolRecipeRepository(
     private val rootDir: File,
@@ -49,6 +47,42 @@ internal class AgentToolRecipeRepository(
     /** 全部配方（含未启用）。 */
     fun all(): List<ToolRecipe> = lock.read { cache?.values?.toList() }
         ?: lock.write { loadLocked().values.toList() }
+
+    fun grouped(): Map<String, List<ToolRecipe>> = all().groupBy(ToolRecipe::group).toSortedMap()
+
+    fun setGroupEnabled(group: String, enabled: Boolean): Boolean {
+        val normalized = ToolRecipeParser.normalizeGroup(group) ?: return false
+        return updateAll { recipe ->
+            if (recipe.group == normalized) recipe.copy(enabled = enabled) else recipe
+        }
+    }
+
+    fun setAllEnabled(enabled: Boolean): Boolean = updateAll { it.copy(enabled = enabled) }
+
+    fun setRecipeGroup(name: String, group: String): SaveResult = lock.write {
+        val normalized = ToolRecipeParser.normalizeGroup(group) ?: return invalidGroup()
+        val current = loadLocked()[name] ?: return SaveResult.Failed("RECIPE_NOT_FOUND", "配方「$name」已不存在")
+        if (current.group == normalized) return SaveResult.Ok(current)
+        persistLocked(current.copy(group = normalized), current)
+    }
+
+    /** Rename a populated group. An existing destination group receives its recipes. */
+    fun renameGroup(oldGroup: String, newGroup: String): Boolean {
+        val previous = ToolRecipeParser.normalizeGroup(oldGroup) ?: return false
+        val target = ToolRecipeParser.normalizeGroup(newGroup) ?: return false
+        return updateAll { recipe ->
+            if (recipe.group == previous) recipe.copy(group = target) else recipe
+        }
+    }
+
+    private fun updateAll(update: (ToolRecipe) -> ToolRecipe): Boolean = lock.write {
+        val existing = loadLocked().values
+        val updated = existing.map { recipe ->
+            val changed = update(recipe)
+            if (changed == recipe) recipe else revision(changed, recipe)
+        }
+        updated == existing.toList() || runCatching { replaceLocked(updated) }.isSuccess
+    }
 
     /** 按名字取配方。 */
     fun find(name: String): ToolRecipe? = all().firstOrNull { it.name == name }
@@ -96,10 +130,16 @@ internal class AgentToolRecipeRepository(
         persistLocked(recipe.copy(enabled = current?.enabled ?: recipe.enabled), current)
     }
 
+    fun edit(name: String, newName: String, description: String, group: String?): SaveResult = lock.write {
+        val current = loadLocked()[name] ?: return SaveResult.Failed("RECIPE_NOT_FOUND", "配方「$name」已不存在")
+        rename(name, current.copy(name = newName, description = description, group = group ?: current.group))
+    }
+
     /** 改名与所有 compose 引用一起提交。 */
     fun rename(from: String, updated: ToolRecipe): SaveResult = lock.write {
         val all = loadLocked()
         val current = all[from] ?: return SaveResult.Failed("RECIPE_NOT_FOUND", "配方「$from」已不存在")
+        val group = ToolRecipeParser.normalizeGroup(updated.group) ?: return invalidGroup()
         val to = updated.name
         if (to == from) return persistLocked(updated, previous = current)
         if (!ToolRecipeConstants.TOOL_NAME_PATTERN.matches(to)) {
@@ -109,7 +149,7 @@ internal class AgentToolRecipeRepository(
             return SaveResult.Failed("RESERVED_RECIPE_NAME", "配方名「$to」与内置能力冲突")
         }
         if (to in all) return SaveResult.Failed("RECIPE_NAME_TAKEN", "已有同名配方「$to」")
-        val renamed = revision(updated, current)
+        val renamed = revision(updated.copy(group = group), current)
         val rewired = all.values.filterNot { it.name == from }.map { recipe ->
             if (from !in recipe.composedRecipes) recipe else revision(recipe.copy(
                 steps = recipe.steps.map { step ->
@@ -140,7 +180,8 @@ internal class AgentToolRecipeRepository(
                     "先停用或删除用不上的，再创建新的，不要反复尝试",
             )
         }
-        val toPersist = revision(recipe, previous)
+        val group = ToolRecipeParser.normalizeGroup(recipe.group) ?: return invalidGroup()
+        val toPersist = revision(recipe.copy(group = group), previous)
         val file = fileFor(toPersist.name)
         val payload = serialize(toPersist)
         val temp = File(recipesDir, "${toPersist.name}.json.tmp")
@@ -245,16 +286,13 @@ internal class AgentToolRecipeRepository(
      * 无 Root 时，需要 Root 的配方不会出现在列表里——沿用 Eta 现有的
      * 「无 Root 就对模型隐藏」范式，避免模型必然失败地调用。
      */
-    fun schemas(rootAvailable: Boolean): List<JSONObject> {
-        val allRecipes = all()
-        val rootNeeding = rootDependentRecipes(allRecipes)
-        return allRecipes
-            .filter { it.enabled }
-            .filter { rootAvailable || it.name !in rootNeeding }
-            // 工具列表有上限：优先保留最近更新的配方，避免老配方把新工具挤掉。
-            .sortedByDescending { it.updatedAtMillis }
-            .take(ToolRecipeConstants.MAX_VISIBLE_RECIPES)
-            .map { it.toSchema() }
+    fun visibleRecipes(
+        recipes: List<ToolRecipe>,
+        rootAvailable: Boolean,
+        toolEnabled: (String) -> Boolean,
+    ): List<ToolRecipe> {
+        val rootNeeding = if (rootAvailable) emptySet() else rootDependentRecipes(recipes)
+        return recipes.filter { it.enabled && it.name !in rootNeeding && toolEnabled(it.modelToolName) }
     }
 
     /**
@@ -352,6 +390,9 @@ internal class AgentToolRecipeRepository(
         .put("version", recipe.version)
         .put("created_at_ms", recipe.createdAtMillis)
         .put("updated_at_ms", recipe.updatedAtMillis)
+
+    private fun invalidGroup(): SaveResult.Failed =
+        SaveResult.Failed("INVALID_RECIPE_GROUP", "分组名最多 40 字符，只能使用字母、数字、空格、下划线和连字符")
 
     private fun fileFor(name: String): File = File(recipesDir, "$name.json")
 

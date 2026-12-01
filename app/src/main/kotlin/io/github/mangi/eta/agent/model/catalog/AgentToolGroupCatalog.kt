@@ -20,10 +20,18 @@ internal object AgentToolGroupCatalog {
             .put("required", JSONArray().put("group")).put("additionalProperties", false),
     )
 
-    fun toolCallSchema(recipesViaCall: Boolean): JSONObject = AgentToolSchema.function(
+    fun toolCallSchema(authoringAvailable: Boolean, authoringOnly: Boolean = false): JSONObject = AgentToolSchema.function(
         CALL,
-        "Call a published tool or use the name and arguments in a tools_use_group or tools_search result." +
-            if (recipesViaCall) " Use the recipe_<name> and parameters returned by eta_author_tool or eta_list_recipes for saved recipes." else "",
+        buildString {
+            if (!authoringOnly) {
+                append("Call a published tool or use the name and arguments in a tools_use_group or tools_search result.")
+            }
+            if (authoringAvailable) {
+                if (isNotEmpty()) append(' ')
+                append("Starting on the next turn after eta_author_tool creates or updates a recipe, call it here ")
+                append("with the recipe_<name> and parameters returned by that tool.")
+            }
+        },
         JSONObject().put("type", "object")
             .put("properties", JSONObject()
                 .put("name", JSONObject().put("type", "string"))

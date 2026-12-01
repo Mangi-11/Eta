@@ -1,5 +1,15 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
+import io.github.mangi.eta.agent.runtime.resolveRuntimeTurnOrigin
+import io.github.mangi.eta.agent.runtime.usesIndependentAssistantState
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.data.repository.AgentStateFile
+import io.github.mangi.eta.data.repository.AgentStateFilesStore
+import io.github.mangi.eta.data.repository.AssistantStatePrompt
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
@@ -34,6 +44,117 @@ class AgentPromptBuilderTest {
         assertTrue(messages.any { it.contains("mounted identity") })
         assertTrue(messages.any { it.contains("ov_read") })
         assertFalse(messages.any { it.contains("provider default") })
+    }
+
+    @Test
+    fun assistantAndProactiveStateKeepsLocalFilesAndRemoteReadToolsWithoutRemotePersona() {
+        val root = java.nio.file.Files.createTempDirectory("eta-assistant-prompt").toFile()
+        try {
+            val store = AgentStateFilesStore(root)
+            val profile = mapOf(AgentStateFile.SOUL to "local persona",
+                AgentStateFile.USER to "local profile", AgentStateFile.HEARTBEAT to "local wake rules",
+                AgentStateFile.MEMORY to "local memory snapshot")
+            profile.forEach { (file, content) -> store.write(file, store.read(file).revision, content) }
+            val modes = listOf(true to ProactiveTurnOrigin.HUMAN) +
+                ProactiveTurnOrigin.entries.filter { it.isProactive }.map { false to it } +
+                (false to ProactiveTurnOrigin.HUMAN)
+            val tools = AgentOpenVikingToolCatalog.reads
+            for ((main, origin) in modes) {
+                val independent = usesIndependentAssistantState(main, origin)
+                val prompt = AgentPromptBuilder.buildSystemMessages(modelConfig("", terminalTools = false, browserTools = false),
+                    SkillContext.EMPTY, AgentMemoryContext.DISABLED, false, openVikingEnabled = true,
+                    openVikingTools = tools, openVikingPrompt = OpenVikingOpening.SystemPrompt("remote persona", "remote identity"),
+                    assistantState = store.prompt(independent)).systemContents().joinToString("\n")
+                val visible = AgentToolDirectory.schemas(AgentToolCatalog.build(
+                    terminalTools = false, browserTools = false, openVikingTools = tools,
+                )).keys
+                assertTrue(visible.containsAll(tools))
+                assertTrue(prompt.contains("ov_search"))
+                if (independent) {
+                    profile.values.forEach { assertTrue(it, prompt.contains(it)) }
+                    assertFalse(prompt.contains("remote persona") || prompt.contains("remote identity"))
+                } else {
+                    assertTrue(prompt.contains("remote persona") && prompt.contains("remote identity"))
+                    assertFalse(prompt.contains("local persona") || prompt.contains("local wake rules"))
+                }
+            }
+            AgentStateFile.entries.forEach { file -> store.write(file, store.read(file).revision, "") }
+            val blankState = AgentPromptBuilder.buildSystemMessages(
+                modelConfig("", terminalTools = false, browserTools = false),
+                SkillContext.EMPTY, AgentMemoryContext.DISABLED, false, assistantState = store.prompt(true),
+            ).systemContents().joinToString("\n")
+            AgentStateFile.entries.forEach { assertTrue(it.fileName, blankState.contains(it.fileName)) }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun activeCustomizationEmitsEachAssistantStateFileExactlyOnce() {
+        val customization = PromptCustomization(
+            enabled = true,
+            segmentOverrides = mapOf("base" to "Customized base prompt"),
+        )
+        assertTrue(customization.active)
+        val assistantState = AssistantStatePrompt(
+            soul = "Fixture assistant persona",
+            user = "Fixture user preferences",
+            heartbeat = "Fixture wake policy",
+            memory = "Fixture local memory",
+            independentPersona = true,
+        )
+        val system = AgentPromptBuilder.buildSystemMessages(
+            config = modelConfig("Provider default", terminalTools = false, browserTools = false),
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext(
+                enabled = true,
+                revision = "a".repeat(64),
+                byteSize = 64,
+                coreContent = "Fixture conversation memory pin",
+                coreTruncated = false,
+                headingIndex = "",
+                coreBudgetChars = 8_000,
+            ),
+            rootAvailable = false,
+            customization = customization,
+            assistantState = assistantState,
+        ).systemContents().joinToString("\n")
+
+        assertTrue(system.contains("Customized base prompt"))
+        assertFalse(system.contains("Fixture conversation memory pin"))
+        val expected = mapOf(
+            AgentStateFile.SOUL to assistantState.soul,
+            AgentStateFile.USER to assistantState.user,
+            AgentStateFile.HEARTBEAT to assistantState.heartbeat,
+            AgentStateFile.MEMORY to assistantState.memory,
+        )
+        for ((file, body) in expected) {
+            assertEquals(file.fileName, 1, Regex.fromLiteral(file.fileName).findAll(system).count())
+            assertEquals(file.fileName, 1, Regex.fromLiteral(requireNotNull(body)).findAll(system).count())
+        }
+    }
+
+    @Test
+    fun ordinaryScheduledTasksKeepOrdinaryStateAndAssistantTriggersUseIndependentState() {
+        for (mode in listOf(ScheduledTaskSessionMode.DEDICATED, ScheduledTaskSessionMode.ISOLATED)) {
+            val origin = resolveRuntimeTurnOrigin(requested = null, sessionMode = mode, isJobNotice = false)
+            assertEquals(mode.name, ProactiveTurnOrigin.HUMAN, origin)
+            assertFalse(mode.name, usesIndependentAssistantState(personalAssistant = false, origin = origin))
+        }
+
+        val routine = resolveRuntimeTurnOrigin(null, ScheduledTaskSessionMode.PERSONAL_ASSISTANT, isJobNotice = false)
+        assertEquals(ProactiveTurnOrigin.ROUTINE, routine)
+        assertTrue(usesIndependentAssistantState(personalAssistant = false, origin = routine))
+        for (requested in listOf(ProactiveTurnOrigin.ROUTINE, ProactiveTurnOrigin.FEED, ProactiveTurnOrigin.GOAL_CHECK)) {
+            val origin = resolveRuntimeTurnOrigin(requested, sessionMode = null, isJobNotice = false)
+            assertEquals(requested, origin)
+            assertTrue(usesIndependentAssistantState(personalAssistant = false, origin = origin))
+        }
+
+        val interactive = resolveRuntimeTurnOrigin(null, sessionMode = null, isJobNotice = false)
+        assertEquals(ProactiveTurnOrigin.HUMAN, interactive)
+        assertTrue(usesIndependentAssistantState(personalAssistant = true, origin = interactive))
+        val jobNotice = resolveRuntimeTurnOrigin(null, sessionMode = null, isJobNotice = true)
+        assertEquals(ProactiveTurnOrigin.BACKGROUND_JOB, jobNotice)
+        assertFalse(usesIndependentAssistantState(personalAssistant = false, origin = jobNotice))
     }
 
     @Test

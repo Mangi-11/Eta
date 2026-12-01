@@ -17,6 +17,7 @@ import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
+import io.github.mangi.eta.data.model.ProactiveSettings
 import io.github.mangi.eta.data.model.ImageGenSettings
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.SubagentSettings
@@ -35,6 +36,7 @@ internal object SettingsDataStore {
     private val OPENVIKING_SETTINGS = stringPreferencesKey("openviking_settings_v1")
     private val IMAGE_GEN_SETTINGS = stringPreferencesKey("image_gen_settings_v1")
     private val SUBAGENT_SETTINGS = stringPreferencesKey("subagent_settings_v1")
+    private val PROACTIVE_SETTINGS = stringPreferencesKey("proactive_settings_v1")
     private val CONVERSATION_TITLE_SETTINGS = stringPreferencesKey("conversation_title_settings_v1")
     private val ASSISTANT_OVERLAY_SETTINGS = stringPreferencesKey("assistant_overlay_settings_v1")
     private val speechJson = Json {
@@ -134,6 +136,34 @@ internal object SettingsDataStore {
     suspend fun setSubagentSettings(settings: SubagentSettings) {
         ensureInitialized()
         dataStore.edit { it[SUBAGENT_SETTINGS] = speechJson.encodeToString(settings) }
+    }
+
+    fun proactiveSettingsFlow(): Flow<ProactiveSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause -> if (cause is IOException) emit(emptyPreferences()) else throw cause }
+            .map { prefs ->
+                prefs[PROACTIVE_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<ProactiveSettings>(raw) }.getOrNull()
+                } ?: ProactiveSettings()
+            }
+    }
+
+    suspend fun proactiveSettings(): ProactiveSettings = proactiveSettingsFlow().first()
+
+    suspend fun setProactiveSettings(settings: ProactiveSettings) {
+        ensureInitialized()
+        dataStore.edit { it[PROACTIVE_SETTINGS] = speechJson.encodeToString(settings) }
+    }
+
+    suspend fun updateProactiveSettings(update: (ProactiveSettings) -> ProactiveSettings) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            val current = prefs[PROACTIVE_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<ProactiveSettings>(raw) }.getOrNull()
+            } ?: ProactiveSettings()
+            prefs[PROACTIVE_SETTINGS] = speechJson.encodeToString(update(current))
+        }
     }
 
     fun conversationTitleSettingsFlow(): Flow<ConversationTitleSettings> {

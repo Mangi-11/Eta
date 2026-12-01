@@ -17,6 +17,9 @@ import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ProactiveSettings
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.data.model.TaskModelBinding
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.model.runtimeProviderType
@@ -48,6 +51,45 @@ internal object RuntimeConfigRepository {
     suspend fun setSubagentSettings(settings: SubagentSettings) {
         SettingsDataStore.setSubagentSettings(settings)
     }
+
+    fun proactiveSettingsFlow() = SettingsDataStore.proactiveSettingsFlow()
+
+    suspend fun proactiveSettings() = SettingsDataStore.proactiveSettings()
+
+    suspend fun setProactiveSettings(settings: ProactiveSettings) = SettingsDataStore.setProactiveSettings(settings)
+
+    /** 显式任务配置、任务类型绑定与主模型依次回退。 */
+    suspend fun proactiveModelConfigFor(
+        origin: ProactiveTurnOrigin,
+        overrideModelId: String? = null,
+        overrideEffort: ReasoningEffort? = null,
+    ): AgentModelClient.ModelConfig? {
+        ProviderRepository.ensureBuiltInsMerged()
+        val providers = ProviderRepository.allProviders()
+        return resolveProactiveModel(proactiveSettings().bindingFor(origin), overrideModelId, overrideEffort,
+            lookup = { id -> providers.enabledModel(id)?.let { (provider, model) -> buildRuntimeConfig(provider, model) } },
+            fallback = { currentRuntimeConfig() },
+        )
+    }
+
+    internal suspend fun resolveProactiveModel(
+        binding: TaskModelBinding,
+        overrideModelId: String?,
+        overrideEffort: ReasoningEffort?,
+        lookup: (String) -> AgentModelClient.ModelConfig?,
+        fallback: suspend () -> AgentModelClient.ModelConfig?,
+    ): AgentModelClient.ModelConfig? {
+        val base = overrideModelId?.takeIf(String::isNotBlank)?.let(lookup)
+            ?: binding.modelId?.takeIf(String::isNotBlank)?.let(lookup)
+            ?: fallback() ?: return null
+        val requested = overrideEffort ?: ReasoningEffort.fromWireValue(binding.reasoningEffort) ?: return base
+        val effort = base.reasoningCapabilities?.normalize(requested)
+            ?: if (requested == ReasoningEffort.OFF) requested else base.effectiveReasoningEffort
+        return base.copy(reasoningEffort = effort, thinkingEnabled = effort.enablesReasoning)
+    }
+
+    suspend fun updateProactiveSettings(update: (ProactiveSettings) -> ProactiveSettings) =
+        SettingsDataStore.updateProactiveSettings(update)
 
     fun conversationTitleSettingsFlow() = SettingsDataStore.conversationTitleSettingsFlow()
 

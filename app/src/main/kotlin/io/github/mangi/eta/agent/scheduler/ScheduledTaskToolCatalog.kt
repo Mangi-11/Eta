@@ -137,8 +137,8 @@ internal object ScheduledTaskToolCatalog {
                 "session_mode",
                 JSONObject()
                     .put("type", "string")
-                    .put("enum", JSONArray(listOf("isolated", "dedicated")))
-                    .put("description", "会话归属：isolated 每次独立归档不刷主聊天（默认）；dedicated 归入固定专属对话频道。"),
+                    .put("enum", JSONArray(listOf("isolated", "dedicated", "personal_assistant")))
+                    .put("description", "会话归属：isolated 每次独立归档不刷主聊天（默认）；dedicated 归入固定专属对话频道；personal_assistant 将结论交付个人助理主会话。"),
             )
             .put(
                 "enabled",
@@ -151,6 +151,12 @@ internal object ScheduledTaskToolCatalog {
                 JSONObject()
                     .put("type", "boolean")
                     .put("description", "是否允许后台操作第三方应用界面（GUI），默认 false 以确保锁屏时静默安全执行。"),
+            )
+            .put(
+                "allow_recipes",
+                JSONObject()
+                    .put("type", "boolean")
+                    .put("description", "是否允许使用自建工具（默认 true）。仍须启用全局自建工具设置，并遵守任务权限。"),
             )
             .put(
                 "timeout_seconds",

@@ -5,7 +5,6 @@ import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
-import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.catalog.AgentToolSearchCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
@@ -22,15 +21,24 @@ import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.RecipeRunSnapshot
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeConstants
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 
 class AgentToolGroupsTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     @Test
     fun everyEtaSchemaHasExactlyOneGroup() {
         val additional = JSONArray().also {
@@ -189,29 +197,133 @@ class AgentToolGroupsTest {
     }
 
     @Test
-    fun recipesAreNativeOnlyInOffMode() {
-        val recipe = AgentToolSchema.function("recipe_fixture", "Fixture", JSONObject().put("type", "object"))
+    fun recipesFollowGlobalLoadingModeAndShareTheIndexWithMcp() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val recipe = recipe("fixture", "Home Lab")
+        assertTrue(store.save(recipe) is AgentToolRecipeRepository.SaveResult.Ok)
+        val snapshot = RecipeRunSnapshot.load(store, rootAvailable = false)
         for (mode in listOf("off", "search", "group")) {
-            var rounds = 0
             val executed = mutableListOf<String>()
+            var round = 0
             AgentModelClient.complete(
                 config, "hello", AgentModelClient.ToolExecutor {
                     executed += it.name
                     AgentModelClient.ToolResult("""{"ok":true}""")
                 },
-                toolLoadingMode = mode, recipesEnabled = true, recipeToolsProvider = { JSONArray().put(recipe) },
+                toolLoadingMode = mode, recipesEnabled = true, recipeProjectionProvider = { snapshot },
+                mcpProjection = McpRunSnapshot(listOf(tool())),
                 provider = provider { request ->
                     val native = mode == "off"
-                    assertEquals(native, "recipe_fixture" in AgentToolDirectory.schemas(request.tools))
-                    if (++rounds == 1) {
-                        if (native) response("recipe_fixture") else
-                            response(AgentToolGroupCatalog.CALL, """{"name":"recipe_fixture"}""")
-                    } else response()
+                    val names = AgentToolDirectory.schemas(request.tools).keys
+                    assertEquals(native, recipe.modelToolName in names)
+                    assertEquals(!native, systemMessages(request).toString().contains("recipe:home_lab"))
+                    assertEquals(!native, systemMessages(request).toString().contains("mcp:fixture"))
+                    assertEquals(mode == "search", AgentToolSearchCatalog.SEARCH in names)
+                    when (++round) {
+                        1 -> when (mode) {
+                            "off" -> response(recipe.modelToolName)
+                            "search" -> response(AgentToolSearchCatalog.SEARCH, """{"query":"recipe_fix"}""")
+                            else -> response(AgentToolGroupCatalog.USE_GROUP, """{"group":"recipe:home_lab"}""")
+                        }
+                        2 -> if (native) response() else response(AgentToolGroupCatalog.CALL, """{"name":"recipe_fixture"}""")
+                        else -> response()
+                    }
                 },
             )
-            assertEquals(listOf("recipe_fixture"), executed)
+            assertEquals(listOf(recipe.modelToolName), executed)
         }
     }
+
+    @Test
+    fun toolFilterLimitsRecipeDiscoveryAndWrappedCallsToPermittedMembers() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val keep = recipe("allowed_tool", "Fixtures")
+        val remove = recipe("filtered_tool", keep.group)
+        store.restoreBackup(listOf(keep, remove))
+        val dispatched = mutableListOf<String>()
+        var round = 0
+        AgentModelClient.complete(
+            config, "Use the saved tool", AgentModelClient.ToolExecutor {
+                dispatched += it.name
+                AgentModelClient.ToolResult("""{"ok":true}""")
+            },
+            recipesEnabled = true,
+            recipeProjectionProvider = { RecipeRunSnapshot.load(store, it.rootAvailable) },
+            toolLoadingMode = "group",
+            toolFilter = { full ->
+                val schema = AgentToolDirectory.schemas(full).getValue(keep.modelToolName)
+                JSONArray().put(schema)
+            },
+            provider = provider { request ->
+                val index = systemMessages(request).toString()
+                assertTrue(index.contains(keep.name))
+                assertFalse(index.contains(remove.name))
+                when (++round) {
+                    1 -> response(AgentToolGroupCatalog.USE_GROUP, """{"group":"recipe:fixtures"}""")
+                    2 -> response(AgentToolGroupCatalog.CALL, """{"name":"${remove.modelToolName}"}""")
+                    3 -> {
+                        assertTrue(request.messages.toString().contains("TOOL_NOT_AVAILABLE"))
+                        response(AgentToolGroupCatalog.CALL, """{"name":"${keep.modelToolName}"}""")
+                    }
+                    else -> response()
+                }
+            },
+        )
+        assertEquals(listOf(keep.modelToolName), dispatched)
+    }
+
+    @Test
+    fun recipeSnapshotFiltersRootAndDisabledToolsAndKeepsStableIds() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val root = recipe("root_fixture", "Home-Lab").copy(steps = listOf(ToolRecipeStep.RootShell("id")))
+        val composed = recipe("root_composed", "Home Lab").copy(steps = listOf(ToolRecipeStep.Compose(root.name)))
+        val recipes = listOf(
+            root, composed, recipe("fixture", "Home Lab"), recipe("other_fixture", "家庭"),
+            recipe("default_fixture"), recipe("switched_off", "Hidden"),
+            recipe("disabled_fixture", "Disabled").copy(enabled = false),
+        )
+        recipes.forEach { assertTrue(store.save(it) is AgentToolRecipeRepository.SaveResult.Ok) }
+        fun snapshot(rootAvailable: Boolean) = RecipeRunSnapshot.load(store, rootAvailable) { it != "recipe_switched_off" }
+        val visible = snapshot(false).deferredGroups()
+        assertEquals(setOf("recipe_fixture", "recipe_other_fixture", "recipe_default_fixture"),
+            visible.flatMap { it.toolNames }.toSet())
+        val withRoot = snapshot(true).deferredGroups()
+        assertTrue(visible.all { group -> withRoot.any { it.id == group.id } })
+        assertEquals("recipe:default", visible.single { "recipe_default_fixture" in it.toolNames }.id)
+        assertEquals(withRoot.size, withRoot.map { it.id }.toSet().size)
+        assertEquals(RecipeRunSnapshot.groupIds(recipes.map { it.group }),
+            RecipeRunSnapshot.groupIds(recipes.reversed().map { it.group }))
+        assertTrue(visible.single { "recipe_other_fixture" in it.toolNames }.id.startsWith("recipe:group__"))
+    }
+
+    @Test
+    fun snapshotCapsVisibleRecipesAfterApplyingToolToggles() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val names = (1..30).map { "fixture_" + it.toString().padStart(2, '0') }
+        store.restoreBackup(names.map { recipe(it, "Fixtures") })
+        val snapshot = RecipeRunSnapshot.load(store, rootAvailable = false) { it != "recipe_fixture_01" }
+        val group = snapshot.deferredGroups().single()
+        assertEquals(ToolRecipeConstants.MAX_VISIBLE_RECIPES, group.toolNames.size)
+        assertEquals(names.drop(1).take(24).map { "recipe_$it" }, group.toolNames.toList())
+        assertTrue(group.summary.contains("fixture_07"))
+        assertFalse(group.summary.contains("fixture_08"))
+    }
+
+    @Test
+    fun recipeGroupMarkersRestoreAliasesWithoutShadowingBuiltinGroups() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        store.save(recipe("fixture", "web"))
+        val groups = RecipeRunSnapshot.load(store, false).deferredGroups()
+        val marker = AgentToolGroups.openedGroupsMarker(setOf("web", groups.single().id))!!
+        val summary = AgentModelClient.ConversationMessage("assistant", marker, contextSummary = true)
+        assertEquals(setOf("web", "recipe:web"), AgentToolGroups.openedGroupsFromHistory(listOf(summary), groups))
+        assertEquals("recipe:web", AgentToolGroups.groupOfTool("recipe_fixture", groups))
+    }
+
+    private fun recipe(name: String, group: String = "") = ToolRecipe(
+        name, "Fixture", JSONObject().put("type", "object").put("properties", JSONObject()),
+        listOf(ToolRecipeStep.Literal("fixture")), group = group,
+    )
 
     private fun systemMessages(request: ProviderRequest) =
         (0 until request.messages.length()).map(request.messages::getJSONObject).filter { it.optString("role") == "system" }

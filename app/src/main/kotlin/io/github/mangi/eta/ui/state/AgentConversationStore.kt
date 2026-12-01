@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.proactive.ProactiveMainSessionMerger
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.core.AppStrings
@@ -101,25 +104,38 @@ internal object AgentConversationStore {
                         phase = "delete_conversations"
                         (stored.keys - current.keys).forEach { dao.deleteConversation(it) }
                         for ((id, state) in current) {
+                            val assistant = id == PersonalAssistantSession.CONVERSATION_ID
                             if (!state.isConversationLoaded) {
                                 val row = stored[id] ?: continue
-                                if (row.title != state.title || row.updatedAt != state.updatedAt || row.isPinned != state.isPinned) {
+                                if (!assistant && (row.title != state.title || row.updatedAt != state.updatedAt || row.isPinned != state.isPinned)) {
                                     dao.updateConversationTitle(id, state.title, state.updatedAt, state.isPinned)
                                 }
                                 continue
                             }
                             val old = previous[id].takeIf { id in stored && it?.isConversationLoaded == true }
+                            // 独立提交的主动结果可能在 UI 保存队列的两个快照间到达。
+                            val knownIds = (old?.messages.orEmpty() + state.messages).mapTo(hashSetOf()) { it.id }
+                            val deliveries = if (assistant) dao.proactiveDeliveryRows(id, state.messageStartIndex)
+                                .filterNot { it.id in knownIds }.map { dao.restoreMessage(it) } else emptyList()
+                            val historyIds = (old?.journal.orEmpty() + state.journal).mapTo(hashSetOf()) { it.messageId }
+                            val deliveryHistory = if (assistant) {
+                                AgentConversationCodec.decodeTranscript(dao.contextCheckpoint(id)?.journalJson)
+                                    .filter { ProactiveMainSessionMerger.isDeliveryMessage(it.messageId) &&
+                                        it.messageId !in historyIds }
+                            } else emptyList()
                             if (old == null || !state.sameMetadata(old)) {
                                 phase = "encode_metadata"
                                 val row = ConversationEntity(
-                                    id = id, title = state.title,
+                                    id = id, title = if (assistant) PersonalAssistantSession.TITLE else state.title,
                                     thinkingEnabled = state.reasoningEffort.enablesReasoning,
                                     reasoningEffort = state.reasoningEffort.wireValue,
                                     appliedRuntimeRunIdsJson = json.encodeToString(state.appliedRuntimeRunIds),
                                     roleplayJson = state.roleplay?.let { json.encodeToString(it) }.orEmpty(),
                                     revisionsJson = if (state.roleplay == null) "" else json.encodeToString(state.roleplayMessages),
                                     createdAt = stored[id]?.createdAt ?: state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
-                                    updatedAt = state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
+                                    updatedAt = if (assistant) maxOf(state.updatedAt, stored[id]?.updatedAt ?: 0L)
+                                        else state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
+                                    kind = if (assistant) PersonalAssistantSession.KIND else "chat",
                                     modelId = state.modelId,
                                     isPinned = state.isPinned,
                                 )
@@ -130,11 +146,11 @@ internal object AgentConversationStore {
                                 val missing = dao.contextCheckpointRow(id) == null
                                 phase = "encode_history"
                                 val history = if (missing || old == null || state.history != old.history) {
-                                    AgentConversationCodec.encodeConversationCheckpoint(state.history)
+                                    AgentConversationCodec.encodeConversationCheckpoint(state.history + deliveryHistory)
                                 } else null
                                 phase = "encode_journal"
                                 val journal = if (missing || old == null || state.journal != old.journal) {
-                                    AgentConversationCodec.encodeTranscriptForStorage(state.journal)
+                                    AgentConversationCodec.encodeTranscriptForStorage(state.journal + deliveryHistory)
                                 } else null
                                 phase = "write_checkpoint"
                                 dao.updateContextCheckpoint(id, history, journal)
@@ -159,6 +175,8 @@ internal object AgentConversationStore {
                                     phase = "write_message"
                                     dao.insertMessages(listOf(row))
                                 }
+                                val next = dao.nextMessageIndex(id)
+                                dao.insertMessages(deliveries.mapIndexed { index, row -> row.copy(sortIndex = next + index) })
                             }
                             if (state.roleplay != null && state.roleplayMessages.revisions != old?.roleplayMessages?.revisions) {
                                 val visibleIds = state.messages.mapTo(mutableSetOf()) { it.id }
@@ -173,7 +191,8 @@ internal object AgentConversationStore {
                         }
                         phase = "write_selection"
                         val selected = selectedConversationId?.takeIf { it in current }
-                            ?: current.maxByOrNull { it.value.updatedAt }?.key
+                            ?: current.filterKeys { it != PersonalAssistantSession.CONVERSATION_ID }
+                                .maxByOrNull { it.value.updatedAt }?.key
                         if (selected == null) dao.deleteState()
                         else dao.insertState(ConversationStateEntity(selectedConversationId = selected))
                     }
@@ -191,7 +210,7 @@ internal object AgentConversationStore {
 
     private suspend fun loadSnapshot(context: Context): Snapshot {
         val dao = EtaDatabase.get(context).conversationDao()
-        val conversations = dao.conversationIndex()
+        val conversations = dao.conversationIndex(includePersonalAssistant = true)
         if (conversations.isEmpty()) {
             return Snapshot(
                 selectedConversationId = null,
@@ -228,10 +247,10 @@ internal object AgentConversationStore {
 
         val selected = dao.state()?.selectedConversationId
             ?.takeIf { it in states }
-            ?: states.keys.first()
-        val loaded = loadConversation(context, selected)
-        if (loaded != null) states[selected] = loaded
-        val unaligned = if (loaded != null &&
+            ?: conversations.firstOrNull { it.kind != PersonalAssistantSession.KIND }?.id
+        val loaded = selected?.let { loadConversation(context, it) }
+        if (selected != null && loaded != null) states[selected] = loaded
+        val unaligned = if (selected != null && loaded != null &&
             dao.nextMessageIndex(selected) != loaded.messageStartIndex + loaded.messages.size
         ) setOf(selected) else emptySet()
 
@@ -454,6 +473,8 @@ internal object AgentConversationStore {
                 content = content,
                 imagesJson = images.toJsonArrayString(),
                 isEdited = isEdited,
+                origin = turnOrigin.wireValue,
+                originLabel = originLabel,
             )
 
             is AgentMessageUi -> {
@@ -465,7 +486,10 @@ internal object AgentConversationStore {
                         conversationId = conversationId,
                         sortIndex = sortIndex,
                         type = TYPE_ASSISTANT,
-                        content = content,
+                        content = displayContent,
+                        origin = origin,
+                        originLabel = originLabel,
+                        proactiveMetaJson = proactiveMetaJson,
                         renderMarkdown = renderMarkdown,
                         contextTokens = usage?.contextTokens,
                         inputTokens = usage?.inputTokens,
@@ -550,6 +574,8 @@ internal object AgentConversationStore {
                 images = imagesJson.toStringList(),
                 isEdited = isEdited,
                 origin = if (type == TYPE_JOB_NOTICE) UserMessageOrigin.BackgroundJob else UserMessageOrigin.Human,
+                proactiveOrigin = origin,
+                originLabel = originLabel,
             )
 
             TYPE_ASSISTANT -> AgentMessageUi(
@@ -557,6 +583,10 @@ internal object AgentConversationStore {
                 content = content,
                 isStreaming = false,
                 renderMarkdown = renderMarkdown ?: true,
+                origin = origin,
+                originLabel = originLabel,
+                proactiveMetaJson = proactiveMetaJson,
+                filterProactiveFences = conversationId == PersonalAssistantSession.CONVERSATION_ID,
                 usage = TokenUsageUi(
                     contextTokens = contextTokens,
                     inputTokens = inputTokens,
@@ -670,7 +700,7 @@ internal object AgentConversationStore {
             when (message.type) {
                 TYPE_USER, TYPE_JOB_NOTICE -> AgentModelClient.ConversationMessage(
                     role = message.type,
-                    content = if (message.type == TYPE_JOB_NOTICE) io.github.mangi.eta.agent.runtime.AgentJobNotice.modelText(message.content) else message.content,
+                    content = if (message.type == TYPE_JOB_NOTICE && !ProactiveTurnOrigin.fromWireValue(message.origin).isProactive) io.github.mangi.eta.agent.runtime.AgentJobNotice.modelText(message.content) else message.content,
                     messageId = if (message.type == TYPE_JOB_NOTICE) message.id else "",
                 )
                 TYPE_ASSISTANT -> message.content

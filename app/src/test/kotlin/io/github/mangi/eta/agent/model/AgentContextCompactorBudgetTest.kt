@@ -42,7 +42,7 @@ class AgentContextCompactorBudgetTest {
             }
             var calls = 0
             val result = AgentContextCompactor(config, provider { calls++; "保留已确认的证据与结论。" },
-                AgentRunController(), resolveSummaryModel = { null }).compact(messages, 0)
+                AgentRunController()).compact(messages, 0)
             assertEquals("不可行的四轮边界应在请求前跳过", 1, calls)
             assertTrue(cost(result).toLong() <= cost(messages).toLong() * 85 / 100)
             assertTrue(result.getJSONObject(0).getInt("_eta_compacted_users") > 2)
@@ -74,7 +74,7 @@ class AgentContextCompactorBudgetTest {
             var evaluations = 0
             val failure = assertThrows(AgentModelFailure::class.java) {
                 AgentContextCompactor(config, provider { calls++; error("前缀与最新附件已超目标，不能请求摘要") },
-                    AgentRunController(), candidateTokens = { evaluations++; cost(it) }, resolveSummaryModel = { null })
+                    AgentRunController(), candidateTokens = { evaluations++; cost(it) })
                     .compact(messages, 1)
             }
             assertEquals("CONTEXT_NO_REDUCTION", failure.code)
@@ -116,15 +116,44 @@ class AgentContextCompactorBudgetTest {
             limit = promptLimit(request)
             assertEquals(limit, request.outputLimit)
             "简明摘要"
-        }, AgentRunController(), resolveSummaryModel = { null }).compact(messages, 1)
+        }, AgentRunController()).compact(messages, 1)
         val skeleton = JSONArray(result.toString())
         val summary = skeleton.getJSONObject(1)
         summary.put("content", summary.getString("content").removeSuffix("简明摘要"))
-        val target = minOf(cost(messages).toLong() * 85 / 100, config.contextWindow!!.toLong() * 80 / 100)
+        val target = minOf(cost(messages).toLong() * 85 / 100, config.contextWindow!!.toLong() * 60 / 100)
         assertEquals((target - cost(skeleton)).toInt(), limit)
         assertTrue(limit in 128 until 24_000)
         assertEquals(1, calls)
         assertTrue(cost(result) <= target)
+    }
+
+    @Test fun pressureCompactionLeavesRoomForAnEightyThousandTokenToolBatch() {
+        val window = 512_000
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", "固定"))
+        repeat(6) { turn ->
+            messages.put(AgentConversationCodec.userTextMessage("请求 $turn"))
+                .put(JSONObject().put("role", "assistant").put("content", "证".repeat(68_000)))
+        }
+        messages.put(AgentConversationCodec.userTextMessage("当前请求"))
+        var requests = 0
+        val session = AgentContextSession(config.copy(contextWindow = window), messages, 1, "burst",
+            provider { requests++; "已核实此前结果。" }, AgentRunController(), {}, {}, enableCacheReuse = true)
+        session.observeInputTokens(409_599)
+        session.compact()
+        assertEquals(0, requests)
+        session.observeInputTokens(409_600)
+        session.compact()
+        assertEquals(1, requests)
+        assertTrue(session.effectiveTokens() <= 307_200)
+        assertTrue(session.snapshot()!!.messages.any { it.role == "user" && it.content == "当前请求" })
+
+        val calls = (1..8).map { AgentModelClient.ToolCall("burst-$it", "read_file", "{}") }
+        messages.put(AgentConversationCodec.assistantHistoryMessage(JSONObject().put("content", ""), calls))
+        calls.forEach { messages.put(AgentConversationCodec.toolResultMessage(it, AgentModelClient.ToolResult("证".repeat(10_000)))) }
+        assertTrue(session.effectiveTokens() < 409_600)
+        session.compact()
+        assertEquals(1, requests)
+        assertEquals(8, session.snapshot()!!.messages.count { it.toolCallId.startsWith("burst-") })
     }
 
     @Test fun toolSchemasAndSessionRequestProjectionParticipateInTheSamePreflight() {
@@ -136,7 +165,7 @@ class AgentContextCompactorBudgetTest {
         var calls = 0
         val model = provider { calls++; error("固定成本无法缩减，不应请求模型") }
         assertEquals("CONTEXT_NO_REDUCTION", assertThrows(AgentModelFailure::class.java) {
-            AgentContextCompactor(config, model, AgentRunController(), mainTools = tools, resolveSummaryModel = { null })
+            AgentContextCompactor(config, model, AgentRunController(), mainTools = tools)
                 .compact(messages, 1)
         }.code)
         val manual = AgentContextSession(config, JSONArray(original), 1, "manual-tools", model, AgentRunController(),

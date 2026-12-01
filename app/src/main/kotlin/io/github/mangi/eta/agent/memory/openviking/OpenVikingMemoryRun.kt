@@ -17,8 +17,12 @@ internal class OpenVikingMemoryRun private constructor(
     private val userMessageId: String?,
     private val provenance: OpenVikingCaptureProvenance,
     private val capture: OpenVikingRunCapture?,
+    private val independentPersona: Boolean,
+    private val proactive: Boolean,
 ) : AgentRequestContext, AutoCloseable {
-    val toolNames: Set<String> = AgentOpenVikingToolCatalog.allowedNames(runtime.settings)
+    val toolNames: Set<String> = AgentOpenVikingToolCatalog.allowedNames(runtime.settings).let {
+        if (proactive) it.intersect(AgentOpenVikingToolCatalog.reads) else it
+    }
 
     override fun prepare(messages: JSONArray) {
         runtime.prepare(messages)
@@ -32,14 +36,15 @@ internal class OpenVikingMemoryRun private constructor(
     }
 
     fun prewarm(tools: Set<String>): OpenVikingOpening.SystemPrompt =
-        runtime.startPrewarm(request.history, userMessageId, request.prompt, tools).also {
+        runtime.startPrewarm(request.history, userMessageId, request.prompt, tools,
+            injectPersona = !independentPersona).also {
             if (it.soul.isNotBlank() || it.identity.isNotBlank()) provenance.sawRemoteMemory()
         }
 
     fun compacted(operationId: String) = runtime.compacted(operationId)
 
     fun systemPromptAfterCompaction(): OpenVikingOpening.SystemPrompt? =
-        runtime.systemPromptAfterCompaction()?.also {
+        if (independentPersona) null else runtime.systemPromptAfterCompaction()?.also {
             if (it.soul.isNotBlank() || it.identity.isNotBlank()) provenance.sawRemoteMemory()
         }
 
@@ -75,17 +80,19 @@ internal class OpenVikingMemoryRun private constructor(
             runController: AgentRunController,
             memoryEnabled: Boolean,
             initialInputIsJobNotice: Boolean = false,
+            independentPersona: Boolean = false,
+            proactive: Boolean = false,
         ): OpenVikingMemoryRun? {
-            // Scheduled and external adapter runs do not inherit the main chat's private memory.
             when (request.handoff?.source) {
                 null, AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE, AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> Unit
+                AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE -> if (!proactive) return null
                 else -> return null
             }
             val runtime = OpenVikingRuntimeContext.create(
                 context, scope, runController, roleplay = false, memoryEnabled = memoryEnabled,
-                skipRecallMessageId = inputId.takeIf { initialInputIsJobNotice },
+                skipRecallMessageId = inputId.takeIf { initialInputIsJobNotice || proactive },
             ) ?: return null
-            val humanInput = request.operation == AgentRuntimeWire.OP_CHAT && !initialInputIsJobNotice
+            val humanInput = request.operation == AgentRuntimeWire.OP_CHAT && !initialInputIsJobNotice && !proactive
             val screenOrImages = request.assistantScreenContext.isNotBlank() || request.images.isNotEmpty()
             val provenance = OpenVikingCaptureProvenance().apply {
                 if (screenOrImages || request.history.any {
@@ -98,7 +105,8 @@ internal class OpenVikingMemoryRun private constructor(
                 context, scope, request.runId, inputId, request.prompt, roleplay = false,
                 userOrigin = humanInput, history = request.history, screenOrImages = screenOrImages,
             )
-            return OpenVikingMemoryRun(request, runtime, inputId.takeIf { humanInput }, provenance, capture)
+            return OpenVikingMemoryRun(request, runtime, inputId.takeIf { humanInput }, provenance, capture,
+                independentPersona, proactive)
         }
     }
 }

@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
 import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroupCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
@@ -40,7 +42,6 @@ class AgentToolProgressiveTest {
     fun callForwardsNativeToolsWithValidationAndRejectsUnavailableTargets() {
         val progressive = progressive(nativeGroups = setOf("terminal"))
         val full = JSONArray().also(AgentTerminalToolCatalog::appendTo).put(schema("fetch_url"))
-            .put(schema("recipe_disabled"))
         AgentToolGroupCatalog.names.forEach { full.put(schema(it)) }
         progressive.project(full)
 
@@ -73,8 +74,76 @@ class AgentToolProgressiveTest {
         assertEquals("TOOL_NOT_AVAILABLE", JSONObject(result.content).getString("code"))
     }
 
+    @Test
+    fun existingRecipesNeedDiscoveryButSuccessfulAuthoringUsesLiveSchemaOnNextTurn() {
+        val name = "recipe_fixture"
+        val created = "recipe_new_fixture"
+        val group = AgentToolGroup("recipe:default", "Fixtures", setOf(name))
+        val live = mutableMapOf(
+            name to schema(name),
+            created to schema(created),
+        )
+        val projection = AgentProgressiveTools(
+            Prefs.Keys.TOOL_LOADING_MODE_GROUP, listOf(group), setOf("extensions"), emptySet(),
+            liveRecipeSchema = live::get,
+        )
+        val directory = JSONArray().put(schema(name)).put(schema(AgentRecipeToolCatalog.AUTHOR_TOOL))
+        val published = projection.project(directory).toString()
+        val executed = mutableListOf<String>()
+        fun invoke(tool: String, args: JSONObject, round: Int) = JSONObject(projection.execute(
+            AgentModelClient.ToolCall("$round-$tool", tool, args.toString(), round),
+        ) { call ->
+            executed += call.name
+            val reply = JSONObject().put("ok", true)
+            if (call.name == AgentRecipeToolCatalog.AUTHOR_TOOL) {
+                reply.put("action", args.getString("action")).put("tool_name", args.getString("tool_name"))
+            }
+            AgentModelClient.ToolResult(reply.toString())
+        }.content)
+        fun call(target: String, round: Int, args: JSONObject = JSONObject()) =
+            invoke(AgentToolGroupCatalog.CALL, JSONObject().put("name", target).put("arguments", args), round)
+
+        assertEquals("TOOL_NOT_AVAILABLE", call(name, 1).getString("code"))
+        assertEquals("TOOL_NOT_AVAILABLE", call(created, 1).getString("code"))
+        assertEquals("recipe:default", invoke(AgentToolGroupCatalog.USE_GROUP,
+            JSONObject().put("group", group.id), 1).getString("group"))
+        assertEquals(true, call(name, 2).getBoolean("ok"))
+
+        invoke(AgentRecipeToolCatalog.AUTHOR_TOOL, JSONObject().put("action", "create").put("tool_name", created), 2)
+        assertEquals("TOOL_NOT_AVAILABLE", call(created, 2).getString("code"))
+        assertEquals(true, call(created, 3).getBoolean("ok"))
+
+        live[name] = AgentToolSchema.function(name, "Updated", JSONObject().put("type", "object")
+            .put("properties", JSONObject().put("value", JSONObject().put("type", "string")))
+            .put("required", JSONArray().put("value")))
+        invoke(AgentRecipeToolCatalog.AUTHOR_TOOL, JSONObject().put("action", "update").put("tool_name", name), 3)
+        assertEquals("TOOL_NOT_AVAILABLE", call(name, 3).getString("code"))
+        assertEquals("INVALID_TOOL_ARGUMENTS", call(name, 4).getString("code"))
+        assertEquals(true, call(name, 4, JSONObject().put("value", "updated")).getBoolean("ok"))
+
+        live.remove(created)
+        assertEquals("TOOL_NOT_AVAILABLE", call(created, 5).getString("code"))
+        assertEquals(published, projection.project(directory).toString())
+        assertEquals(listOf(name, AgentRecipeToolCatalog.AUTHOR_TOOL, created, AgentRecipeToolCatalog.AUTHOR_TOOL, name), executed)
+    }
+
+    @Test
+    fun restoredRecipeGroupCanBeCalledAndPromotedGroupPublishesNativeTool() {
+        val name = "recipe_fixture"
+        val group = AgentToolGroup("recipe:default", "Fixtures", setOf(name))
+        val directory = JSONArray().put(schema(name))
+        val restored = AgentProgressiveTools("search", listOf(group), emptySet(), setOf(group.id))
+        restored.project(directory)
+        val call = AgentModelClient.ToolCall("call", AgentToolGroupCatalog.CALL, """{"name":"$name"}""")
+        assertEquals("called $name", restored.execute(call) { AgentModelClient.ToolResult("called ${it.name}") }.content)
+
+        val promoted = AgentProgressiveTools("search", listOf(group), setOf(group.id), emptySet())
+        assertEquals(setOf(name), AgentToolDirectory.schemas(promoted.project(directory)).keys)
+        assertEquals(null, promoted.indexMessage())
+    }
+
     private fun progressive(nativeGroups: Set<String> = emptySet()) = AgentProgressiveTools(
-        Prefs.Keys.TOOL_LOADING_MODE_SEARCH, emptyList(), nativeGroups, emptySet(), recipeSchema = { null },
+        Prefs.Keys.TOOL_LOADING_MODE_SEARCH, emptyList(), nativeGroups, emptySet(),
     )
 
     private fun schema(name: String) = AgentToolSchema.function(name, name, JSONObject().put("type", "object"))

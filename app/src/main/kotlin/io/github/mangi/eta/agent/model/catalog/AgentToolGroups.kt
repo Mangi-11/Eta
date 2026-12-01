@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,7 +24,7 @@ internal object AgentToolGroups {
         "basic", "Current context, app search and launch, skills, memory and delegation.",
         setOf(
             "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri",
-            "memory_get", "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
+            "memory_get", AgentStateToolCatalog.READ, AgentStateToolCatalog.WRITE, "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             AgentConversationToolCatalog.READ_HISTORY,
         ) + AgentSubagentToolCatalog.names + AgentOpenVikingToolCatalog.names + CharacterMemoryTools.NAMES,
         deferredByDefault = false,
@@ -94,6 +95,15 @@ internal object AgentToolGroups {
     fun groupOfTool(name: String, extraGroups: List<AgentToolGroup> = emptyList()): String? =
         groupByTool[name] ?: extraGroups.firstOrNull { name in it.toolNames }?.id
 
+    fun resolveGroup(key: String?, groups: Collection<AgentToolGroup>): AgentToolGroup? =
+        groups.firstOrNull { it.id == key } ?: groups.singleOrNull { key in it.aliases }
+
+    fun recipeSummary(label: String, toolNames: Collection<String>): String = buildString {
+        append(label).append("的 ").append(toolNames.size).append(" 个工具：")
+        append(toolNames.take(6).joinToString("、") { it.removePrefix(ToolRecipeConstants.TOOL_PREFIX) })
+        if (toolNames.size > 6) append(" 等")
+    }
+
     fun deferredGroupsOf(toolNames: Collection<String>, extraGroups: List<AgentToolGroup> = emptyList()): Set<String> =
         toolNames.mapNotNullTo(linkedSetOf()) { groupOfTool(it, extraGroups) } - BASIC_GROUP.id
 
@@ -138,7 +148,9 @@ internal object AgentToolGroups {
         "personal" -> "Read only the personal data required for the task."
         "device_state" -> "Prefer the specific state tool and limit logs to the relevant sample."
         "extensions" -> "Use eta_list_recipes to check for reusable recipes before authoring a new one."
-        else -> null
+        else -> if (id.startsWith(ToolRecipeConstants.GROUP_PREFIX)) {
+            "Call these self-authored tools with tool_call using the documented name and arguments."
+        } else null
     }
 
     const val OPENED_GROUPS_MARKER_PREFIX = "[Eta opened tool groups v1]"
@@ -182,7 +194,7 @@ internal object AgentToolGroups {
             }
         }
         val aliases = buildMap {
-            val canonical = extraGroups.mapTo(hashSetOf()) { it.id }
+            val canonical = (groups + extraGroups).mapTo(hashSetOf()) { it.id }
             extraGroups.flatMap { group -> group.aliases.map { it to group.id } }
                 .filterNot { (alias, _) -> alias in canonical }
                 .groupBy({ it.first }, { it.second })

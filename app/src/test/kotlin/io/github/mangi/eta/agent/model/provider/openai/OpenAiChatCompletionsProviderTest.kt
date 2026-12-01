@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,8 +20,45 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.data.model.CustomBody
+import kotlinx.serialization.json.JsonPrimitive
 
 class OpenAiChatCompletionsProviderTest {
+    @Test
+    fun warmCompactionKeepsTheRequestPrefixAndGenerationSettingsWithToolsDisabled() {
+        val config = providerRequest("https://example.invalid").config.copy(
+            extraBodyJson = """{"prompt_cache_key":"stable","max_tokens":8192,"reasoning_effort":"high"}""",
+        )
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "fixed"))
+            .put(JSONObject().put("role", "user").put("content", "task"))
+            .put(JSONObject().put("role", "assistant").put("content", "result"))
+        val withSummary = JSONArray((0 until messages.length()).map(messages::getJSONObject))
+            .put(JSONObject().put("role", "user").put("content", "summarize").put("_eta_compaction_prompt", true))
+        val tools = JSONArray().put(JSONObject().put("type", "function")
+            .put("function", JSONObject().put("name", "fixture")))
+        val chat = OpenAiChatCompletionsProvider.buildRequestJson(config, messages, tools)
+        val warm = OpenAiChatCompletionsProvider.buildRequestJson(config, withSummary, tools, ProviderRequestPurpose.COMPACTION)
+        assertEquals("auto", chat.getString("tool_choice"))
+        assertEquals("none", warm.getString("tool_choice"))
+        warm.put("tool_choice", "auto")
+        warm.getJSONArray("messages").apply { remove(length() - 1) }
+        assertEquals(chat.toString(), warm.toString())
+
+        val protectedConfig = config.copy(
+            extraBodyJson = """{"messages":[],"tools":[],"model":"wrong","system":"wrong","stream":false}""",
+            customBody = listOf(CustomBody("tool_choice", JsonPrimitive("required"))),
+        )
+        val safe = OpenAiChatCompletionsProvider.buildRequestJson(protectedConfig, withSummary, tools, ProviderRequestPurpose.COMPACTION)
+        assertEquals(config.model, safe.getString("model"))
+        assertTrue(safe.getBoolean("stream"))
+        assertEquals(withSummary.length(), safe.getJSONArray("messages").length())
+        assertEquals(tools.toString(), safe.getJSONArray("tools").toString())
+        assertEquals("none", safe.getString("tool_choice"))
+        assertFalse(safe.has("system"))
+    }
+
     @Test
     fun thinkingStreamsBeforeDoneAndClosesBeforeTheUsageTail() {
         val firstDelta = CountDownLatch(1)

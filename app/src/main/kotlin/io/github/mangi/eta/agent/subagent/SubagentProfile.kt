@@ -115,6 +115,7 @@ internal data class SubagentProfile(
             "open_uri",
             "browser_use",
             "memory_write",
+            "assistant_state_write",
             "ov_memory_store", "ov_memory_forget",
             "character_memory_write",
             "skills_install_from_github",

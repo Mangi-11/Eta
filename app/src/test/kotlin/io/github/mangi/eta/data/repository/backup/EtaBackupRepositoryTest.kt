@@ -120,6 +120,7 @@ class EtaBackupRepositoryTest {
                 parameters = JSONObject().put("type", "object").put("properties", JSONObject()),
                 steps = listOf(ToolRecipeStep.Literal("child")),
                 enabled = false,
+                group = "Backup Tools",
             )
             val parent = child.copy(
                 name = "backup_recipe_parent",
@@ -136,7 +137,17 @@ class EtaBackupRepositoryTest {
             EtaBackupRepository.inspect(context, ByteArrayInputStream(exported))
             EtaBackupRepository.import(context, ByteArrayInputStream(exported))
             assertEquals(false, repository.find(child.name)?.enabled)
+            assertEquals("Backup Tools", repository.find(child.name)?.group)
             assertEquals(listOf(child.name), repository.find(parent.name)?.composedRecipes)
+
+            val legacyEntries = JSONObject(exported.toString(Charsets.UTF_8))
+            val entries = legacyEntries.getJSONArray("toolRecipes")
+            val legacyRecipes = (0 until entries.length()).map { index ->
+                JSONObject(entries.getString(index)).apply { remove("group") }.toString()
+            }
+            legacyEntries.put("toolRecipes", org.json.JSONArray(legacyRecipes))
+            EtaBackupRepository.import(context, ByteArrayInputStream(legacyEntries.toString().toByteArray()))
+            assertTrue(repository.all().all { it.group.isEmpty() })
 
             val legacy = JSONObject(exported.toString(Charsets.UTF_8)).apply { remove("toolRecipes") }
             EtaBackupRepository.import(context, ByteArrayInputStream(legacy.toString().toByteArray()))

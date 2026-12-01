@@ -14,6 +14,7 @@ internal interface RuntimeRunDao : ChunkedTextDao {
         reasoningContent = restoreText("runtime_results", row.runId, "reasoningContent", row.reasoningContent),
         transcriptJson = restoreText("runtime_results", row.runId, "transcriptJson", row.transcriptJson),
         contextSnapshotJson = restoreText("runtime_results", row.runId, "contextSnapshotJson", row.contextSnapshotJson),
+        proactiveMetaJson = row.proactiveMetaJson?.let { restoreText("runtime_results", row.runId, "proactiveMetaJson", it) },
     )
 
     suspend fun restoreArchivedRun(row: RuntimeArchiveRunEntity): RuntimeArchiveRunEntity = row.copy(
@@ -76,6 +77,8 @@ internal interface RuntimeRunDao : ChunkedTextDao {
             reasoningContent = storeText("runtime_results", result.runId, "reasoningContent", result.reasoningContent),
             transcriptJson = storeText("runtime_results", result.runId, "transcriptJson", result.transcriptJson),
             contextSnapshotJson = storeText("runtime_results", result.runId, "contextSnapshotJson", result.contextSnapshotJson),
+            proactiveMetaJson = storeText("runtime_results", result.runId, "proactiveMetaJson",
+                result.proactiveMetaJson.orEmpty()).takeIf(String::isNotEmpty),
         ))
     }
 

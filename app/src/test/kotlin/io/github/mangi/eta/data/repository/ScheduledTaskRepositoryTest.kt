@@ -1,18 +1,27 @@
 package io.github.mangi.eta.data.repository
 
 import android.content.Context
+import io.github.mangi.eta.agent.model.catalog.AgentToolDirectory
+import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ScheduledTask
+import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
 import io.github.mangi.eta.data.model.ScheduledTaskDeliveryMode
 import io.github.mangi.eta.data.model.ScheduledTaskRun
 import io.github.mangi.eta.data.model.ScheduledTaskRunStatus
-import io.github.mangi.eta.data.model.ScheduledTaskSchedule
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.data.model.ScheduledTaskSchedule
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +51,69 @@ class ScheduledTaskRepositoryTest {
     @After
     fun tearDown() {
         EtaDatabase.closeForTests()
+    }
+
+    @Test
+    fun recipeCapabilityDefaultsOnForLegacyRowsAndAdapterPayloadsAndPersistsOptOut() = runBlocking {
+        val legacy = Json.decodeFromString<ScheduledTaskCapabilities>("""{"browserTools":false,"guiTools":false}""")
+        assertTrue(legacy.recipeTools)
+        assertFalse(legacy.browserTools)
+        val saved = ScheduledTaskRepository.saveTask(
+            task = ScheduledTask(
+                id = "recipes-opt-out", name = "Recipe policy", prompt = "Check the fixture",
+                capabilities = legacy.copy(recipeTools = false),
+            ),
+            rescheduleAlarm = false,
+            context = context,
+        )
+        val capabilities = requireNotNull(ScheduledTaskRepository.getTask(saved.id, context)).capabilities
+        assertFalse(capabilities.recipeTools)
+        val run = ScheduledTaskRunContext(
+            taskId = saved.id, taskName = saved.name, runId = "recipe-run",
+            triggerSource = ScheduledTaskTriggerSource.SCHEDULE, deliveryMode = saved.deliveryMode,
+            sessionMode = saved.sessionMode, capabilities = capabilities, memo = "",
+            scheduledForAt = null, startedAt = 1L,
+        )
+        val payload = run.toAdapterPayload()
+        assertEquals(run, ScheduledTaskRunContext.fromAdapterPayload(payload))
+        payload.remove("cap_recipe")
+        assertTrue(requireNotNull(ScheduledTaskRunContext.fromAdapterPayload(payload)).capabilities.recipeTools)
+
+        val schemas = JSONArray()
+        for (name in listOf("tap", "eta_author_tool", "eta_list_recipes", "recipe_fixture", "tool_call")) {
+            schemas.put(AgentToolSchema.function(name, name, JSONObject().put("type", "object")))
+        }
+        val filtered = requireNotNull(run.toolFilter()).invoke(schemas)
+        assertEquals(setOf("eta_author_tool", "eta_list_recipes", "recipe_fixture", "tool_call"),
+            AgentToolDirectory.schemas(filtered).keys)
+        assertNull(run.copy(capabilities = capabilities.copy(guiTools = true)).toolFilter())
+    }
+
+    @Test
+    fun enablingRecipesLeavesExistingStepCapabilityPolicyInForce() {
+        val base = AgentModelClient.ModelConfig(
+            baseUrl = "https://example.invalid/v1", apiKey = "fixture", model = "fixture",
+            systemPrompt = "", terminalTools = true, browserTools = true,
+        )
+        val task = ScheduledTask(
+            id = "recipe-policy", name = "Recipe policy", prompt = "Check a fixture",
+            capabilities = ScheduledTaskCapabilities(
+                browserTools = false, terminalTools = true, deviceReadTools = false,
+                deviceActionTools = false, recipeTools = true,
+            ),
+        )
+        fun policy(task: ScheduledTask) = ScheduledTaskRunner.applyTaskPolicyToModelConfig(
+            base, task, globalThinkingEnabled = true, globalBrowserTools = true, globalTerminalTools = false,
+            globalDeviceDirectTools = true, globalDeviceSensitiveReadTools = true,
+            globalDeviceSensitiveActionTools = true, globalSubagentTools = false,
+        )
+        val allowed = policy(task)
+        assertFalse(allowed.browserTools)
+        assertFalse(allowed.terminalTools)
+        assertFalse(allowed.deviceDirectTools)
+        assertFalse(allowed.deviceSensitiveReadTools)
+        assertFalse(allowed.deviceSensitiveActionTools)
+        assertEquals(allowed, policy(task.copy(capabilities = task.capabilities.copy(recipeTools = false))))
     }
 
     @Test

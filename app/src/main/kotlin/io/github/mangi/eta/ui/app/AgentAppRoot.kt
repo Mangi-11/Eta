@@ -1,6 +1,23 @@
 package io.github.mangi.eta.ui.app
 
-import io.github.mangi.eta.ui.screens.settings.CompactionModelSettingsScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.onStart
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.data.repository.AgentStateFile
+import io.github.mangi.eta.data.repository.AgentStateFilesRepository
+import io.github.mangi.eta.data.repository.AgentStateFilesStore
+import io.github.mangi.eta.ui.components.chat.ToolApprovalOverlay
+import io.github.mangi.eta.ui.screens.assistant.ApprovalGateSettingsScreen
+import io.github.mangi.eta.ui.screens.assistant.AssistantStateFilesScreen
+import io.github.mangi.eta.ui.screens.assistant.AssistantStateFileEditorScreen
+import io.github.mangi.eta.ui.screens.assistant.PersonalAssistantHubScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveGoalsScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveGoalEditorScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveRoutinesAndFeedScreen
+import io.github.mangi.eta.ui.screens.assistant.ProactiveModelRoutingScreen
+import io.github.mangi.eta.ui.screens.assistant.assistantOperation
 import io.github.mangi.eta.ui.screens.memory.OpenVikingSettingsScreen
 import android.Manifest
 import android.app.Activity
@@ -328,6 +345,47 @@ fun AgentAppRoot(
         conversationPaneOpen = false
     }
 
+    fun openPersonalAssistantChat() {
+        focusManager.clearFocus()
+        conversationPaneOpen = false
+        navigator.popToHome()
+        agentState.openPersonalAssistant()
+    }
+
+    val personalAssistantSelected =
+        agentState.conversationPaneState.selectedConversationId == PersonalAssistantSession.CONVERSATION_ID
+    var assistantName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(personalAssistantSelected) {
+        if (personalAssistantSelected) {
+            AgentStateFilesRepository.updates.onStart { emit(AgentStateFile.SOUL) }.collect { file ->
+                if (file == AgentStateFile.SOUL) assistantName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        AgentStateFilesStore.parseSoul(AgentStateFilesRepository.read(file).content).name
+                            .takeIf { it.isNotBlank() && it != "Eta" }
+                    }.getOrNull()
+                }
+            }
+        }
+    }
+    val pendingToolApproval by agentState.pendingToolApproval.collectAsStateWithLifecycle()
+    val queuedToolApprovals by agentState.queuedToolApprovals.collectAsStateWithLifecycle()
+    val approvalGrants by agentState.approvalGrants.collectAsStateWithLifecycle()
+    var resolvingApproval by remember(pendingToolApproval?.id) { mutableStateOf(false) }
+    var approvalFailed by remember(pendingToolApproval?.id) { mutableStateOf(false) }
+
+    fun submitApproval(id: String, decision: ApprovalDecision) {
+        if (resolvingApproval || pendingToolApproval?.id != id) return
+        resolvingApproval = true
+        approvalFailed = false
+        uiScope.launch {
+            try {
+                approvalFailed = !agentState.resolveToolApproval(id, decision)
+            } finally {
+                resolvingApproval = false
+            }
+        }
+    }
+
     fun openConversationBrowser() {
         focusManager.clearFocus()
         val sessionKey = agentState.conversationPaneState.selectedConversationId
@@ -379,12 +437,20 @@ fun AgentAppRoot(
             },
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
+            onOpenPersonalAssistant = ::openPersonalAssistantChat,
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
             onOpenCharacters = { pushRoute(AppRoute.Characters) },
             onOpenPermissions = { pushRoute(AppRoute.Permissions) },
             onOpenSettings = { pushRoute(AppRoute.Settings) },
             onOpenModelProviders = { pushRoute(AppRoute.ModelProviders) },
-            homeTitle = if (isHome) agentState.currentConversationTitle else null,
+            homeTitle = when {
+                !isHome -> null
+                personalAssistantSelected -> assistantName ?: stringResource(R.string.route_personal_assistant)
+                else -> agentState.currentConversationTitle
+            },
+            onOpenPersonalAssistantHub = if (isHome && personalAssistantSelected) {
+                { pushRoute(AppRoute.PersonalAssistantHub) }
+            } else null,
             homeCharacter = if (isHome) agentState.homeState.roleplayChatUi() else null,
             homeModelPickerState = if (isHome) agentState.modelPickerState else null,
             isHomeStreaming = isHome && agentState.homeState.isStreaming,
@@ -436,6 +502,7 @@ fun AgentAppRoot(
                                 isBranching = agentState.isBranchingCurrentConversation,
                                 conversationKey = agentState.conversationPaneState.selectedConversationId,
                                 topInset = shellPadding.calculateTopPadding(),
+                                onOpenProactiveGoals = { pushRoute(AppRoute.ProactiveGoals) },
                                 onAction = { action ->
                                     when (action) {
                                         is AgentHomeAction.ReasoningEffortChanged ->
@@ -545,9 +612,6 @@ fun AgentAppRoot(
                     }
                     entry<AppRoute.Subagents>(swipeDismiss = activeSwipeDismiss) {
                         SubagentSettingsScreen(onBack = ::popRoute)
-                    }
-                    entry<AppRoute.CompactionModelSettings>(swipeDismiss = activeSwipeDismiss) {
-                        CompactionModelSettingsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.ConversationTitleSettings>(swipeDismiss = activeSwipeDismiss) {
                         ConversationTitleSettingsScreen(onBack = ::popRoute)
@@ -915,6 +979,37 @@ fun AgentAppRoot(
                             onBack = ::popRoute,
                         )
                     }
+                    entry<AppRoute.PersonalAssistantHub>(swipeDismiss = activeSwipeDismiss) {
+                        PersonalAssistantHubScreen(onNavigate = { pushRoute(it) }, onOpenChat = ::openPersonalAssistantChat,
+                            onClearChat = agentState::clearPersonalAssistant, onBack = ::popRoute,
+                            requestNotifications = requestExecutionNotifications)
+                    }
+                    entry<AppRoute.AssistantStateFiles>(swipeDismiss = activeSwipeDismiss) {
+                        AssistantStateFilesScreen(onNavigate = { pushRoute(it) }, onBack = ::popRoute)
+                    }
+                    entry<AppRoute.AssistantStateFileEditor>(swipeDismiss = activeSwipeDismiss) { route ->
+                        AssistantStateFileEditorScreen(route.fileName, onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ProactiveGoals>(swipeDismiss = activeSwipeDismiss) {
+                        ProactiveGoalsScreen(onNavigate = { pushRoute(it) }, onBack = ::popRoute,
+                            requestNotifications = requestExecutionNotifications)
+                    }
+                    entry<AppRoute.ProactiveGoalEditor>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ProactiveGoalEditorScreen(route.goalId, onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ProactiveRoutinesAndFeed>(swipeDismiss = activeSwipeDismiss) {
+                        ProactiveRoutinesAndFeedScreen(onNavigate = { pushRoute(it) }, onBack = ::popRoute,
+                            requestNotifications = requestExecutionNotifications)
+                    }
+                    entry<AppRoute.ApprovalGateSettings>(swipeDismiss = activeSwipeDismiss) {
+                        ApprovalGateSettingsScreen(pendingToolApproval, approvalGrants,
+                            onRevoke = { key -> uiScope.assistantOperation(context) { agentState.revokeToolApprovalGrant(key) } },
+                            onClearGrants = { uiScope.assistantOperation(context) { agentState.clearToolApprovalGrants() } },
+                            onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ProactiveModelRouting>(swipeDismiss = activeSwipeDismiss) {
+                        ProactiveModelRoutingScreen(onBack = ::popRoute)
+                    }
                     entry<AppRoute.ScheduledTasks>(swipeDismiss = activeSwipeDismiss) {
                         ScheduledTasksScreen(
                             onNavigate = { route -> pushRoute(route) },
@@ -926,6 +1021,10 @@ fun AgentAppRoot(
                             taskId = route.taskId,
                             onNavigate = { target -> pushRoute(target) },
                             onOpenRun = { run, task, isLive ->
+                                if (task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT) {
+                                    openPersonalAssistantChat()
+                                    return@ScheduledTaskDetailScreen
+                                }
                                 val archiveKey = run.archiveConversationKey?.takeIf { it.isNotBlank() }
                                     ?: return@ScheduledTaskDetailScreen
                                 uiScope.launch {
@@ -957,6 +1056,7 @@ fun AgentAppRoot(
                         ScheduledTaskEditorScreen(
                             taskId = route.taskId,
                             presetId = route.presetId,
+                            personalAssistant = route.personalAssistant,
                             onSaved = { savedId ->
                                 if (route.taskId.isNullOrBlank()) {
                                     navigator.replace(AppRoute.ScheduledTaskDetail(savedId))
@@ -987,7 +1087,7 @@ fun AgentAppRoot(
     var retainedNotice by remember { mutableStateOf<String?>(null) }
     characterStore.notice?.let { retainedNotice = it }
     GlassDialog(
-        show = characterStore.notice != null,
+        show = characterStore.notice != null && pendingToolApproval == null,
         backdrop = sceneBackdrop,
         title = stringResource(R.string.conversation_dock_characters),
         summary = retainedNotice,
@@ -1014,7 +1114,7 @@ fun AgentAppRoot(
         TextFieldState(retainedRename?.title.orEmpty())
     }
     GlassDialog(
-        show = conversationRenameTarget != null,
+        show = conversationRenameTarget != null && pendingToolApproval == null,
         backdrop = sceneBackdrop,
         title = stringResource(R.string.conversation_rename_title),
         onDismissRequest = { conversationRenameTarget = null },
@@ -1059,7 +1159,7 @@ fun AgentAppRoot(
         },
     )
     GlassDialog(
-        show = conversationDeleteTarget != null,
+        show = conversationDeleteTarget != null && pendingToolApproval == null,
         backdrop = sceneBackdrop,
         title = stringResource(R.string.conversation_delete_title),
         summary = deleteMessage,
@@ -1096,7 +1196,7 @@ fun AgentAppRoot(
         }
     }
     GlassDialog(
-        show = messageDeleteTarget != null,
+        show = messageDeleteTarget != null && pendingToolApproval == null,
         backdrop = sceneBackdrop,
         title = stringResource(R.string.conversation_delete_message_title),
         summary = deleteMessageSummary,
@@ -1130,7 +1230,7 @@ fun AgentAppRoot(
         }
     }
     GlassDialog(
-        show = messageRegenerateTarget != null,
+        show = messageRegenerateTarget != null && pendingToolApproval == null,
         backdrop = sceneBackdrop,
         title = stringResource(R.string.conversation_regenerate_title),
         summary = regenerateSummary,
@@ -1149,6 +1249,9 @@ fun AgentAppRoot(
             },
         )
     }
+
+    ToolApprovalOverlay(pendingToolApproval, queuedToolApprovals, resolvingApproval, approvalFailed,
+        onDecision = ::submitApproval, onOpenBrowser = { key -> pushRoute(AppRoute.Browser(key)) })
 }
 
 private val CorePermissionAttentionIds = setOf(

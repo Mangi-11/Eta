@@ -231,10 +231,39 @@ class AgentToolOutputFolderTest {
         }
     }
 
-    @Test fun normalCompactionUsesTheUnfoldedPrefixAtNinetyPercent() {
+    @Test fun foldingAloneCanMeetThePressureTargetWithoutASummary() {
         val messages = history(rounds = 32, output = "CODE".repeat(5_000), endTurn = false)
-        val original = messages.toString()
-        assertTrue(AgentToolOutputFolder.fold(JSONArray(original), 1).changedMessages > 0)
+        val journal = JSONArray((0 until messages.length()).map(messages::getJSONObject))
+        val original = journal.toString()
+        val session = AgentContextSession(config(), messages, 1, "pressure", unusedProvider(), AgentRunController(),
+            {}, {}, { journal.length() }, enableCacheReuse = true)
+        session.captureRequest()
+        session.observeInputTokens(459_999)
+        session.compact()
+        assertEquals(original, messages.toString())
+
+        session.captureRequest()
+        session.observeInputTokens(460_000)
+        session.compact()
+        session.compact()
+        val snapshot = checkNotNull(session.snapshot())
+        assertFalse(snapshot.messages.any { it.contextSummary })
+        assertTrue(snapshot.messages.any { it.content.contains("older_tool_output_folded") })
+        assertTrue(snapshot.tokenBaseline!!.matches(snapshot.messages, config()))
+        assertTrue(session.effectiveTokens() <= 345_000)
+        assertEquals(original, journal.toString())
+    }
+
+    @Test fun pressureCompactionUsesTheOriginalPrefixAndCommitsTheFoldedTailWithTheSummary() {
+        val output = "CODE".repeat(5_000)
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", "fixed"))
+        repeat(6) { turn ->
+            messages.put(AgentConversationCodec.userTextMessage("task $turn"))
+            repeat(6) { exchange -> appendExchange(messages, turn * 6 + exchange, output) }
+        }
+        val journal = JSONArray((0 until messages.length()).map(messages::getJSONObject))
+        val original = journal.toString()
+        val snapshots = mutableListOf<AgentContextSnapshot>()
         var requests = 0
         val summaryProvider = summaryProvider { request ->
             requests++
@@ -243,31 +272,27 @@ class AgentToolOutputFolderTest {
             assertTrue(request.messages.getJSONObject(request.messages.length() - 1).getBoolean("_eta_compaction_prompt"))
         }
         val session = AgentContextSession(config(), messages, 1, "pressure", summaryProvider, AgentRunController(),
-            {}, {}, enableCacheReuse = true)
-        session.captureRequest()
-        session.observeInputTokens(517_499)
-        session.compact()
-        assertEquals(0, requests)
-        assertEquals(original, messages.toString())
-
-        session.captureRequest()
-        session.observeInputTokens(517_500)
+            {}, snapshots::add, { journal.length() }, enableCacheReuse = true)
+        session.observeInputTokens(640_000)
         session.compact()
         assertEquals(1, requests)
-        val snapshot = checkNotNull(session.snapshot())
+        val snapshot = snapshots.single()
         assertTrue(snapshot.messages.any { it.contextSummary })
-        assertFalse(snapshot.messages.any { it.content.contains("older_tool_output_folded") })
+        assertTrue(snapshot.messages.any { it.content.contains("older_tool_output_folded") })
+        assertTrue(snapshot.messages.any { it.toolCallId == "call-35" && it.content == output })
+        assertEquals(journal.length(), snapshot.consumedTranscriptMessages)
+        assertEquals(original, journal.toString())
     }
 
-    @Test fun emergencyFoldsOldResultsBeforeSummarizingAndPreservesTheJournal() {
+    @Test fun emergencyStagesFoldingAlongsideSummarizationAndPreservesTheJournal() {
         val messages = history(rounds = 32, output = "CODE".repeat(5_000), endTurn = false)
         val journal = JSONArray((0 until messages.length()).map(messages::getJSONObject))
         val original = journal.toString()
-        val expected = JSONArray(original)
-        assertTrue(AgentToolOutputFolder.fold(expected, 1, 575_000).changedMessages > 0)
+        assertTrue(AgentToolOutputFolder.fold(JSONArray(original), 1, 575_000).changedMessages > 0)
         val snapshots = mutableListOf<AgentContextSnapshot>()
-        val summaryProvider = summaryProvider {
-            assertEquals(expected.toString(), messages.toString())
+        val summaryProvider = summaryProvider { request ->
+            assertEquals(original, messages.toString())
+            assertFalse(request.messages.toString().contains("older_tool_output_folded"))
         }
         val session = AgentContextSession(config(), messages, 1, "emergency", summaryProvider, AgentRunController(),
             {}, snapshots::add, { journal.length() }, enableCacheReuse = true)
@@ -276,15 +301,14 @@ class AgentToolOutputFolderTest {
         session.compact(force = true, emergency = true)
 
         assertEquals(original, journal.toString())
-        assertEquals(AgentConversationCodec.transcript(expected, 1), snapshots.first().messages)
-        assertTrue(snapshots.last().messages.any { it.contextSummary })
-        assertEquals(journal.length(), snapshots.last().consumedTranscriptMessages)
+        assertTrue(snapshots.single().messages.any { it.contextSummary })
+        assertEquals(journal.length(), snapshots.single().consumedTranscriptMessages)
     }
 
     @Test fun emergencyFoldingPersistenceFailureLeavesLivePrefixAndUsageUntouched() {
         val messages = history(rounds = 32, output = "CODE".repeat(5_000), endTurn = false)
         val original = messages.toString()
-        val session = AgentContextSession(config(), messages, 1, "atomic", unusedProvider(), AgentRunController(),
+        val session = AgentContextSession(config(), messages, 1, "atomic", summaryProvider {}, AgentRunController(),
             {}, { error("storage unavailable") })
         session.captureRequest()
         session.observeInputTokens(580_000)
@@ -307,7 +331,7 @@ class AgentToolOutputFolderTest {
         val finalSession = AgentContextSession(config(), messages, 1, "final", summaryProvider {}, AgentRunController(),
             {}, { error("storage unavailable") })
         finalSession.captureRequest()
-        finalSession.observeInputTokens(517_500)
+        finalSession.observeInputTokens(460_000)
         finalSession.compact(final = true)
         assertEquals(original, messages.toString())
         assertNotNull(finalSession.snapshot())

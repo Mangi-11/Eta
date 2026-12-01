@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.data.model.ToolRecipeConstants
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,10 +16,13 @@ import org.json.JSONObject
 internal object AgentToolSearch {
     const val DEFAULT_RESULTS = 5
     private val MCP_NAME = Regex("""^mcp_(.+?)_(.+?)_[0-9a-f]{4,8}$""")
+    private val CAMEL_ACRONYM = Regex("([A-Z]+)([A-Z][a-z])")
+    private val CAMEL_BOUNDARY = Regex("([a-z0-9])([A-Z])")
+    private val WORD_BOUNDARY = Regex("[\\s_.-]+")
     private fun parts(name: String): List<String> = name
-        .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1 $2")
-        .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
-        .lowercase().split(Regex("[\\s_.-]+")).filter(String::isNotEmpty)
+        .replace(CAMEL_ACRONYM, "$1 $2")
+        .replace(CAMEL_BOUNDARY, "$1 $2")
+        .lowercase().split(WORD_BOUNDARY).filter(String::isNotEmpty)
 
     /** 一个可搜索的延迟工具：名字、描述与所属延迟组（用于命中后整组解锁）。 */
     data class Candidate(
@@ -53,8 +57,9 @@ internal object AgentToolSearch {
             Tokenized(coarse, parts, parts.joinToString(" "), mcp = true)
         } else {
             // camelCase 拆词 + snake/kebab 分隔符拆词，保证「发送文本」能命中 sendText。
+            val shortName = name.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
             val parts = parts(name)
-            Tokenized(listOf(name.lowercase()), parts, parts.joinToString(" "), mcp = false)
+            Tokenized(listOf(name.lowercase(), shortName.lowercase()).distinct(), parts, parts.joinToString(" "), mcp = false)
         }
     }
 
@@ -86,8 +91,8 @@ internal object AgentToolSearch {
         }
         val text = query.lowercase().trim()
         if (text.isEmpty()) return emptyList()
-        // MCP 工具名前缀直达：模型看到组索引里的 mcp_ 名后常会直接抄前缀。
-        if (text.startsWith("mcp_")) {
+        // 组索引里的动态工具名前缀可直接用于查找。
+        if (text.startsWith("mcp_") || text.startsWith(ToolRecipeConstants.TOOL_PREFIX)) {
             val prefixHits = candidates
                 .filter { it.name.lowercase().startsWith(text) }
                 .take(limit)
@@ -103,13 +108,15 @@ internal object AgentToolSearch {
             .mapNotNull { (candidate, tokenized) ->
                 val description = candidate.description?.lowercase().orEmpty()
                 val hint = candidate.searchHint?.lowercase().orEmpty()
+                val hintParts = parts(hint)
+                fun inHint(term: String) = term in hintParts || patterns[term]?.containsMatchIn(hint) == true
                 // 必含词不满足直接淘汰：这是模型表达「必须是这类工具」的手段。
                 val mandatory = if (required.isEmpty()) keywords else required
                 val matched = mandatory.all { term ->
                     tokenized.parts.any { part -> part.contains(term) } ||
                         tokenized.coarse.any { part -> part.contains(term) } ||
                         patterns[term]?.containsMatchIn(description) == true ||
-                        patterns[term]?.containsMatchIn(hint) == true
+                        inHint(term)
                 }
                 if (!matched) return@mapNotNull null
                 var score = 0
@@ -124,7 +131,7 @@ internal object AgentToolSearch {
                         tokenized.coarse.any { part -> part.contains(term) } -> score += 3 + mcpBonus
                     }
                     if (tokenized.full.contains(term) && score == 0) score += 3
-                    if (hint.isNotEmpty() && patterns[term]?.containsMatchIn(hint) == true) score += 4
+                    if (inHint(term)) score += 4
                     if (patterns[term]?.containsMatchIn(description) == true) score += 2
                 }
                 if (score <= 0) null else Hit(candidate.name, candidate.groupId, score)

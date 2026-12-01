@@ -3,6 +3,8 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.agent.model.provider.ProviderReasoning
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsRequest
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
+import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentRequest
+import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -44,7 +46,7 @@ class AgentContextCompactionTest {
                     .put(AgentConversationCodec.toolResultMessage(call, AgentModelClient.ToolResult("code".repeat(4_000))))
             }
             val compactor = AgentContextCompactor(config, provider { _, _ -> response("已读文件和确认结论") }, AgentRunController(),
-                historyToolAvailable = historyAvailable, resolveSummaryModel = { null })
+                historyToolAvailable = historyAvailable)
             val result = if (fallback) compactor.fallbackCompact(messages, 0) else compactor.compact(messages, 0)
             val archive = result.getJSONObject(0).getString("content")
             assertEquals(historyAvailable, archive.contains(AgentConversationToolCatalog.READ_HISTORY))
@@ -496,17 +498,25 @@ class AgentContextCompactionTest {
         var calls = 0
         val seen = mutableListOf<String>()
         val source = (1..90).map { AgentModelClient.ConversationMessage("tool", "message-$it\n" + "code\n".repeat(2_000)) }
-        val summary = AgentContextSummarizer(config, provider { request, _ ->
+        val summary = AgentContextSummarizer(config, provider { request, emit ->
             val text = request.messages.getJSONObject(1).getString("content")
             assertTrue(text.length < 144_000)
             if (calls > 0) assertTrue(text.contains("rolling-$calls"))
             assertEquals(ProviderRequestPurpose.COMPACTION, request.purpose)
+            assertEquals(config.model, request.config.model)
             assertEquals(0, request.effectiveTools.length())
             seen += text
+            emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 100, cachedTokens = 20,
+                cacheWriteTokens = 10, outputTokens = 5)))
             response("rolling-${++calls}")
-        }, AgentRunController(), false).summarize(source)
+        }, AgentRunController(), false).summarizeWithUsage(source)
         assertTrue(calls > 1)
-        assertEquals("rolling-$calls", summary)
+        assertEquals("rolling-$calls", summary.summary)
+        assertEquals(100 * calls, summary.usage?.inputTokens)
+        assertEquals(20 * calls, summary.usage?.cachedTokens)
+        assertEquals(10 * calls, summary.usage?.cacheWriteTokens)
+        assertEquals(5 * calls, summary.usage?.outputTokens)
+        assertEquals(calls, summary.usage?.stepCount)
         for (index in 1..90) assertEquals(1, seen.count { it.contains("message-$index\n") })
     }
 
@@ -651,33 +661,6 @@ class AgentContextCompactionTest {
     }
 
     @Test
-    fun compactionResolvesCustomTargetLazilyInCoroutineAndUsesItsOwnBudgetAndReasoning() {
-        var resolutions = 0
-        val custom = config.copy(model = "small-summary-model", contextWindow = 8_192,
-            thinkingEnabled = false, reasoningCapabilities = null, reasoningEffort = ReasoningEffort.HIGH)
-        val customProvider = provider { request, _ ->
-            assertEquals(custom.model, request.config.model)
-            assertEquals(ReasoningEffort.DEFAULT, request.config.effectiveReasoningEffort)
-            assertFalse(request.config.thinkingEnabled)
-            assertTrue(request.messages.toString().length < 8_192)
-            assertEquals(2_048, request.outputLimit)
-            val body = JSONObject()
-            ProviderReasoning.applyOpenAiCompatibleRequest(body, request.effectiveConfig)
-            assertFalse(body.has("reasoning_effort"))
-            response("已经完成前面的检查。")
-        }
-        val compactor = AgentContextCompactor(config, provider { _, _ -> error("must use custom provider") },
-            AgentRunController(), resolveSummaryModel = {
-                assertNotNull(kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job])
-                resolutions++
-                custom to customProvider
-            })
-        assertEquals(0, resolutions)
-        compactor.compact(jsonHistory(), 1)
-        assertEquals(1, resolutions) // 滚动摘要只解析一次。
-    }
-
-    @Test
     fun fixedPrefixBeyondWindowSkipsSummaryAndEntersCooldown() {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", "固定规则".repeat(3_000)))
             .put(AgentConversationCodec.userTextMessage("当前任务"))
@@ -688,31 +671,13 @@ class AgentContextCompactionTest {
         session.observeInputTokens(1_000)
         session.compact()
         val saved = session.snapshot()!!
-        // 12K 固定规则已超过 800-token 目标；必须在 LLM 前短路，保留完整上下文。
+        // 固定规则已超过缩减目标；必须在 LLM 前短路，保留完整上下文。
         assertFalse(saved.messages.any { it.contextSummary })
         assertEquals("x".repeat(12_000), messages.getJSONObject(2).getString("content"))
         assertTrue(saved.tokenBaseline!!.compactionCooldownRemaining > 0)
         session.compact()
         assertEquals(0, calls)
     }
-
-    @Test
-    fun missingOrFailedCompactionSelectionFallsBackToEachCurrentModel() {
-        for (current in listOf(config, config.copy(model = "subagent-model"))) {
-            for (throws in listOf(false, true)) {
-                var requests = 0
-                AgentContextCompactor(current, provider { request, _ ->
-                    assertEquals(current.model, request.config.model)
-                    requests++
-                    response("保留事实。")
-                }, AgentRunController(), resolveSummaryModel = {
-                    if (throws) error("deleted provider") else null
-                }).compact(jsonHistory(), 1)
-                assertTrue(requests > 0)
-            }
-        }
-    }
-
 
     @Test
     fun repeatedCompactionsIncrementArchiveIdAndFallBackIfModelAttemptsToolCall() {
@@ -814,44 +779,6 @@ class AgentContextCompactionTest {
     }
 
     @Test
-    fun customCompactionNeverReusesMainToolsPrefixOrSessionAndAggregatesRollingUsage() {
-        val custom = config.copy(model = "small-summary-model", contextWindow = 8_192)
-        var requests = 0
-        var resolutions = 0
-        val outcome = AgentContextCompactor(
-            config, provider { _, _ -> error("must use selected model") }, AgentRunController(),
-            mainTools = AgentToolCatalog.build(terminalTools = false, browserTools = false),
-            mainSessionId = "private-main-session",
-            enableCacheReuse = true,
-            resolveSummaryModel = {
-                resolutions++
-                custom to provider { request, emit ->
-                    requests++
-                    assertEquals(custom.model, request.config.model)
-                    assertEquals(0, request.tools.length())
-                    assertNotEquals("private-main-session", request.sessionId)
-                    assertFalse(request.messages.toString().contains("PRIVATE_MAIN_PREFIX"))
-                    // 扣除主工具目录和保留尾部后，动态摘要预算收窄到低于 custom 窗口的 1/4（2_048）。
-                    val limit = Regex("不超过 (\\d+) 字符").find(request.messages.toString())!!.groupValues[1].toInt()
-                    assertEquals(minOf(2_048, limit), request.outputLimit)
-                    assertTrue(limit in 128 until 2_048)
-                    emit(ProviderEvent.Usage(AgentTokenUsage(inputTokens = 100, cachedTokens = 20,
-                        cacheWriteTokens = 10, outputTokens = 5)))
-                    response("本批检查已完成。")
-                }
-            },
-        ).compactWithOutcome(jsonHistory().put(0,
-            JSONObject().put("role", "system").put("content", "PRIVATE_MAIN_PREFIX")), 1)
-        assertEquals(1, resolutions)
-        assertTrue(requests > 1)
-        assertEquals(100 * requests, outcome.usage?.inputTokens)
-        assertEquals(20 * requests, outcome.usage?.cachedTokens)
-        assertEquals(10 * requests, outcome.usage?.cacheWriteTokens)
-        assertEquals(requests, outcome.usage?.stepCount)
-        assertEquals("fold-1", outcome.archiveId)
-    }
-
-    @Test
     fun cacheReuseCopiesTheProjectedMainPrefixByteForByte() {
         val messages = jsonHistory()
         val firstUser = AgentConversationCodec.userMessage("first question", listOf(
@@ -947,6 +874,7 @@ class AgentContextCompactionTest {
         }, AgentRunController(), enableCacheReuse = true).compact(messages, 1)
         val stored = AgentConversationCodec.encodeTranscriptForStorage(AgentConversationCodec.transcript(compacted, 1))
         val live = AssistantScreenContextProjection.project(compacted).toString()
+        assertTrue(OpenVikingContextProjection.hasContext(compacted.getJSONObject(2)))
         listOf("PRIVATE_AUTOMATIC_SCREEN_CONTENT", "PRIVATE_CURRENT_REMOTE_CONTEXT").forEach {
             assertTrue(live.contains(it))
             assertFalse(stored.contains(it))
@@ -954,11 +882,77 @@ class AgentContextCompactionTest {
     }
 
     @Test
+    fun protectedUserWithOpenVikingMemoryReusesTheWirePrefixOnce() {
+        val memory = OpenVikingContextProjection.render("PRIVATE_REMOTE_FACT")
+        val user = AgentConversationCodec.userTextMessage("继续检查")
+        OpenVikingContextProjection.attach(user, memory)
+        val call = AgentModelClient.ToolCall("read", "fixture", "{}")
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", "规则")).put(user)
+            .put(AgentConversationCodec.assistantHistoryMessage(JSONObject().put("content", ""), listOf(call)))
+            .put(AgentConversationCodec.toolResultMessage(call, AgentModelClient.ToolResult("证据".repeat(1_500))))
+        val projected = AssistantScreenContextProjection.project(messages)
+        val chat = OpenAiChatCompletionsProvider.buildRequestJson(config, projected, JSONArray())
+            .getJSONArray("messages")
+        for (firstSummary in listOf(null, memory, "已检查文件。 PRIVATE_REMOTE_FACT")) {
+            var requests = 0
+            val compacted = AgentContextCompactor(config, provider { request, _ ->
+                if (++requests == 1) {
+                    assertNull(request.outputLimit)
+                    val body = OpenAiChatCompletionsProvider.buildRequestJson(
+                        request.config, request.messages, request.tools, request.purpose,
+                    ).getJSONArray("messages")
+                    assertEquals(chat.toString(), body.apply { remove(length() - 1) }.toString())
+                    assertEquals(1, Regex("<remote_memory ").findAll(request.messages.toString()).count())
+                    response(firstSummary ?: "已检查文件。")
+                } else {
+                    assertNotNull(request.outputLimit)
+                    assertFalse(request.messages.toString().contains("PRIVATE_REMOTE_FACT"))
+                    response("已检查文件。")
+                }
+            }, AgentRunController(), enableCacheReuse = true).compact(messages, 1)
+            assertEquals(if (firstSummary == null) 1 else 2, requests)
+            val stored = AgentConversationCodec.transcript(compacted, 1)
+            assertEquals("继续检查", stored.single { it.role == "user" }.content)
+            assertFalse(AgentConversationCodec.encodeTranscriptForStorage(stored).contains("PRIVATE_REMOTE_FACT"))
+            assertEquals(memory, OpenVikingContextProjection.contextOf(compacted.getJSONObject(2)))
+            assertEquals(1, Regex("<remote_memory ").findAll(AssistantScreenContextProjection.project(compacted).toString()).count())
+        }
+    }
+
+    @Test
+    fun geminiCompactionPromptKeepsTheActiveUserProjectionWithoutARunMarker() {
+        val original = JSONArray().put(AgentConversationCodec.userTextMessage("当前任务"))
+            .put(JSONObject().put("role", "assistant").put("content", "已完成".repeat(1_500)))
+        val gemini = config.copy(
+            providerType = ProviderTypes.GEMINI,
+            model = "gemini-2.5-pro",
+            thinkingEnabled = true,
+            reasoningEffort = ReasoningEffort.DEFAULT,
+        )
+        val tools = JSONArray()
+        val chatSteps = GeminiInteractionsRequest.build(gemini, original, tools).getJSONArray("input")
+        val chatParts = VertexGenerateContentRequest.build(gemini, original, tools).getJSONArray("contents")
+        AgentContextCompactor(gemini, provider { request, _ ->
+            assertNull(request.outputLimit)
+            val compactionSteps = GeminiInteractionsRequest.build(gemini, request.messages, tools, request.purpose)
+                .getJSONArray("input")
+            assertEquals(chatSteps.getJSONObject(0).toString(), compactionSteps.getJSONObject(0).toString())
+            val compactionParts = VertexGenerateContentRequest.build(gemini, request.messages, tools, request.purpose)
+                .getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+            val parts = chatParts.getJSONObject(0).getJSONArray("parts")
+            for (index in 0 until parts.length()) {
+                assertEquals(parts.getJSONObject(index).toString(), compactionParts.getJSONObject(index).toString())
+            }
+            response("已完成任务。")
+        }, AgentRunController(), enableCacheReuse = true).compact(original, 0)
+    }
+
+    @Test
     fun compactionReusesMainPrefixToolsAndSessionIdWithoutLeakingObservationsOrScreenContext() {
         val history = (1..4).flatMap { turn ->
             listOf(
                 AgentModelClient.ConversationMessage("user", "历史任务 $turn"),
-                AgentModelClient.ConversationMessage("assistant", "历史响应 $turn ".repeat(1500)),
+                AgentModelClient.ConversationMessage("assistant", "历史响应 $turn ".repeat(1_000)),
             )
         }
         val events = mutableListOf<AgentEvent>()
@@ -1028,6 +1022,11 @@ class AgentContextCompactionTest {
             sessionId = "stable-conv-session",
             assistantScreenContext = "PRIVATE_AUTOMATIC_SCREEN_CONTENT",
             additionalTools = JSONArray().put(AgentConversationToolCatalog.schema()),
+            toolFilter = { tools ->
+                JSONArray((0 until tools.length()).map(tools::getJSONObject).filter {
+                    it.getJSONObject("function").getString("name") in setOf("get_current_context", AgentConversationToolCatalog.READ_HISTORY)
+                })
+            },
             onEvent = events::add,
         )
 

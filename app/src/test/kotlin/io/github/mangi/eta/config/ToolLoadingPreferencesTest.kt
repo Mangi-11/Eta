@@ -1,6 +1,7 @@
 package io.github.mangi.eta.config
 
 import android.app.Application
+import io.github.mangi.eta.agent.runtime.recipesEnabledForRun
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,8 +37,10 @@ class ToolLoadingPreferencesTest {
         Prefs.setToolLoadingMode("unknown")
         assertEquals("search", Prefs.toolLoadingMode())
         assertTrue(Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS))
+        assertTrue(recipesEnabledForRun(null, roleplay = false))
+        assertFalse(recipesEnabledForRun(null, roleplay = true))
         Prefs.localAgentPreferences()!!.edit().putBoolean(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS, false).apply()
-        assertFalse(Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS))
+        assertFalse(recipesEnabledForRun(null, roleplay = false))
         assertTrue(Prefs.mcpToolExposureDeferred())
         Prefs.setMcpToolExposureDeferred(false)
         assertFalse(Prefs.mcpToolExposureDeferred())
@@ -49,13 +52,13 @@ class ToolLoadingPreferencesTest {
     @Test
     fun activeConversationKeepsItsModeUntilCompaction() {
         assertEquals("search", Prefs.resolveToolLoadingMode("a"))
-        Prefs.setNativeToolGroups("a", setOf("screen"), frozen = true)
+        Prefs.setNativeToolGroups("a", setOf("screen", "recipe:daily"), frozen = true)
         Prefs.setToolLoadingMode("group")
         assertEquals("group", Prefs.resolveToolLoadingMode(""))
         assertEquals("search", Prefs.resolveToolLoadingMode("a"))
         Prefs.unlockToolLoadingModeAtCompaction("b")
         assertEquals("search", Prefs.resolveToolLoadingMode("a"))
-        assertEquals(Prefs.NativeToolGroups(setOf("screen"), true), Prefs.nativeToolGroups("a"))
+        assertEquals(Prefs.NativeToolGroups(setOf("screen", "recipe:daily"), true), Prefs.nativeToolGroups("a"))
         Prefs.unlockToolLoadingModeAtCompaction("a")
         assertEquals(null, Prefs.nativeToolGroups("a"))
         assertEquals("group", Prefs.resolveToolLoadingMode("a"))

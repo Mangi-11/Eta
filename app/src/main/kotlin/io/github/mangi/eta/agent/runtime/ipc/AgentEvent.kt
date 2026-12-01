@@ -1,11 +1,21 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.ApprovalRequest
 import io.github.mangi.eta.core.toSafeLogToken
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 
 internal sealed interface AgentEvent {
     fun toLogLine(): String
+
+    data class ApprovalPending(val request: ApprovalRequest) : AgentEvent {
+        override fun toLogLine() = "approval_pending tool=${request.toolName} risk=${request.assessment.riskClass}"
+    }
+
+    data class ApprovalResolved(val requestId: String, val decision: ApprovalDecision) : AgentEvent {
+        override fun toLogLine() = "approval_resolved decision=$decision"
+    }
 
     enum class AssistantBlockKind {
         TEXT,

@@ -141,6 +141,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "list_directory", "glob_files", "grep_files" -> Icons.Rounded.FolderOpen
     else -> when {
         toolId.startsWith(ToolRecipeConstants.TOOL_PREFIX) -> Icons.Rounded.Extension
+        toolId.startsWith(ToolRecipeConstants.GROUP_PREFIX) -> Icons.Rounded.Layers
         toolId in io.github.mangi.eta.agent.context.PersonalSearchTools.names -> Icons.Rounded.Insights
         toolId in io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.names -> when {
             "calendar" in toolId -> Icons.Rounded.CalendarMonth

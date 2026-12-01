@@ -11,6 +11,7 @@ import io.github.mangi.eta.data.model.ToolRecipeStep
 import io.github.mangi.eta.data.model.ToolRecipeTemplate
 import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -298,8 +299,8 @@ class ToolRecipeTest {
         store.save(recipe("plain_tool", listOf(ToolRecipeStep.Literal("x"))))
         store.save(recipe("root_tool", listOf(ToolRecipeStep.RootShell("id"))))
 
-        val withRoot = store.schemas(rootAvailable = true).map { it.getJSONObject("function").getString("name") }
-        val withoutRoot = store.schemas(rootAvailable = false).map { it.getJSONObject("function").getString("name") }
+        val withRoot = visibleNames(store, rootAvailable = true)
+        val withoutRoot = visibleNames(store, rootAvailable = false)
 
         assertTrue("recipe_plain_tool" in withRoot)
         assertTrue("recipe_root_tool" in withRoot)
@@ -312,7 +313,7 @@ class ToolRecipeTest {
         val store = AgentToolRecipeRepository(tempDir())
         store.save(recipe("off_tool", listOf(ToolRecipeStep.Literal("x"))).copy(enabled = false))
 
-        val names = store.schemas(rootAvailable = true).map { it.getJSONObject("function").getString("name") }
+        val names = visibleNames(store, rootAvailable = true)
         assertFalse("recipe_off_tool" in names)
     }
 
@@ -484,7 +485,7 @@ class ToolRecipeTest {
     @Test
     fun authoringRespondsWithCallableParametersAndRejectsCyclesAndMismatchedNames() {
         val store = AgentToolRecipeRepository(tempDir())
-        val author = AgentSelfAuthorTools(store, recipesViaCall = true)
+        val author = AgentSelfAuthorTools(store, recipeGroupsDeferred = true)
         val child = recipe("lookup_child", listOf(ToolRecipeStep.Literal("child")))
         val parent = recipe("lookup_parent", listOf(ToolRecipeStep.Compose(child.name)))
         fun apply(action: String, target: ToolRecipe, name: String = target.name): JSONObject =
@@ -501,6 +502,93 @@ class ToolRecipeTest {
             .getString("code"))
         assertEquals("INVALID_RECIPE_NAME", apply("update", child.copy(name = "another_tool"), child.name).getString("code"))
         assertEquals(listOf(child.name, parent.name), store.all().map { it.name })
+    }
+
+    @Test
+    fun groupParserAcceptsLegacyAndUnicodeNamesAndRejectsInvalidGroups() {
+        val original = recipe("grouped_tool", listOf(ToolRecipeStep.Literal("fixture")))
+        val raw = ToolRecipeShareFormat.entryOf(original).apply { remove("group") }
+        fun group() = (ToolRecipeParser.parse(raw) as ToolRecipeParser.ParseResult.Ok<ToolRecipe>).value.group
+
+        assertEquals(ToolRecipeConstants.DEFAULT_GROUP, group())
+        raw.put("group", "   ")
+        assertEquals(ToolRecipeConstants.DEFAULT_GROUP, group())
+        raw.put("group", "  家庭 Tools_2-测试  ")
+        assertEquals("家庭 Tools_2-测试", group())
+
+        for (invalid in listOf("a".repeat(41), "Home\nLab", "Home/Lab", "Home:Lab", 42)) {
+            raw.put("group", invalid)
+            assertEquals("INVALID_RECIPE_GROUP", (ToolRecipeParser.parse(raw) as ToolRecipeParser.ParseResult.Invalid).code)
+        }
+
+        val dir = tempDir()
+        raw.remove("group")
+        dir.resolve("${original.name}.json").writeText(raw.toString())
+        assertEquals(ToolRecipeConstants.DEFAULT_GROUP, AgentToolRecipeRepository(dir).find(original.name)?.group)
+    }
+
+    @Test
+    fun groupEditsAndBatchTogglesPersistAndPreserveRecipeComposition() {
+        val dir = tempDir()
+        val store = AgentToolRecipeRepository(dir)
+        val child = recipe("group_child", listOf(ToolRecipeStep.Literal("fixture"))).copy(group = " Home Lab ")
+        val parent = recipe("group_parent", listOf(ToolRecipeStep.Compose(child.name)))
+        store.save(child)
+        store.save(parent)
+        assertEquals(setOf("", "Home Lab"), store.grouped().keys)
+        assertTrue(store.setGroupEnabled("Home Lab", false))
+        assertFalse(store.find(child.name)!!.enabled)
+        assertTrue(store.find(parent.name)!!.enabled)
+        assertTrue(store.setRecipeGroup(parent.name, "Home Lab") is AgentToolRecipeRepository.SaveResult.Ok)
+        assertTrue(store.renameGroup("Home Lab", "家庭"))
+        assertFalse(store.renameGroup("家庭", "bad/name"))
+        assertTrue(store.setAllEnabled(false))
+        val saved = AgentToolRecipeRepository(dir)
+        assertEquals(setOf("家庭"), saved.grouped().keys)
+        assertTrue(saved.all().none { it.enabled })
+        assertEquals(listOf(child.name), saved.find(parent.name)?.composedRecipes)
+        assertTrue(saved.setAllEnabled(true))
+        assertTrue(saved.all().all { it.enabled })
+    }
+
+    @Test
+    fun shareKeepsGroupAndLegacySharesUseDefaultGroup() {
+        val grouped = recipe("shared_group", listOf(ToolRecipeStep.Literal("fixture"))).copy(group = "家庭 Tools")
+        val encoded = ToolRecipeShareFormat.encode(listOf(grouped))
+        val shared = ToolRecipeShareFormat.decode(encoded).single()
+        assertEquals(grouped.group, shared.group)
+        assertFalse(shared.enabled)
+        val legacy = JSONObject(encoded)
+        legacy.getJSONArray("recipes").getJSONObject(0).remove("group")
+        assertEquals(ToolRecipeConstants.DEFAULT_GROUP, ToolRecipeShareFormat.decode(legacy.toString()).single().group)
+    }
+
+    @Test
+    fun authorUpdatePreservesOmittedGroupAndListFiltersByNameOrGroupId() {
+        val store = AgentToolRecipeRepository(tempDir())
+        val tools = AgentSelfAuthorTools(store)
+        val grouped = recipe("grouped_tool", listOf(ToolRecipeStep.Literal("fixture"))).copy(group = "Home Lab")
+        fun author(action: String, definition: JSONObject) = JSONObject(checkNotNull(tools.execute(
+            AgentSelfAuthorTools.AUTHOR_TOOL,
+            JSONObject().put("action", action).put("name", grouped.name).put("recipe", definition),
+        )))
+        assertEquals("recipe:home_lab", author("create", ToolRecipeShareFormat.entryOf(grouped)).getString("group_id"))
+        val legacyUpdate = ToolRecipeShareFormat.entryOf(grouped).apply { remove("group") }
+        assertEquals("Home Lab", author("update", legacyUpdate).getString("group"))
+        for (group in listOf("Home Lab", "recipe:home_lab")) {
+            val args = JSONObject().put("group", group)
+            val list = JSONObject(checkNotNull(tools.execute(AgentSelfAuthorTools.LIST_TOOLS, args)))
+            assertEquals(1, list.getInt("count"))
+            assertEquals("recipe:home_lab", list.getJSONArray("recipes").getJSONObject(0).getString("group_id"))
+        }
+        val default = JSONObject(checkNotNull(tools.execute(AgentSelfAuthorTools.LIST_TOOLS, JSONObject().put("group", ""))))
+        assertEquals(0, default.getInt("count"))
+        assertEquals("recipe:default", author("update", legacyUpdate.put("group", "")).getString("group_id"))
+    }
+
+    private fun visibleNames(store: AgentToolRecipeRepository, rootAvailable: Boolean): List<String> {
+        val schemas = JSONArray().also { RecipeRunSnapshot.load(store, rootAvailable).appendTools(it, null) }
+        return (0 until schemas.length()).map { schemas.getJSONObject(it).getJSONObject("function").getString("name") }
     }
 
     private fun tempDir(): File {

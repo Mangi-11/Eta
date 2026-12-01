@@ -392,6 +392,11 @@ internal object AgentMemoryRepository {
         return store.replaceAll(content)
     }
 
+    fun replaceAllIfRevision(content: String, revision: String): AgentMemoryWriteResult {
+        ensureInitialized()
+        return store.replaceAllIfRevision(content, revision)
+    }
+
     fun enabledFlow(): Flow<Boolean> = SettingsDataStore.memoryEnabledFlow()
 
     suspend fun isEnabled(): Boolean = SettingsDataStore.settings().memoryEnabled

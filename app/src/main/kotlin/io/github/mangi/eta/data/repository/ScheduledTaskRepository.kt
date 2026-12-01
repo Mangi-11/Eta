@@ -67,6 +67,9 @@ internal object ScheduledTaskRepository {
     suspend fun dueTasks(nowMs: Long = System.currentTimeMillis(), context: Context? = null): List<ScheduledTask> =
         dao(context).dueTasks(nowMs).map { it.toDomain() }
 
+    suspend fun deferNextRun(taskId: String, expected: Long, until: Long, context: Context) =
+        dao(context).deferNextRun(taskId, expected, until)
+
     suspend fun listRuns(taskId: String, limit: Int = 50, context: Context? = null): List<ScheduledTaskRun> =
         dao(context).listRuns(taskId, limit).map { it.toDomain() }
 

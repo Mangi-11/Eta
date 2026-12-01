@@ -1,5 +1,11 @@
 package io.github.mangi.eta.data.db
 
+import io.github.mangi.eta.agent.proactive.ProactiveMainSessionMerger
+import io.github.mangi.eta.agent.proactive.ProactiveTurnPostProcessor
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.FeedBriefCard
+import io.github.mangi.eta.data.model.ProactiveMessageMeta
 import android.content.Context
 import androidx.room.Room
 import androidx.room.migration.Migration
@@ -22,7 +28,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
-    fun migration6To31PreservesDataAndMovesCompleteConversationContext() {
+    fun migration6To32PreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"
         createVersion6Database(context, databaseName)
@@ -65,6 +71,7 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_28_29,
                 EtaDatabase.MIGRATION_29_30,
                 EtaDatabase.MIGRATION_30_31,
+                EtaDatabase.MIGRATION_31_32,
             )
             .build()
         try {
@@ -102,6 +109,52 @@ class EtaDatabaseMigrationTest {
             }
             val mcpServers = runBlocking(Dispatchers.IO) {
                 database.mcpServerDao().servers()
+            }
+
+            assertEquals("chat", conversations.first { it.id == "conv-1" }.kind)
+            assertEquals("human", migratedMessage.origin)
+            assertEquals(null, migratedMessage.originLabel)
+            assertEquals(null, migratedMessage.proactiveMetaJson)
+            runBlocking(Dispatchers.IO) {
+                val proactive = database.proactiveDao()
+                assertEquals(emptyList<ProactiveGoalEntity>(), proactive.activeGoals())
+                proactive.saveGoal(ProactiveGoalEntity("goal", "目标", createdAt = 1, updatedAt = 2))
+                assertEquals("目标", proactive.goal("goal")?.title)
+                proactive.saveRun(ProactiveRunEntity("check", "goal_check", "goal", "检查",
+                    status = "delivered", startedAt = 1, finishedAt = 2))
+                assertEquals("goal", proactive.run("check")?.sourceId)
+                val assistant = io.github.mangi.eta.data.repository.PersonalAssistantSessionRepository
+                val dao = database.conversationDao()
+                val id = assistant.ensure(dao, 20L)
+                assertEquals(id, assistant.ensure(dao, 30L))
+                assertEquals("personal_assistant", dao.conversation(id)?.kind)
+                assertEquals(null, dao.conversationIndex().firstOrNull { it.id == id })
+                assertEquals("personal_assistant", dao.conversationIndex(includePersonalAssistant = true).first { it.id == id }.kind)
+                dao.deleteConversation(id)
+                assertEquals(id, dao.conversation(id)?.id)
+
+                val feedRun = ProactiveRunEntity("feed", "feed", "feed", "每日动态简报",
+                    status = "running", startedAt = 40L)
+                val card = FeedBriefCard(title = "New appointment", type = "brief", body = "Tomorrow at 9")
+                val meta = ProactiveMessageMeta(feed = listOf(card))
+                val event = checkNotNull(ProactiveMainSessionMerger.append(database, feedRun, "", meta, 50L))
+                assertEquals(PersonalAssistantSession.CONVERSATION_ID, event.conversationId)
+                assertEquals(event.messageId, proactive.run(feedRun.id)?.mergedMessageId)
+                assertEquals("delivered", proactive.run(feedRun.id)?.status)
+                assertEquals(50L, dao.conversation(id)?.updatedAt)
+                val merged = dao.messagesPage(id, 10, 0)
+                assertEquals(listOf("job_notice", "assistant"), merged.map { it.type })
+                assertEquals(listOf("feed", "feed"), merged.map { it.origin })
+                assertEquals(meta, ProactiveTurnPostProcessor.decode(merged.last().proactiveMetaJson))
+                val checkpoint = checkNotNull(dao.contextCheckpoint(id))
+                listOf(checkpoint.historyJson, checkpoint.journalJson).forEach {
+                    val transcript = AgentConversationCodec.decodeTranscript(it)
+                    assertEquals(listOf("job_notice", "assistant"), transcript.map { message -> message.role })
+                    assertEquals(event.messageId, transcript.last().messageId)
+                    assertEquals(true, transcript.last().content.contains(card.body))
+                }
+                assertEquals(null, ProactiveMainSessionMerger.append(database, feedRun, "", meta, 51L))
+                assertEquals(2, dao.messageCount(id))
             }
 
             assertEquals("保留的结果", result.content)
@@ -230,6 +283,63 @@ class EtaDatabaseMigrationTest {
             db.query("SELECT context_window_override FROM provider_models WHERE id = 'builtin-deepseek-flash'").use { cursor ->
                 check(cursor.moveToFirst())
                 assertEquals(8192, cursor.getInt(0))
+            }
+        }
+    }
+
+    @Test
+    fun migration31To32IsIdempotentAndRetainsLegacyAndProactiveRows() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .callback(object : SupportSQLiteOpenHelper.Callback(31) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE conversation_messages (id TEXT PRIMARY KEY, conversation_id TEXT, content TEXT)")
+                    db.execSQL("CREATE TABLE runtime_results (run_id TEXT PRIMARY KEY, content TEXT NOT NULL)")
+                    db.execSQL("INSERT INTO runtime_results VALUES ('old-run', 'result')")
+                    db.execSQL("INSERT INTO conversations VALUES ('old', 'retained')")
+                    db.execSQL("INSERT INTO conversation_messages VALUES ('msg', 'old', 'legacy text')")
+                }
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            }).build()
+        FrameworkSQLiteOpenHelperFactory().create(configuration).use { helper ->
+            val db = helper.writableDatabase
+            EtaDatabase.MIGRATION_31_32.migrate(db)
+            db.execSQL("INSERT INTO proactive_goals (id, title, why, category, status, progress, steps_json, " +
+                "check_every_hours, check_hour, check_minute, enabled, created_at, updated_at) " +
+                "VALUES ('g', 'goal', 'reason', 'work', 'active', 25, '[]', 0, 9, 30, 1, 7, 8)")
+            db.execSQL("INSERT INTO proactive_runs (id, origin, source_id, label, model_label, status, summary, started_at) " +
+                "VALUES ('r', 'goal_check', 'g', 'check', 'cheap', 'quiet', 'same', 7)")
+            EtaDatabase.MIGRATION_31_32.migrate(db)
+            db.query("SELECT title, kind FROM conversations WHERE id = 'old'").use {
+                check(it.moveToFirst())
+                assertEquals("retained", it.getString(0))
+                assertEquals("chat", it.getString(1))
+            }
+            db.query("SELECT content, origin, origin_label, proactive_meta_json FROM conversation_messages WHERE id = 'msg'").use {
+                check(it.moveToFirst())
+                assertEquals("legacy text", it.getString(0))
+                assertEquals("human", it.getString(1))
+                assertEquals(true, it.isNull(2) && it.isNull(3))
+            }
+            db.query("SELECT content, origin, proactive_meta_json FROM runtime_results WHERE run_id = 'old-run'").use {
+                check(it.moveToFirst())
+                assertEquals("result", it.getString(0))
+                assertEquals("human", it.getString(1))
+                assertEquals(true, it.isNull(2))
+            }
+            db.query("SELECT progress, check_minute, due_date FROM proactive_goals WHERE id = 'g'").use {
+                check(it.moveToFirst())
+                assertEquals(25, it.getInt(0))
+                assertEquals(30, it.getInt(1))
+                assertEquals(true, it.isNull(2))
+            }
+            db.query("SELECT origin, status, summary, merged_message_id FROM proactive_runs WHERE id = 'r'").use {
+                check(it.moveToFirst())
+                assertEquals("goal_check", it.getString(0))
+                assertEquals("quiet", it.getString(1))
+                assertEquals("same", it.getString(2))
+                assertEquals(true, it.isNull(3))
             }
         }
     }

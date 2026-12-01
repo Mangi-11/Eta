@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui
 
+import io.github.mangi.eta.data.model.PersonalAssistantSession
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
@@ -78,6 +79,20 @@ class MainActivityLaunchRequestsTest {
                     .putExtra(MainActivity.EXTRA_CONVERSATION_KEY, "archive"),
             ),
         )
+    }
+
+    @Test
+    fun assistantNotificationOpensTheFixedConversationAndApprovalCanTargetAnotherChat() {
+        val assistantNotification = Intent(MainActivity.ACTION_OPEN_PERSONAL_ASSISTANT)
+        val pending = MainActivityLaunchRequests.restore(null, assistantNotification)
+        assertEquals(PersonalAssistantSession.CONVERSATION_ID, pending.conversationId)
+        assertEquals(pending, MainActivityLaunchRequests.restore(savedState(pending), null))
+        assertEquals(MainActivityLaunchRequests(), MainActivityLaunchRequests.restore(
+            savedState(pending.copy(conversationId = null)), assistantNotification,
+        ))
+        val approvalNotification = Intent(MainActivity.ACTION_OPEN_CONVERSATION_ID)
+            .putExtra(MainActivity.EXTRA_CONVERSATION_ID, "target-chat")
+        assertEquals("target-chat", pending.accept(approvalNotification).conversationId)
     }
 
     @Test

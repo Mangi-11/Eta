@@ -33,7 +33,7 @@ internal object AgentPendingResultRecovery {
         val stateWithSupplements = state.copy(messages = mergeSupplements(
             runId, listOfNotNull(promptSupplement) + supplements, state.messages,
         ))
-        val content = result.content.takeIf { result.ok && it.isNotBlank() }
+        val content = result.content.takeIf { result.ok && (it.isNotBlank() || result.proactiveMetaJson != null) }
         val history = AgentRuntimeHistoryReducer.apply(
             state = stateWithSupplements,
             runId = runId,
@@ -77,13 +77,15 @@ internal object AgentPendingResultRecovery {
             val completedMessage: AgentChatMessageUi = when {
                 content != null -> AgentMessageUi(
                     id = resultId,
-                    content = if (sameRoundBlocks > 1) {
+                    content = if (sameRoundBlocks > 1 && result.proactiveMetaJson == null) {
                         (messages[assistantIndex] as AgentMessageUi).content.ifBlank { content }
                     } else {
                         content
                     },
                     isStreaming = false,
                     renderMarkdown = true,
+                    proactiveMetaJson = result.proactiveMetaJson,
+                    origin = result.origin,
                 )
                 result.ok -> SystemNoticeMessageUi(
                     id = resultId,

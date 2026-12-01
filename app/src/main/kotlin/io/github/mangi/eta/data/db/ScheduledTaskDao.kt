@@ -31,6 +31,9 @@ internal interface ScheduledTaskDao {
     @Query("UPDATE scheduled_tasks SET memo = :memo, memo_updated_at = :updatedAt, updated_at = :updatedAt WHERE id = :taskId")
     suspend fun updateMemo(taskId: String, memo: String, updatedAt: Long)
 
+    @Query("UPDATE scheduled_tasks SET next_run_at = :until WHERE id = :taskId AND enabled = 1 AND next_run_at = :expected")
+    suspend fun deferNextRun(taskId: String, expected: Long, until: Long)
+
     @Query("DELETE FROM scheduled_tasks WHERE id = :taskId")
     suspend fun deleteTask(taskId: String)
 

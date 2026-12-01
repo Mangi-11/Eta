@@ -169,6 +169,16 @@ internal class GuiInteractionTools(
         }
     }
 
+    fun approvalTarget(args: JSONObject): String? {
+        val index = args.optNullableInt("index")
+        val node = if (index == null) publishedObservation.get().elements?.nodes?.firstOrNull { it.focused }
+            else requireElementObservation(args)?.nodes?.firstOrNull { it.index == index }
+        return node?.let {
+            listOf(it.text.takeUnless { _ -> it.password }, it.desc, it.viewId, it.hint,
+                "password".takeIf { _ -> it.password }).filterNotNull().joinToString(" ").take(400)
+        }
+    }
+
     fun tapElement(args: JSONObject): String {
         val displayId = currentActiveDisplayId()
         val index = args.optInt("index", -1)

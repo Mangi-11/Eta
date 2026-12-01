@@ -96,16 +96,23 @@ internal class AgentLoop(
         mainSessionId = sessionId,
         initialTokenBaseline = initialTokenBaseline,
         systemCountProvider = systemCountProvider,
-        requestProjection = { AssistantScreenContextProjection.project(roleplayContext?.projectMessages(it) ?: it) },
+        requestProjection = ::projectRequest,
+        prefixProjector = roleplayContext?.let { roleplay ->
+            { source, end -> AssistantScreenContextProjection.project(roleplay.projectMessages(source, end)) }
+        },
         dynamicToolGroups = dynamicToolGroups,
         preserveOpenedToolGroups = preserveOpenedToolGroups,
         enableCacheReuse = true,
+        modelRetry = modelRetry,
     )
     private var supplementIndex = initialSupplementIndex
 
     fun contextSnapshot(): AgentContextSnapshot? = context.snapshot()
 
     fun checkpointContext() = context.checkpoint()
+
+    private fun projectRequest(source: JSONArray): JSONArray =
+        AssistantScreenContextProjection.project(roleplayContext?.projectMessages(source) ?: source)
 
     private fun appendMessage(message: JSONObject) {
         messages.put(message)
@@ -174,7 +181,6 @@ internal class AgentLoop(
             } else {
                 JSONArray()
             }
-            precedingTools = roundTools
             availableToolNames = (0 until roundTools.length()).mapNotNullTo(mutableSetOf()) { index ->
                 roundTools.optJSONObject(index)?.optJSONObject("function")?.optString("name")
             }
@@ -184,9 +190,8 @@ internal class AgentLoop(
             if (purpose.allowsTools) context.compact()
             if (roleplayContext == null) requestContext?.prepare(messages)
             context.captureRequest()
-            val requestMessages = AssistantScreenContextProjection.project(
-                roleplayContext?.projectMessages(messages) ?: messages,
-            )
+            val requestMessages = projectRequest(messages)
+            precedingTools = roundTools
             var roundInputTokens: Int? = null
             var roundUsage: AgentTokenUsage? = null
             var stepStartedAtMs = monotonicNowMs()

@@ -1,5 +1,10 @@
 package io.github.mangi.eta
 
+import io.github.mangi.eta.data.repository.AgentStateFile
+import io.github.mangi.eta.agent.proactive.ProactiveAlarmScheduler
+import io.github.mangi.eta.data.repository.AgentStateFilesRepository
+import io.github.mangi.eta.data.repository.ProactiveGoalRepository
+import io.github.mangi.eta.data.repository.ProactiveRunRepository
 import io.github.mangi.eta.agent.runtime.AgentJobNotice
 import io.github.mangi.eta.agent.runtime.AgentJobWakeCoordinator
 import android.content.Context
@@ -43,6 +48,9 @@ internal class AppContainer(
     val providerRepository: ProviderRepository = ProviderRepository
     val mcpServerRepository: McpServerRepository = McpServerRepository
     val scheduledTaskRepository: ScheduledTaskRepository = ScheduledTaskRepository
+    val agentStateFilesRepository = AgentStateFilesRepository
+    val proactiveGoalRepository = ProactiveGoalRepository
+    val proactiveRunRepository = ProactiveRunRepository
     val linuxEnvironmentSettingsRepository: LinuxEnvironmentSettingsRepository = LinuxEnvironmentSettingsRepository
 
     /**
@@ -59,6 +67,9 @@ internal class AppContainer(
         PredictiveBackController.apply(appContext.applicationInfo, predictiveBackEnabled)
 
         agentMemoryRepository.init(appContext)
+        agentStateFilesRepository.init(appContext)
+        proactiveGoalRepository.init(appContext)
+        proactiveRunRepository.init(appContext)
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)
         scheduledTaskRepository.init(appContext)
@@ -68,7 +79,23 @@ internal class AppContainer(
 
     private fun scheduleBackgroundWarmup() {
         applicationScope.launch { AgentRequestSnapshot.init(appContext) }
+        applicationScope.launch {
+            listOf(AgentStateFile.SOUL, AgentStateFile.USER, AgentStateFile.HEARTBEAT).forEach { file ->
+                runCatching { agentStateFilesRepository.read(file) }.onFailure { failure ->
+                    AndroidAgentLogger.warn("Assistant state seed failed: file=${file.fileName} type=${failure.safeLogType()}")
+                }
+            }
+        }
         applicationScope.launch { OpenVikingSyncScheduler.observeSettings(appContext) }
+        applicationScope.launch {
+            try {
+                ProactiveAlarmScheduler.observe(appContext)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AndroidAgentLogger.warn("Proactive scheduler unavailable: type=${failure.safeLogType()}")
+            }
+        }
         applicationScope.launch {
             val jobs = TerminalRuntime.backgroundJobs(appContext)
             jobs.completionSink = AgentJobWakeCoordinator(

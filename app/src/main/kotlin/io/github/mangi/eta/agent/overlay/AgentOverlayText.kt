@@ -49,6 +49,8 @@ internal fun AgentOverlayStatus.localizedText(resources: Resources): String = wh
 internal fun toolDisplayName(name: String): String = toolDisplayName(LocalResources.current, name)
 
 internal fun toolDisplayName(resources: Resources, name: String): String {
+    if (name == ToolRecipeConstants.DEFAULT_GROUP_ID) return resources.getString(R.string.recipe_group_default)
+    if (name.startsWith(ToolRecipeConstants.GROUP_PREFIX)) return name.removePrefix(ToolRecipeConstants.GROUP_PREFIX)
     val resource = toolDisplayNameResource(name) ?: return io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.entries.firstOrNull { it.name == name }?.title
         ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == name }?.title ?: name.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
     return resources.getString(resource)

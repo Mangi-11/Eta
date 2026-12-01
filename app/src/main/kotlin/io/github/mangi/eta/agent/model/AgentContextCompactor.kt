@@ -2,27 +2,18 @@ package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroup
 import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
-import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.agent.runtime.AgentAppContext
-import io.github.mangi.eta.agent.runtime.ConversationRuntimeConfigResolver
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingContextProjection
-import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentModelRetry
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.model.provider.AnthropicEphemeralState
-import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
-import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 
 /** 只在完整工具交换之间生成候选摘要；全部验证通过后由会话一次性提交。 */
 internal class AgentContextCompactor(
@@ -38,10 +29,9 @@ internal class AgentContextCompactor(
     private val historyToolAvailable: Boolean = true,
     private val dynamicToolGroups: List<AgentToolGroup> = emptyList(),
     private val preserveOpenedToolGroups: Boolean = false,
-    private val resolveSummaryModel: suspend () -> Pair<AgentModelClient.ModelConfig, AgentProviderClient>? = {
-        AgentAppContext.resolve()?.let { ConversationRuntimeConfigResolver.compactionConfig(it) }
-            ?.let { it to ProviderClientFactory.getClient(it) }
-    },
+    private val modelRetry: AgentModelRetry = AgentModelRetry(),
+    private val estimateScale: Double = 1.0,
+    private val prefixProjector: ((JSONArray, Int) -> JSONArray)? = null,
 ) {
     data class CompactionOutcome(
         val messages: JSONArray,
@@ -54,45 +44,29 @@ internal class AgentContextCompactor(
     fun compact(messages: JSONArray, systemCount: Int): JSONArray =
         compactWithOutcome(messages, systemCount).messages
 
-    fun compactWithOutcome(messages: JSONArray, systemCount: Int): CompactionOutcome {
-        var resolved = false
-        var target: Pair<AgentModelClient.ModelConfig, AgentProviderClient>? = null
-        return compactWith(messages, systemCount) { durable, currentTask, prefix, protectedUser, summaryBudgetTokens ->
-            if (!resolved) {
-                // Resolve only when there is a non-empty, safely compactable prefix.
-                target = runBlocking(Dispatchers.IO) {
-                    try {
-                        resolveSummaryModel()
-                    } catch (failure: Exception) {
-                        if (failure is CancellationException || failure is AgentRunCancelledException ||
-                            failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
-                        null
-                    }
-                }
-                resolved = true
-            }
-            controller.throwIfCancelled()
-            // A different model/provider must never receive the main model's tools or cache prefix.
+    fun compactWithOutcome(messages: JSONArray, systemCount: Int, retainedMessages: JSONArray = messages): CompactionOutcome =
+        compactWith(messages, systemCount, retainedMessages) { durable, currentTask, prefix, protectedUser, summaryBudgetTokens ->
             AgentContextSummarizer(
-                config = target?.first ?: config,
-                provider = target?.second ?: provider,
+                config = config,
+                provider = provider,
                 controller = controller,
                 roleplay = roleplay,
-                mainPrefixMessages = prefix.takeIf { target == null && enableCacheReuse },
-                mainTools = mainTools.takeIf { target == null && enableCacheReuse },
-                mainSessionId = mainSessionId.takeIf { target == null },
-                hasProtectedUser = protectedUser,
+                mainPrefixMessages = prefix.takeIf { enableCacheReuse },
+                mainTools = mainTools.takeIf { enableCacheReuse },
+                mainSessionId = mainSessionId,
+                hasProtectedUser = protectedUser != null,
+                protectedRemoteMemory = protectedUser?.let(OpenVikingContextProjection::contextOf).orEmpty(),
                 summaryBudgetTokens = summaryBudgetTokens,
+                modelRetry = modelRetry,
             ).summarizeWithUsage(durable, currentTask)
         }
-    }
 
     /** Explicit emergency path; ordinary/manual compaction must still report invalid summaries. */
     fun fallbackCompact(messages: JSONArray, systemCount: Int): JSONArray =
         fallbackCompactWithOutcome(messages, systemCount).messages
 
-    fun fallbackCompactWithOutcome(messages: JSONArray, systemCount: Int): CompactionOutcome =
-        compactWith(messages, systemCount) { durable, _, _, _, budget ->
+    fun fallbackCompactWithOutcome(messages: JSONArray, systemCount: Int, retainedMessages: JSONArray = messages): CompactionOutcome =
+        compactWith(messages, systemCount, retainedMessages) { durable, _, _, _, budget ->
             AgentContextSummarizer.SummaryResult(AgentContextSummarizer.fallbackSummary(durable,
                 AgentContextSummarizer.maxCharsForTokenBudget(budget)), null, 0L)
         }
@@ -100,7 +74,8 @@ internal class AgentContextCompactor(
     private fun compactWith(
         messages: JSONArray,
         systemCount: Int,
-        summarize: (List<AgentModelClient.ConversationMessage>, String, JSONArray?, Boolean, Int) -> AgentContextSummarizer.SummaryResult,
+        retainedMessages: JSONArray,
+        summarize: (List<AgentModelClient.ConversationMessage>, String, JSONArray?, JSONObject?, Int) -> AgentContextSummarizer.SummaryResult,
     ): CompactionOutcome {
         controller.throwIfCancelled()
         if (SignedToolContext.hasPendingResponse(messages)) throw SignedToolContext.compactionFailure(messages)
@@ -116,7 +91,9 @@ internal class AgentContextCompactor(
         if (splits.isEmpty()) throw failure("CONTEXT_NOT_COMPACTABLE",
             AppStrings.get(R.string.compactor_err_no_complete_batch, "没有可安全压缩的完整历史批次。"))
         val suffixChars = LongArray(history.size + 1)
-        for (index in history.indices.reversed()) suffixChars[index] = suffixChars[index + 1] + history[index].toString().length
+        for (index in history.indices.reversed()) {
+            suffixChars[index] = suffixChars[index + 1] + retainedMessages.getJSONObject(systemCount + index).toString().length
+        }
         // 源码约 0.4–0.6 token/字符；窗口 × 1.2 字符在 300K 下保留预算 360K 字符，
         // 约 144K–216K tokens（48%–72%）。同时限制为历史的 40%，预算上限最多 480K 字符。
         // 优先保留最近四轮完整用户交换，可暂超预算；不够缩减时仍按既有逻辑缩尾重试。
@@ -140,10 +117,10 @@ internal class AgentContextCompactor(
         }.orEmpty()
         val originalSize = messages.toString().length.toLong()
         val beforeTokens = costOf(messages).toLong()
-        // 至少减少 15%；已知窗口另预留 20% 给下一轮输出/工具增量。
+        // 至少减少 15%；已知窗口为后续工具批次预留额外空间，并使用会话的 token 校准系数。
         // 固定前缀或最新请求本身放不下时不放宽目标，而是有界返回 CONTEXT_NO_REDUCTION。
         val targetTokens = minOf(beforeTokens * 85 / 100,
-            config.knownContextWindow?.let { it.toLong() * 80 / 100 } ?: Long.MAX_VALUE)
+            config.knownContextWindow?.let { (windowTargetTokens(it) / estimateScale).toLong() } ?: Long.MAX_VALUE)
         var summaryResult: AgentContextSummarizer.SummaryResult? = null
         while (true) {
             controller.throwIfCancelled()
@@ -198,7 +175,9 @@ internal class AgentContextCompactor(
                             durable.maxOfOrNull { it.summaryThroughUserTurn } ?: 0),
                     )))
                     protectedUser?.let { result.put(retainedMessage(it)) }
-                    history.drop(end).forEach { result.put(retainedMessage(it)) }
+                    for (index in systemCount + end until retainedMessages.length()) {
+                        result.put(retainedMessage(retainedMessages.getJSONObject(index)))
+                    }
                     return result
                 }
                 // 空正文仍计入真实归档头、系统前缀、最新 user 与完整尾部的成本。
@@ -206,22 +185,17 @@ internal class AgentContextCompactor(
                 if (summaryBudget >= MIN_SUMMARY_BUDGET_TOKENS) {
                     // Invalid/failed LLM responses propagate immediately; only a valid summary
                     // that does not reduce size is allowed to retry with a smaller tail.
-                    // A newly captured sidecar must stay out of the summary. If it falls
-                    // inside the cut, isolate the summary rather than rewrite the wire prefix.
-                    val currentUser = history.getOrNull(latestUser)
-                    val hasCurrentSidecar = currentUser != null && latestUser < end &&
-                        (AssistantScreenContextProjection.contextOf(currentUser).isNotBlank() ||
-                            OpenVikingContextProjection.hasContext(currentUser))
-                    val prefix = if (enableCacheReuse && !hasCurrentSidecar) {
-                        val rawPrefix = JSONArray()
-                        for (index in 0 until systemCount + end) {
-                            val message = messages.getJSONObject(index)
-                            if (message.optBoolean("_eta_observation")) continue
-                            rawPrefix.put(JSONObject(message.toString()))
-                        }
-                        messageProjector(rawPrefix)
+                    // A protected user inside this complete exchange is already on the wire.
+                    // Replay frozen OpenViking input but keep the current automatic screen capture isolated.
+                    val hasCurrentScreen = protectedUser?.let(AssistantScreenContextProjection::contextOf)
+                        .orEmpty().isNotBlank()
+                    val prefix = if (enableCacheReuse && !hasCurrentScreen) {
+                        val prefixEnd = systemCount + end
+                        prefixProjector?.invoke(messages, prefixEnd) ?: messageProjector(JSONArray(
+                            (0 until prefixEnd).map(messages::getJSONObject).filterNot { it.optBoolean("_eta_observation") },
+                        ))
                     } else null
-                    val attempt = summarize(durable, currentTask, prefix, protectedUser != null,
+                    val attempt = summarize(durable, currentTask, prefix, protectedUser,
                         AgentTokenEstimator.bounded(summaryBudget))
                     summaryResult = attempt.after(summaryResult)
                     val result = buildResult(AgentContextSummarizer.stripSummaryHeader(attempt.summary))
@@ -262,7 +236,10 @@ internal class AgentContextCompactor(
 
     companion object {
         private const val MIN_SUMMARY_BUDGET_TOKENS = 128L
+        private const val TARGET_WINDOW_PERCENT = 60
         private val ARCHIVE_ID_REGEX = Regex("^fold-(\\d+)$")
+
+        fun windowTargetTokens(window: Int): Long = window.toLong() * TARGET_WINDOW_PERCENT / 100
 
         /** Scan once: long tool-heavy histories must not require quadratic split checks. */
         private fun safeSplits(history: List<JSONObject>): List<Int> = buildList {

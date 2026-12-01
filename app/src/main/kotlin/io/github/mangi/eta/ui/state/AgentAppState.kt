@@ -1,5 +1,14 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.data.model.TaskModelBinding
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.agent.approval.ApprovalDecision
+import io.github.mangi.eta.agent.approval.RuntimeToolApprovals
+import io.github.mangi.eta.agent.proactive.ProactiveMainSessionMerger
+import io.github.mangi.eta.data.model.PersonalAssistantSession
+import io.github.mangi.eta.data.model.ProactiveTurnOrigin
+import io.github.mangi.eta.data.repository.PersonalAssistantSessionRepository
 import io.github.mangi.eta.agent.memory.openviking.OpenVikingSyncScheduler
 import io.github.mangi.eta.agent.runtime.AgentRuntimePolicy
 import io.github.mangi.eta.agent.runtime.ConversationRuntimeConfigResolver
@@ -119,6 +128,7 @@ internal class AgentAppState(
     private var currentDraftReasoningCustomized = false
     private var localPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var providers: List<ProviderSetting> = emptyList()
+    private var assistantChatModel = TaskModelBinding()
     private var defaultModelId: String? = null
     private var defaultProviderId: String? = null
     private val attachmentController = AgentAttachmentController(
@@ -189,14 +199,43 @@ internal class AgentAppState(
     val currentConversationTitle: String?
         get() {
             val state = homeState
-            if (state.roleplay == null && state.messages.isEmpty() && !state.hasEarlierMessages) return null
+            if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) return PersonalAssistantSession.TITLE
+        if (state.roleplay == null && state.messages.isEmpty() && !state.hasEarlierMessages) return null
             val id = conversationPaneState.selectedConversationId ?: return null
             return conversationTitles[id]?.takeIf(String::isNotBlank)
         }
 
+    private var assistantDeliveryPending = false
+    val pendingToolApproval get() = RuntimeToolApprovals.get(appContext).pending
+    val queuedToolApprovals get() = RuntimeToolApprovals.get(appContext).queuedCount
+    val approvalGrants get() = RuntimeToolApprovals.get(appContext).grants.alwaysGrants
+
+    suspend fun revokeToolApprovalGrant(key: String) =
+        withContext(Dispatchers.IO) { RuntimeToolApprovals.get(appContext).grants.revoke(key) }
+
+    suspend fun clearToolApprovalGrants() =
+        withContext(Dispatchers.IO) { RuntimeToolApprovals.get(appContext).grants.clearAll() }
+
+    suspend fun resolveToolApproval(id: String, decision: ApprovalDecision): Boolean =
+        withContext(Dispatchers.IO) { AgentRuntimeClient(appContext, AndroidAgentLogger).resolveApproval(id, decision) }
+
     init {
         refreshConversationSummaries()
+        scope.launch {
+            ProactiveMainSessionMerger.updates.collect {
+                assistantDeliveryPending = true
+                refreshPersonalAssistant()
+            }
+        }
         observeRuntimeSelection()
+        scope.launch {
+            RuntimeConfigRepository.proactiveSettingsFlow().collect { settings ->
+                if (assistantChatModel != settings.assistantChatModel) {
+                    assistantChatModel = settings.assistantChatModel
+                    if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) refreshConversationModel()
+                }
+            }
+        }
         observeDefaultReasoningPreferences()
         observeCharacterUpdates()
         scope.launch {
@@ -353,7 +392,8 @@ internal class AgentAppState(
      * 模型重新启用后会话自动回到原模型；真正发送后才把实际模型写入绑定。
      */
     private fun refreshConversationModel() {
-        val bound = providers.enabledModel(homeState.modelId)
+        val personalAssistant = selectedConversationId == PersonalAssistantSession.CONVERSATION_ID
+        val bound = providers.enabledModel(if (personalAssistant) assistantChatModel.modelId else homeState.modelId)
         val pickerState = if (bound != null) {
             AgentModelPickerProjector.project(providers, bound.provider.id, bound.model.id)
         } else {
@@ -365,7 +405,12 @@ internal class AgentAppState(
             RuntimeConfigRepository.reasoningCapabilities(provider, model)
         }
         if (!homeState.isConversationLoaded) return
-        val resolved = if (isUnboundBlankDraft() && !currentDraftReasoningCustomized) {
+        val resolved = if (personalAssistant) {
+            val requested = if (agentBooleanForUi(Prefs.Keys.AGENT_THINKING_ENABLED)) {
+                ReasoningEffort.fromWireValue(assistantChatModel.reasoningEffort) ?: ReasoningEffort.DEFAULT
+            } else ReasoningEffort.OFF
+            homeState.copy(reasoningEffort = requested).withCurrentReasoningCapabilities()
+        } else if (isUnboundBlankDraft() && !currentDraftReasoningCustomized) {
             val effort = defaultReasoningEffort(currentReasoningCapabilities)
             homeState.copy(
                 thinkingEnabled = effort.enablesReasoning,
@@ -404,7 +449,8 @@ internal class AgentAppState(
                 return@OnSharedPreferenceChangeListener
             }
             scope.launch(Dispatchers.Main.immediate) {
-                syncUnboundDraftDefaultReasoning()
+                if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) refreshConversationModel()
+                else syncUnboundDraftDefaultReasoning()
             }
         }
         localPrefsListener = listener
@@ -434,7 +480,9 @@ internal class AgentAppState(
     }
 
     private val AgentChatHomeUiState.effectiveModelId: String?
-        get() = providers.enabledModel(modelId)?.model?.id
+        get() = providers.enabledModel(
+            if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) assistantChatModel.modelId else modelId,
+        )?.model?.id
             ?: AgentModelPickerProjector.project(providers, defaultProviderId, defaultModelId).selectedModel?.id
 
     fun refreshRuntimeResults() {
@@ -1081,6 +1129,10 @@ internal class AgentAppState(
     fun updateReasoningEffort(effort: ReasoningEffort) {
         if (!homeState.isConversationLoaded) return
         val normalized = currentReasoningCapabilities?.normalize(effort) ?: ReasoningEffort.OFF
+        if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) {
+            updateAssistantChatModel { it.copy(reasoningEffort = normalized.wireValue) }
+            return
+        }
         if (isUnboundBlankDraft()) {
             currentDraftReasoningCustomized = true
         }
@@ -1103,6 +1155,10 @@ internal class AgentAppState(
         ) {
             return
         }
+        if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) {
+            updateAssistantChatModel { it.copy(modelId = modelId, reasoningEffort = null) }
+            return
+        }
         updateCurrentConversation(homeState.copy(modelId = modelId))
         refreshConversationModel()
         if (selectedConversationId != null) persistConversations()
@@ -1121,6 +1177,25 @@ internal class AgentAppState(
                 withContext(Dispatchers.Main) {
                     modelPickerState = modelPickerState.copy(isChanging = false)
                 }
+            }
+        }
+    }
+
+    private fun updateAssistantChatModel(transform: (TaskModelBinding) -> TaskModelBinding) {
+        val previous = assistantChatModel
+        assistantChatModel = transform(previous)
+        refreshConversationModel()
+        scope.launch {
+            try {
+                RuntimeConfigRepository.updateProactiveSettings {
+                    it.copy(assistantChatModel = transform(it.assistantChatModel))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                assistantChatModel = previous
+                if (selectedConversationId == PersonalAssistantSession.CONVERSATION_ID) refreshConversationModel()
+                Toast.makeText(appContext, R.string.assistant_save_error, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1148,7 +1223,45 @@ internal class AgentAppState(
         }
     }
 
+    /** 通知与侧栏共用同一个可懒创建的入口。 */
+    fun openPersonalAssistant() {
+        scope.launch {
+            val id = PersonalAssistantSessionRepository.ensure(appContext)
+            if (conversationsById[id] == null) {
+                conversationsById = conversationsById + (id to emptyChatState(defaultReasoningEffort()).copy(isConversationLoaded = false))
+            }
+            conversationTitles = conversationTitles + (id to PersonalAssistantSession.TITLE)
+            selectConversation(id)
+            refreshPersonalAssistant()
+        }
+    }
+
+    fun clearPersonalAssistant() = deleteConversation(PersonalAssistantSession.CONVERSATION_ID)
+
+    private suspend fun refreshPersonalAssistant() {
+        val id = PersonalAssistantSession.CONVERSATION_ID
+        if (!assistantDeliveryPending || selectedConversationId != id || runStore.activeRunId(id) != null) return
+        assistantDeliveryPending = false
+        synchronized(persistenceLock) { persistenceJob }?.join()
+        val loaded = AgentConversationStore.loadConversation(appContext, id) ?: return
+        val current = conversationsById[id] ?: return
+        if (selectedConversationId != id || runStore.activeRunId(id) != null || isLoadingConversation) {
+            assistantDeliveryPending = true
+            return
+        }
+        val restored = loaded.copy(input = current.input, inputSyncVersion = current.inputSyncVersion,
+            pendingImages = current.pendingImages, pendingFileReferences = current.pendingFileReferences,
+            queuedMessages = current.queuedMessages, messageEdit = current.messageEdit)
+        conversationPersistence.adoptConversation(id, restored, PersonalAssistantSession.TITLE,
+            conversationUpdatedAt[id] ?: 0L)
+        updateConversation(id, restored, updateTimestamp = false)
+    }
+
     fun selectConversation(conversationId: String) {
+        if (conversationId == PersonalAssistantSession.CONVERSATION_ID && conversationId !in conversationsById) {
+            openPersonalAssistant()
+            return
+        }
         if (homeState.messageEdit != null) cancelMessageEdit()
         val state = conversationsById[conversationId] ?: return
         val selectionVersion = ++conversationSelectionVersion
@@ -1170,7 +1283,9 @@ internal class AgentAppState(
                 if (conversationSelectionVersion != selectionVersion) return@launch
                 refreshConversationModel()
                 if (homeState.roleplayMessages.pendingRewrites.isNotEmpty()) refreshRuntimeResults()
-                if (homeState.modelId != null && providers.enabledModel(homeState.modelId) == null) {
+                val modelBinding = if (conversationId == PersonalAssistantSession.CONVERSATION_ID) assistantChatModel.modelId
+                    else homeState.modelId
+                if (modelBinding != null && providers.enabledModel(modelBinding) == null) {
                     modelPickerState.selectedModel?.let { fallback ->
                         Toast.makeText(appContext, appContext.getString(
                             R.string.conversation_model_unavailable, fallback.displayName,
@@ -1184,7 +1299,10 @@ internal class AgentAppState(
                 AndroidAgentLogger.error("Agent conversation load failed: type=${failure.safeLogType()}")
                 if (conversationSelectionVersion == selectionVersion) conversationLoadFailed = true
             } finally {
-                if (conversationSelectionVersion == selectionVersion) isLoadingConversation = false
+                if (conversationSelectionVersion == selectionVersion) {
+                    isLoadingConversation = false
+                    if (conversationId == PersonalAssistantSession.CONVERSATION_ID) refreshPersonalAssistant()
+                }
             }
         }
     }
@@ -1484,6 +1602,24 @@ internal class AgentAppState(
 
     private fun deleteSettledConversation(conversationId: String) {
         pendingConversationDeletes.remove(conversationId)
+        RuntimeToolApprovals.clearConversation(conversationId)
+        if (conversationId == PersonalAssistantSession.CONVERSATION_ID) {
+            pendingConversationDeletes.add(conversationId)
+            BrowserSessionRegistry.requestRemove(conversationId)
+            val invalidation = AgentContinuationBaseStore.default(appContext).invalidate(conversationId)
+            scope.launch {
+                try {
+                    invalidation.join()
+                    synchronized(persistenceLock) { persistenceJob }?.join()
+                    conversationPersistence.clearPersonalAssistant(appContext)
+                    val loaded = AgentConversationStore.loadConversation(appContext, conversationId) ?: return@launch
+                    updateConversation(conversationId, loaded, updateTimestamp = false)
+                } finally {
+                    pendingConversationDeletes.remove(conversationId)
+                }
+            }
+            return
+        }
         titleGenerationJobs.remove(conversationId)?.cancel()
         pendingAutoTitleFallbacks.remove(conversationId)
         autoTitleAttemptedIds.remove(conversationId)
@@ -1505,7 +1641,7 @@ internal class AgentAppState(
             isLoadingConversation = false
             conversationLoadFailed = false
             attachmentController.invalidatePendingOwner()
-            val nextId = conversationsById.keys.firstOrNull()
+            val nextId = conversationsById.keys.firstOrNull { it != PersonalAssistantSession.CONVERSATION_ID }
             if (nextId != null) {
                 selectedConversationId = nextId
                 homeState = conversationsById.getValue(nextId)
@@ -2148,6 +2284,7 @@ internal class AgentAppState(
     ) {
         if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return
         // 发送即绑定：会话记住本轮实际使用的模型，回落到默认模型时也随之更新。
+        val assistantBinding = assistantChatModel.takeIf { conversationId == PersonalAssistantSession.CONVERSATION_ID }
         val runModelId = state.effectiveModelId
         val runReasoningEffort = providers.enabledModel(runModelId)?.let { (provider, model) ->
             RuntimeConfigRepository.reasoningCapabilities(provider, model)?.normalize(reasoningEffort)
@@ -2215,10 +2352,7 @@ internal class AgentAppState(
                     return@launch
                 }
             }
-            val config = ConversationRuntimeConfigResolver.resolve(
-                modelId = runModelId,
-                effort = runReasoningEffort,
-                permissions = AgentRuntimePolicy.Permissions(
+            val permissions = AgentRuntimePolicy.Permissions(
                     terminalTools = agentBooleanForUi(Prefs.Keys.AGENT_TERMINAL_TOOLS),
                     browserTools = agentBooleanForUi(Prefs.Keys.AGENT_BROWSER_TOOLS),
                     deviceDirectTools = agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -2226,7 +2360,23 @@ internal class AgentAppState(
                     deviceSensitiveActionTools = agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS),
                     subagentTools = agentBooleanForUi(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
                     thinking = agentBooleanForUi(Prefs.Keys.AGENT_THINKING_ENABLED),
-                ),
+            )
+            val config = if (conversationId == PersonalAssistantSession.CONVERSATION_ID) {
+                RuntimeConfigRepository.proactiveModelConfigFor(ProactiveTurnOrigin.HUMAN, assistantBinding?.modelId,
+                    ReasoningEffort.fromWireValue(assistantBinding?.reasoningEffort))?.let { base ->
+                    AgentRuntimePolicy.constrain(base.copy(
+                        terminalTools = permissions.terminalTools,
+                        browserTools = permissions.browserTools,
+                        deviceDirectTools = permissions.deviceDirectTools,
+                        deviceSensitiveReadTools = permissions.deviceSensitiveReadTools,
+                        deviceSensitiveActionTools = permissions.deviceSensitiveActionTools,
+                        subagentTools = permissions.subagentTools,
+                        supportsSearchSuggestions = true,
+                        reasoningEffort = if (permissions.thinking) base.effectiveReasoningEffort else ReasoningEffort.OFF,
+                    ), permissions)
+                }
+            } else ConversationRuntimeConfigResolver.resolve(
+                modelId = runModelId, effort = runReasoningEffort, permissions = permissions,
                 supportsSearchSuggestions = true,
             )?.config
             if (config == null) {
@@ -2257,6 +2407,13 @@ internal class AgentAppState(
                 }
                 return@launch
             }
+            val requestHistory = if (conversationId == PersonalAssistantSession.CONVERSATION_ID) {
+                val known = (state.journal + history).mapTo(hashSetOf()) { it.messageId }
+                val checkpoint = EtaDatabase.get(appContext).conversationDao().contextCheckpoint(conversationId)
+                val deliveries = AgentConversationCodec.decodeTranscript(checkpoint?.journalJson)
+                    .filter { ProactiveMainSessionMerger.isDeliveryMessage(it.messageId) && it.messageId !in known }
+                history + deliveries
+            } else history
             val result = runInterruptible {
                 AgentRuntimeClient(appContext, AndroidAgentLogger).run(
                     request = AgentRuntimeWire.RunRequest(
@@ -2266,7 +2423,7 @@ internal class AgentAppState(
                         prompt = prompt,
                         config = config,
                         images = modelImages,
-                        history = history,
+                        history = requestHistory,
                         handoff = AgentRuntimeWire.EntryHandoff(
                             id = runId,
                             source = AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE,
@@ -2458,6 +2615,7 @@ internal class AgentAppState(
     ) {
         flushPendingRunDelta(runId)
         val completedConversationId = conversationIdForRun(runId) ?: return
+        if (completedConversationId == PersonalAssistantSession.CONVERSATION_ID) assistantDeliveryPending = true
         if (!runStore.beginSettlement(runId)) return
         val explicitlyStoppedByUser = runStore.wasStoppedByUser(runId)
         val rewriting = result.operation == AgentRuntimeWire.OP_REWRITE_REPLY || isReplyRewrite(runId)
@@ -2506,7 +2664,7 @@ internal class AgentAppState(
                 }
             else -> {
                 val notice = when {
-                    result.ok && result.content.isNotBlank() -> null
+                    result.ok && (result.content.isNotBlank() || result.proactiveMetaJson != null) -> null
                     result.ok -> SystemNoticeCode.EmptyResult
                     isStoppedResultError(result.error) ->
                         SystemNoticeCode.Stopped
@@ -2516,6 +2674,8 @@ internal class AgentAppState(
                     AgentRunMessageProjector.applyResult(
                         runId, messages, result.content, notice,
                         detail = result.error.takeIf { notice == SystemNoticeCode.RuntimeFailed },
+                        proactiveMetaJson = result.proactiveMetaJson,
+                        origin = result.origin,
                     )
                 }
             }
@@ -2563,6 +2723,8 @@ internal class AgentAppState(
             setConversationStreaming(runId, false)
             runStore.remove(runId)
             refreshConversationSummaries()
+            if (conversationId == PersonalAssistantSession.CONVERSATION_ID &&
+                conversationId !in pendingConversationDeletes && resultSaved) refreshPersonalAssistant()
             if (conversationId in pendingConversationDeletes) {
                 if (resultSaved && acknowledged) {
                     deleteSettledConversation(conversationId)
@@ -2598,7 +2760,8 @@ internal class AgentAppState(
         assistantReply: String,
         runId: String,
     ) {
-        if (conversationId in pendingConversationDeletes ||
+        if (conversationId == PersonalAssistantSession.CONVERSATION_ID ||
+            conversationId in pendingConversationDeletes ||
             conversationId in manuallyRenamedConversationIds ||
             conversationId.isReadOnlyExternalArchiveConversation()
         ) {
@@ -2703,9 +2866,12 @@ internal class AgentAppState(
     ): Boolean {
         val conversationId = conversationIdForRun(runId) ?: return false
         val state = conversationsById[conversationId] ?: return false
-        val messages = transform(state.messages)
+        val projected = transform(state.messages)
         // 投影对无可见变化的事件返回原列表；此时不推进会话时间戳，避免请求开始、轮次开始等事件改变排序。
-        if (messages === state.messages) return false
+        if (projected === state.messages) return false
+        val messages = if (conversationId == PersonalAssistantSession.CONVERSATION_ID) projected.map {
+            if (it is AgentMessageUi && !it.filterProactiveFences) it.copy(filterProactiveFences = true) else it
+        } else projected
         updateConversation(
             conversationId = conversationId,
             state = state.copy(messages = messages),
@@ -2785,7 +2951,7 @@ internal class AgentAppState(
         conversationPaneState = conversationPaneState.copy(
             selectedConversationId = selectedConversationId,
             conversations = summaryProjector.project(
-                conversationsById = conversationsById,
+                conversationsById = conversationsById.filterKeys { it != PersonalAssistantSession.CONVERSATION_ID },
                 titles = conversationTitles,
                 updatedAt = conversationUpdatedAt,
                 pinnedIds = conversationPinnedIds,

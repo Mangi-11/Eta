@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.runtime.archive
 
+import androidx.room.withTransaction
 import android.content.Context
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.AgentConversationCodec
@@ -21,17 +22,30 @@ internal object AgentRuntimeResultStore {
     /**
      * 返回 false 表示同一 run 已先收到 ACK，不应在 ACK 之后重新写回待交付队列。
      */
-    fun add(context: Context, completedRun: AgentRuntimeWire.CompletedRun): Boolean {
-        val appContext = context.applicationContext
-        val entity = completedRun.toEntity()
-        synchronized(deliveryLock) {
-            pruneAcknowledgements(System.currentTimeMillis())
-            if (recentlyAcknowledgedRunIds.containsKey(entity.runId)) return false
-            runBlocking(Dispatchers.IO) {
-                val dao = EtaDatabase.get(appContext).runtimeRunDao()
-                dao.upsertRuntimeResult(entity)
+    fun add(context: Context, completedRun: AgentRuntimeWire.CompletedRun): Boolean =
+        commit(context, completedRun) { it } != null
+
+    /** 目标副作用和待投递结果一起提交，进程退出后恢复的卡片与实时 IPC 一致。 */
+    fun addPrepared(
+        context: Context, completedRun: AgentRuntimeWire.CompletedRun,
+        prepare: suspend (AgentRuntimeWire.RunResult) -> AgentRuntimeWire.RunResult,
+    ): AgentRuntimeWire.RunResult = commit(context, completedRun, prepare) ?: completedRun.result
+
+    private fun commit(
+        context: Context, completedRun: AgentRuntimeWire.CompletedRun,
+        prepare: suspend (AgentRuntimeWire.RunResult) -> AgentRuntimeWire.RunResult,
+    ): AgentRuntimeWire.RunResult? = synchronized(deliveryLock) {
+        pruneAcknowledgements(System.currentTimeMillis())
+        if (recentlyAcknowledgedRunIds.containsKey(completedRun.result.runId.ifBlank { completedRun.handoff.id })) {
+            return@synchronized null
+        }
+        runBlocking(Dispatchers.IO) {
+            val database = EtaDatabase.get(context.applicationContext)
+            database.withTransaction {
+                val prepared = prepare(completedRun.result)
+                database.runtimeRunDao().upsertRuntimeResult(completedRun.copy(result = prepared).toEntity())
+                prepared
             }
-            return true
         }
     }
 
@@ -106,6 +120,8 @@ internal object AgentRuntimeResultStore {
             operation = result.operation,
             rewriteTargetMessageId = result.rewriteTargetMessageId,
             createdAt = createdAt,
+            origin = result.origin,
+            proactiveMetaJson = result.proactiveMetaJson,
         )
     }
 
@@ -126,6 +142,8 @@ internal object AgentRuntimeResultStore {
                 contextSnapshot = AgentContextSnapshot.decode(contextSnapshotJson),
                 operation = operation,
                 rewriteTargetMessageId = rewriteTargetMessageId,
+                origin = origin,
+                proactiveMetaJson = proactiveMetaJson,
                 transcript = legacyCompatibleTranscript(
                     raw = transcriptJson,
                     ok = ok,

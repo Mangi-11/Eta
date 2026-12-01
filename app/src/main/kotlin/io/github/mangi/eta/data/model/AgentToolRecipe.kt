@@ -27,6 +27,10 @@ import org.json.JSONObject
 internal object ToolRecipeConstants {
     /** 配方工具在模型侧的名字前缀，便于与内置工具区分。 */
     const val TOOL_PREFIX = "recipe_"
+    const val GROUP_PREFIX = "recipe:"
+    const val DEFAULT_GROUP = ""
+    const val DEFAULT_GROUP_ID = "recipe:default"
+    const val MAX_GROUP_LENGTH = 40
 
     /** 配方名允许的字符：与内置工具的 snake_case 风格一致。 */
     val TOOL_NAME_PATTERN = Regex("^[a-z][a-z0-9_]{2,39}$")
@@ -170,6 +174,7 @@ internal data class ToolRecipe(
     val version: Int = 1,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
+    val group: String = ToolRecipeConstants.DEFAULT_GROUP,
 ) {
     /** 模型侧看到的工具名，带 `recipe_` 前缀避免与内置工具撞名。 */
     val modelToolName: String get() = ToolRecipeConstants.TOOL_PREFIX + name
@@ -299,6 +304,10 @@ internal object ToolRecipeParser {
             )
         }
 
+        val rawGroup = if (raw.has("group")) raw.opt("group") else ToolRecipeConstants.DEFAULT_GROUP
+        val group = (rawGroup as? String)?.let(::normalizeGroup)
+            ?: return ParseResult.Invalid("INVALID_RECIPE_GROUP", "分组名最多 40 字符，只能使用字母、数字、空格、下划线和连字符")
+
         val parameters = when (val result = parseParameters(raw.optJSONObject("parameters"))) {
             is ParseResult.Invalid -> return result
             is ParseResult.Ok -> result.value
@@ -350,8 +359,19 @@ internal object ToolRecipeParser {
                 version = version,
                 createdAtMillis = nowMillis,
                 updatedAtMillis = nowMillis,
+                group = group,
             ),
         )
+    }
+
+    private val groupPattern = Regex("[\\p{L}\\p{M}\\p{N}\\p{Zs}_-]*")
+
+    fun normalizeGroup(raw: String): String? {
+        if (raw.isBlank()) return ToolRecipeConstants.DEFAULT_GROUP
+        if (raw.any(Char::isISOControl)) return null
+        val group = raw.trim()
+        if (group.length > ToolRecipeConstants.MAX_GROUP_LENGTH || !groupPattern.matches(group)) return null
+        return group
     }
 
     private fun parseParameters(raw: JSONObject?): ParseResult<JSONObject> {

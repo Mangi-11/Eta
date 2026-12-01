@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui
 
+import io.github.mangi.eta.data.model.PersonalAssistantSession
 import android.app.ActivityOptions
 import android.content.Intent
 import android.net.Uri
@@ -36,6 +37,7 @@ internal data class MainActivityLaunchRequests(
     fun accept(intent: Intent?): MainActivityLaunchRequests = when (intent?.action) {
         MainActivity.ACTION_OPEN_TERMINAL -> copy(terminal = true)
         ACTION_SPEECH_SETTINGS -> copy(speechSettings = true)
+        MainActivity.ACTION_OPEN_PERSONAL_ASSISTANT -> copy(conversationId = PersonalAssistantSession.CONVERSATION_ID)
         MainActivity.ACTION_OPEN_CONVERSATION_ID -> copy(
             conversationId = intent.nonBlankExtra(MainActivity.EXTRA_CONVERSATION_ID),
         )

@@ -283,9 +283,13 @@ internal fun ChatMessageItem(
     onBranchMessage: (String) -> Unit = {},
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
     onEditGeneratedImage: ((String) -> Unit)? = null,
+    onOpenProactiveGoals: () -> Unit = {},
 ) {
     when (message) {
-        is UserMessageUi -> if (message.origin == UserMessageOrigin.BackgroundJob) BackgroundJobNoticeInline(
+        is UserMessageUi -> if (message.turnOrigin.isProactive) {
+            AssistantBadge(assistantOriginLabel(message.turnOrigin, message.originLabel ?: message.content),
+                modifier = modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        } else if (message.origin == UserMessageOrigin.BackgroundJob) BackgroundJobNoticeInline(
             message = message,
             assistantOverlay = assistantOverlay,
             compact = compact,
@@ -299,22 +303,26 @@ internal fun ChatMessageItem(
             onDelete = { onDeleteMessage(message.id) },
             modifier = modifier,
         )
-        is AgentMessageUi -> AgentMessageBlock(
-            message = message,
-            allowSpeech = true,
-            assistantOverlay = assistantOverlay,
-            retainedStreamingState = retainedStreamingState,
-            showCopyAction = showCopyAction,
-            showMessageActions = showMessageActions,
-            showBranchAction = showBranchAction,
-            onBranch = { onBranchMessage(message.id) },
-            messageActionsEnabled = messageActionsEnabled,
-            onDelete = { onDeleteMessage(message.id) },
-            onRegenerate = { onRegenerateMessage(message.id) },
-            onEdit = { onEditMessage(message.id) },
-            onSelectCandidate = { onSelectReplyCandidate(message.id, it) },
-            modifier = modifier,
-        )
+        is AgentMessageUi -> Column(modifier) {
+            val meta = message.proactiveMeta
+            val content = message.displayContent
+            if (meta == null || content.isNotBlank() || message.isStreaming) AgentMessageBlock(
+                message = if (message.filterProactiveFences) message.copy(content = content) else message,
+                allowSpeech = true,
+                assistantOverlay = assistantOverlay,
+                retainedStreamingState = retainedStreamingState,
+                showCopyAction = showCopyAction,
+                showMessageActions = showMessageActions,
+                showBranchAction = showBranchAction,
+                onBranch = { onBranchMessage(message.id) },
+                messageActionsEnabled = messageActionsEnabled,
+                onDelete = { onDeleteMessage(message.id) },
+                onRegenerate = { onRegenerateMessage(message.id) },
+                onEdit = { onEditMessage(message.id) },
+                onSelectCandidate = { onSelectReplyCandidate(message.id, it) },
+            )
+            if (meta != null) ProactiveMessageCards(meta, onOpenProactiveGoals)
+        }
         is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.ContextCompaction) {
             ContextCompactionMarker(message = message, modifier = modifier)
         } else {

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.scheduled
 
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +117,8 @@ internal fun ScheduledTaskDetailScreen(
                             resources.getString(R.string.scheduled_toast_already_running),
                             Toast.LENGTH_SHORT,
                         ).show()
+                    ScheduledTaskRunner.ManualTriggerResult.AssistantDisabled ->
+                        Toast.makeText(context, R.string.assistant_disabled, Toast.LENGTH_SHORT).show()
                     ScheduledTaskRunner.ManualTriggerResult.NotFound ->
                         Toast.makeText(
                             context,
@@ -295,6 +298,7 @@ internal fun ScheduledTaskDetailScreen(
                     RunTimelineItem(
                         run = run,
                         isLive = runIsLive,
+                        personalAssistant = currentTask.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT,
                         nowMs = nowMs,
                         onOpenConversation = {
                             onOpenRun(run, currentTask, runIsLive)
@@ -433,11 +437,13 @@ private fun TaskControlCard(
 private fun RunTimelineItem(
     run: ScheduledTaskRun,
     isLive: Boolean,
+    personalAssistant: Boolean,
     nowMs: Long,
     onOpenConversation: () -> Unit,
 ) {
     val canOpen = !run.archiveConversationKey.isNullOrBlank() &&
-        (isLive || (run.status != ScheduledTaskRunStatus.RUNNING && run.status != ScheduledTaskRunStatus.SKIPPED))
+        (isLive || (run.status != ScheduledTaskRunStatus.RUNNING && run.status != ScheduledTaskRunStatus.SKIPPED)) ||
+        personalAssistant && run.status == ScheduledTaskRunStatus.DELIVERED
     val dotColor = ScheduledTaskUiFormatting.statusDotColor(
         status = run.status,
         runningNow = isLive,

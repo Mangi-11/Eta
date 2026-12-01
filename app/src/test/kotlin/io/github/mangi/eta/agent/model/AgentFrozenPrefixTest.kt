@@ -15,15 +15,23 @@ import io.github.mangi.eta.agent.runtime.AgentConversationRuntimeState
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.FrozenPrefixState
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.RecipeRunSnapshot
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.data.model.ToolRecipeStep
+import io.github.mangi.eta.data.repository.AgentToolRecipeRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class AgentFrozenPrefixTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     private val config = AgentModelClient.ModelConfig(
         baseUrl = "https://example.invalid/v1", apiKey = "fixture", model = "fixture",
         systemPrompt = "base system prompt", terminalTools = true, autoCompactionEnabled = false,
@@ -85,6 +93,37 @@ class AgentFrozenPrefixTest {
     }
 
     @Test
+    fun recipePrefixReplaysUntilGlobalModeOrGroupMembershipChanges() {
+        val store = AgentToolRecipeRepository(temporary.newFolder())
+        val recipe = ToolRecipe(
+            "daily_fixture", "Daily fixture", JSONObject().put("type", "object").put("properties", JSONObject()),
+            listOf(ToolRecipeStep.Literal("fixture")), group = "Daily checks",
+        )
+        store.save(recipe)
+        val recipes = RecipeRunSnapshot.load(store, rootAvailable = true)
+        val first = run(config, mode = "search", recipes = recipes)
+        assertTrue(first.system.contains("recipe:daily_checks"))
+        assertFalse(first.tools.contains(recipe.modelToolName))
+        val marker = AgentToolGroups.openedGroupsMarker(setOf("recipe:daily_checks"))!!
+        val resumed = run(
+            config, frozen = first.prefix, mode = "search", recipes = recipes,
+            history = history + AgentModelClient.ConversationMessage("assistant", marker, contextSummary = true),
+        )
+        assertEquals(first, resumed)
+
+        val native = run(config, first.prefix, history, mode = "off", recipes = recipes)
+        assertTrue(native.tools.contains(recipe.modelToolName))
+        assertFalse(native.system.contains("recipe:daily_checks"))
+        assertNotEquals(first.prefix.epoch, native.prefix.epoch)
+
+        store.setRecipeGroup(recipe.name, "Other checks")
+        val regrouped = run(config, first.prefix, history, mode = "search",
+            recipes = RecipeRunSnapshot.load(store, rootAvailable = true))
+        assertTrue(regrouped.system.contains("recipe:other_checks"))
+        assertNotEquals(first.prefix.epoch, regrouped.prefix.epoch)
+    }
+
+    @Test
     fun customizationInvalidatesTheFrozenPrefixAndItsMetadataRoundTrips() {
         val first = run(config)
         val customization = PromptCustomization(true, mapOf("base" to "edited identity", "core" to "edited core"))
@@ -116,6 +155,7 @@ class AgentFrozenPrefixTest {
         mode: String = "off",
         persona: OpenVikingOpening.SystemPrompt? = null,
         customization: PromptCustomization = PromptCustomization(),
+        recipes: RecipeRunSnapshot? = null,
     ): Result {
         var published = frozen
         lateinit var captured: ProviderRequest
@@ -130,6 +170,8 @@ class AgentFrozenPrefixTest {
         AgentModelClient.complete(config, "current turn", { error("Unexpected tool") },
             provider = provider, history = history, frozenPrefix = frozen, onFrozenPrefix = { published = it },
             toolLoadingMode = mode,
+            recipesEnabled = recipes != null,
+            recipeProjectionProvider = { recipes ?: RecipeRunSnapshot.EMPTY },
             promptCustomization = customization,
             capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
             openVikingEnabled = persona != null, openVikingPrewarm = persona?.let { prompt -> { _ -> prompt } },

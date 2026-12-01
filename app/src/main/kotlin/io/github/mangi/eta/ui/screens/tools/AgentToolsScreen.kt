@@ -69,7 +69,7 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
-private const val ALL_GROUP_FILTER = "__all__"
+internal const val ALL_GROUP_FILTER = "__all__"
 
 @Composable
 fun AgentToolsScreen(
@@ -276,6 +276,15 @@ private fun ToolCategoryFilterStrip(
         }
     }
 
+    ToolCategoryFilterStrip(chips, selectedGroupId, onSelectGroup)
+}
+
+@Composable
+internal fun ToolCategoryFilterStrip(
+    chips: List<Pair<String, String>>,
+    selectedGroupId: String,
+    onSelectGroup: (String) -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -20,6 +20,7 @@ internal object AgentToolCatalog {
         localWebSearch: Boolean = true,
         disabledTools: Set<String> = emptySet(),
         openVikingTools: Set<String> = emptySet(),
+        stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
@@ -41,6 +42,9 @@ internal object AgentToolCatalog {
                 githubInstall = skillGitHubInstall,
             )
             if (memoryTools) AgentMemoryToolCatalog.appendTo(tools, writable = memoryWritable)
+            if (stateToolAccess != AssistantStateToolAccess.NONE) {
+                AgentStateToolCatalog.appendTo(tools, writable = memoryWritable && stateToolAccess == AssistantStateToolAccess.WRITE)
+            }
             if (memoryWritable) AgentOpenVikingToolCatalog.appendTo(tools, openVikingTools)
             if (terminalTools) {
                 AgentFileVisionToolCatalog.appendTo(tools)
