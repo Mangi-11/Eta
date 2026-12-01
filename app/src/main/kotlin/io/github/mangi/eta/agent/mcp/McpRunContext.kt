@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.mcp
 
 import android.util.Base64
+import io.github.mangi.eta.agent.imagegen.McpImagePreviewPayload
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
@@ -245,10 +246,13 @@ internal class McpToolExecutor(
         if (truncated) payload.put("truncated", true)
         if (omittedItems > 0) payload.put("omitted_items", omittedItems)
         if (result.optBoolean("isError", false)) payload.put("code", "MCP_TOOL_ERROR")
+        val content = payload.toString()
         return AgentModelClient.ToolResult(
-            content = payload.toString(),
+            content = content,
             images = images,
             sensitive = true,
+            // 结果里若带可读的本地图片路径，则复用内置生图的图片卡片通道展示。
+            command = McpImagePreviewPayload.fromContent(content, model = tool.definition.name),
         )
     }
 
