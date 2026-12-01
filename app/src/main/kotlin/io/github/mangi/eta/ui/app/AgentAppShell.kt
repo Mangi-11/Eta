@@ -342,13 +342,6 @@ private fun HomeTopBar(
             ) {
                 centerContent()
             }
-            if (onOpenPersonalAssistantHub != null) {
-                GlassIconButton(onClick = onOpenPersonalAssistantHub, backdrop = buttonBackdrop) {
-                    Icon(imageVector = MiuixIcons.Glass.SettingsFill, modifier = Modifier.size(26.dp),
-                        tint = MiuixTheme.colorScheme.onSurface,
-                        contentDescription = stringResource(R.string.route_personal_assistant_hub))
-                }
-            }
             TopBarOverflowMenu(
                 backdrop = buttonBackdrop,
                 isCurrentRoute = isCurrentRoute,
