@@ -246,13 +246,13 @@ internal class McpToolExecutor(
         if (truncated) payload.put("truncated", true)
         if (omittedItems > 0) payload.put("omitted_items", omittedItems)
         if (result.optBoolean("isError", false)) payload.put("code", "MCP_TOOL_ERROR")
-        val content = payload.toString()
+        val encodedPayload = payload.toString()
         return AgentModelClient.ToolResult(
-            content = content,
+            content = encodedPayload,
             images = images,
             sensitive = true,
             // 结果里若带可读的本地图片路径，则复用内置生图的图片卡片通道展示。
-            command = McpImagePreviewPayload.fromContent(content, model = tool.definition.name),
+            command = McpImagePreviewPayload.fromContent(encodedPayload, model = tool.definition.name),
         )
     }
 
