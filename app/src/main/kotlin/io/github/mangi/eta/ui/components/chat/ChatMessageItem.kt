@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
@@ -260,6 +261,17 @@ internal fun rememberActivePulse(
     return alpha
 }
 
+/**
+ * 内置 AI 生图与 MCP 图片结果共用同一张图片卡片。
+ * MCP 工具（如生图类 MCP）只返回本地文件路径，由 [GeneratedImageActivityPayload] 负载承载后
+ * 即可走完全相同的渲染路径，无需额外协议或数据库字段。
+ */
+private fun shouldRenderAsImageCard(message: ToolActivityMessageUi): Boolean {
+    if (message.toolName == ImageGenToolCatalog.TOOL_NAME) return true
+    val payload = GeneratedImageActivityPayload.decode(message.command) ?: return false
+    return payload.images.isNotEmpty()
+}
+
 @Composable
 internal fun ChatMessageItem(
     message: AgentChatMessageUi,
@@ -352,7 +364,7 @@ internal fun ChatMessageItem(
             compact = compact,
         )
         is RunTraceMessageUi -> RunTraceRow(message = message, onClick = onRunTraceClick, modifier = modifier)
-        is ToolActivityMessageUi -> if (message.toolName == ImageGenToolCatalog.TOOL_NAME) {
+        is ToolActivityMessageUi -> if (shouldRenderAsImageCard(message)) {
             GeneratedImageMessageCard(
                 message = message,
                 assistantOverlay = assistantOverlay,
