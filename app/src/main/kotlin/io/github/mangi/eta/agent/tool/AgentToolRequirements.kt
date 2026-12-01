@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.tool
 
 import io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentPatrolToolCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -46,19 +47,20 @@ internal object AgentToolRequirements {
             "assistant_state_read", "assistant_state_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
-            "generate_image",
+            "generate_image", AgentPatrolToolCatalog.OBSIDIAN,
         )
         register(RootRequirement.NONE, *AgentOpenVikingToolCatalog.names.toTypedArray())
         register(RootRequirement.NONE, *AgentRecipeToolCatalog.names.toTypedArray())
         register(
             RootRequirement.PARTIAL,
-            "press_key", "network_info", "get_setting", "recent_notifications",
+            "press_key", "network_info", "get_setting", "recent_notifications", AgentPatrolToolCatalog.READING,
             "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
             "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )
         register(
             RootRequirement.REQUIRED,
             "top_memory_apps", "top_storage_apps", "wifi_credentials", "read_sms_code",
+            AgentPatrolToolCatalog.BATTERY, AgentPatrolToolCatalog.BROWSER, AgentPatrolToolCatalog.FOLO,
             "get_logcat", "set_setting", "set_device_state", "app_state_control",
             "list_alarms", "list_active_timers", "get_health_summary", "search_clipboard_history",
             "search_media", "search_audio", "search_recordings", "search_files",

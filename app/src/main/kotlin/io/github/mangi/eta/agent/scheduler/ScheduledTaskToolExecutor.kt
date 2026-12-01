@@ -34,7 +34,7 @@ internal class ScheduledTaskToolExecutor(
         }
         val action = args.optString("action").trim().lowercase()
         if (manageReadOnly && action != "list") {
-            return errorJson("SCHEDULED_TASKS_READ_ONLY", "心跳巡检仅可列出定时任务")
+            return errorJson("SCHEDULED_TASKS_READ_ONLY", "后台巡检仅可列出定时任务")
         }
         return runBlocking {
             when (action) {

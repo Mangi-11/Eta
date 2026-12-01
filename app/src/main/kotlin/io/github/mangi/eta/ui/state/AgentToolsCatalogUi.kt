@@ -85,6 +85,7 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                     ToolItemUi("set_volume", context.getString(R.string.tool_ui_set_volume_85a691), context.getString(R.string.tool_ui_set_by_media_alarm_clock_ringtone_and_other_chan_3fcc3e)),
                     ToolItemUi("top_memory_apps", context.getString(R.string.tool_ui_memory_ranking_408ca1), context.getString(R.string.tool_ui_view_the_currently_most_occupied_processes_8646c4)),
                     ToolItemUi("top_storage_apps", context.getString(R.string.tool_ui_storage_ranking_86a16c), context.getString(R.string.tool_ui_check_application_data_and_cache_usage_837e9f)),
+                    ToolItemUi("top_battery_apps", context.getString(R.string.tool_patrol_battery), context.getString(R.string.tool_patrol_battery_summary)),
                 ),
             ),
             ToolGroupUi(
@@ -106,6 +107,10 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                     ToolItemUi("get_device_environment", context.getString(R.string.tool_ui_equipment_environment_1026ec), context.getString(R.string.tool_ui_read_lock_screen_do_not_disturb_audio_output_and_9260b8)),
                     ToolItemUi("search_clipboard_history", context.getString(R.string.tool_ui_clipboard_history_b377bb), context.getString(R.string.tool_ui_retrieve_clipboard_contents_saved_by_system_inpu_1dc9db)),
                     ToolItemUi("get_health_summary", context.getString(R.string.tool_ui_health_summary_951c0b), context.getString(R.string.tool_ui_summarize_steps_sleep_exercise_and_body_metrics_6ff66f)),
+                    ToolItemUi("inspect_obsidian_vault", context.getString(R.string.tool_patrol_obsidian), context.getString(R.string.tool_patrol_obsidian_summary)),
+                    ToolItemUi("read_folo_updates", context.getString(R.string.tool_patrol_folo), context.getString(R.string.tool_patrol_folo_summary)),
+                    ToolItemUi("get_reading_progress", context.getString(R.string.tool_patrol_reading), context.getString(R.string.tool_patrol_reading_summary)),
+                    ToolItemUi("search_browser_history", context.getString(R.string.tool_patrol_browser), context.getString(R.string.tool_patrol_browser_summary)),
                     ToolItemUi("wifi_credentials", context.getString(R.string.tool_ui_wi_fi_password_80e9a4), context.getString(R.string.tool_ui_read_the_network_credentials_saved_by_the_phone_96d43a)),
                     ToolItemUi("search_media", context.getString(R.string.tool_ui_album_pictures_23bcc2), context.getString(R.string.tool_ui_retrieve_pictures_by_file_name_or_album_path_c08236)),
                     ToolItemUi("search_audio", context.getString(R.string.tool_ui_audio_file_1ccf2e), context.getString(R.string.tool_ui_search_audio_by_title_filename_or_author_82e20d)),

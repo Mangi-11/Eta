@@ -2,6 +2,9 @@ package io.github.mangi.eta.agent.tool
 
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentRecipeToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentPatrolToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
+import io.github.mangi.eta.agent.model.catalog.AssistantStateToolAccess
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import org.json.JSONArray
@@ -24,6 +27,19 @@ class AgentToolRequirementsTest {
         executionOnly.forEach { name -> assertFalse("$name 仅保留执行兼容，不再向模型暴露", name in tools.names()) }
         assertEquals(tools.length(), tools.names().size)
         assertFalse(tools.toString().contains("rootRequirement"))
+    }
+
+    @Test
+    fun patrolToolsDeclareTheirRootAndGroupingContracts() {
+        assertEquals(RootRequirement.NONE, AgentToolRequirements.rootRequirement(AgentPatrolToolCatalog.OBSIDIAN))
+        assertEquals(RootRequirement.PARTIAL, AgentToolRequirements.rootRequirement(AgentPatrolToolCatalog.READING))
+        setOf(AgentPatrolToolCatalog.FOLO, AgentPatrolToolCatalog.BROWSER, AgentPatrolToolCatalog.BATTERY).forEach {
+            assertEquals(RootRequirement.REQUIRED, AgentToolRequirements.rootRequirement(it))
+        }
+        AgentPatrolToolCatalog.localNames.forEach {
+            assertEquals("personal", AgentToolGroups.groupOfTool(it))
+        }
+        assertEquals("device_state", AgentToolGroups.groupOfTool(AgentPatrolToolCatalog.BATTERY))
     }
 
     @Test
@@ -109,6 +125,7 @@ class AgentToolRequirementsTest {
         skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true,
         openVikingTools = io.github.mangi.eta.agent.model.catalog.AgentOpenVikingToolCatalog.names,
         capabilities = AgentToolCapabilities(rootAvailable = root),
+        stateToolAccess = AssistantStateToolAccess.WRITE,
     )
 
     private fun JSONArray.names(): Set<String> = (0 until length()).mapTo(linkedSetOf()) {

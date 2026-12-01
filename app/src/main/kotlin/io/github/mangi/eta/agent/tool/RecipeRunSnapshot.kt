@@ -57,11 +57,13 @@ internal class RecipeRunSnapshot private constructor(
         fun load(
             store: AgentToolRecipeRepository,
             rootAvailable: Boolean,
+            recipeAllowed: (ToolRecipe, Map<String, ToolRecipe>) -> Boolean = { _, _ -> true },
             toolEnabled: (String) -> Boolean = { Prefs.isToolEnabled(it) },
         ): RecipeRunSnapshot {
             val all = store.all()
+            val byName = all.associateBy(ToolRecipe::name)
             return RecipeRunSnapshot(
-                store.visibleRecipes(all, rootAvailable, toolEnabled),
+                store.visibleRecipes(all, rootAvailable, toolEnabled).filter { recipeAllowed(it, byName) },
                 all.map(ToolRecipe::group),
             )
         }

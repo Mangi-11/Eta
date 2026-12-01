@@ -327,3 +327,23 @@ fallback, acknowledgement handling and unread persistence alongside goal
 scoping and retry. Exercise routine failure delivery, approval withdrawal and
 grant eligibility, Room migration, notification links, and the assistant
 routes, screens and locale resources in the Windows test gate.
+
+Heartbeat, Feed and Goal Check keep the terminal execution capability off.
+The assistant's background inspection switch and the global terminal permission
+enable the separate file and image read tools. Sensitive device queries retain
+their user permission and root requirements. Recipe publication and execution
+both check all steps, including composed recipes. The root step allowlist
+accepts fixed Android queries such as `getprop`. A custom absolute-path
+shell wrapper with a fixed `query` subcommand, such as `cxseat_query`, still
+requires single-use user approval with a redacted command preview. Automatic
+patrols also require single-use approval for MCP calls and browser click or type
+actions. Routine tools continue to follow the scheduled task's permissions and approval
+policy.
+
+`AgentPatrolToolCatalog` and `agent/tool/personal/` join Obsidian Markdown,
+Folo JSON, Weave and Moon+ reading progress, Chromium history and bookmarks,
+and per-UID battery estimates. Private snapshots stay in app cache and try the
+init mount namespace when the normal source path is hidden. Raw patrol data
+uses the existing sensitive tool result contract. The Hub and live prompt
+report notification listener, battery and alarm health, and startup/boot/update
+request a rebind for an authorized disconnected listener.

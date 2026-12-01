@@ -129,43 +129,46 @@ internal class AgentPrivateDatabaseTools(
     }
 
     private fun readDatabase(source: DatabaseSource, unavailableCode: String, block: (SQLiteDatabase) -> String): String =
-        synchronized(snapshotLock) {
-            val userId = context.dataDir.parentFile?.name?.toIntOrNull()
-                ?: return@synchronized error(unavailableCode, "无法确定当前 Android 用户")
-            val sourcePath = source.path.replace("{user}", userId.toString())
-            val snapshot = createSnapshot(sourcePath, source.maxBytes)
-                ?: return@synchronized error(unavailableCode, source.unavailableMessage)
-            try {
-                runCatching {
-                    SQLiteDatabase.openDatabase(
-                        snapshot.absolutePath,
-                        null,
-                        SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
-                    ).use(block)
-                }.getOrElse { error(unavailableCode, source.unavailableMessage) }
-            } finally {
-                deleteSnapshot(snapshot)
-            }
+        readSqlite(source.path, source.maxBytes, block) ?: error(unavailableCode, source.unavailableMessage)
+
+    /** 路径模板只由内置工具提供，模型参数仅用于查询。 */
+    fun <T> readSqlite(path: String, maxBytes: Long, block: (SQLiteDatabase) -> T): T? =
+        withSnapshot(path, maxBytes, includeSidecars = true) { snapshot ->
+            SQLiteDatabase.openDatabase(
+                snapshot.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+            ).use(block)
         }
 
-    private fun createSnapshot(source: String, maxBytes: Long): File? {
+    fun readJson(path: String, maxBytes: Long): String? =
+        withSnapshot(path, maxBytes, includeSidecars = false) { it.readText() }
+
+    private fun <T> withSnapshot(
+        path: String,
+        maxBytes: Long,
+        includeSidecars: Boolean,
+        block: (File) -> T,
+    ): T? = synchronized(snapshotLock) {
+        val userId = context.dataDir.parentFile?.name?.toIntOrNull() ?: return@synchronized null
+        val source = path.replace("{user}", userId.toString())
+        val snapshot = createSnapshot(source, maxBytes, includeSidecars) ?: return@synchronized null
+        try {
+            runCatching { block(snapshot) }.getOrNull()
+        } finally {
+            deleteSnapshot(snapshot)
+        }
+    }
+
+    private fun createSnapshot(source: String, maxBytes: Long, includeSidecars: Boolean): File? {
         cleanupStaleSnapshots()
         val snapshot = runCatching { File.createTempFile(SNAPSHOT_PREFIX, ".db", context.cacheDir) }.getOrNull()
             ?: return null
-        val command = buildString {
-            append("[ -f ").append(shellQuote(source)).append(" ] || exit 21; ")
-            append("[ ! -L ").append(shellQuote(source)).append(" ] || exit 22; ")
-            append("[ \"\$(stat -c %s ").append(shellQuote(source)).append(")\" -le ").append(maxBytes).append(" ] || exit 23; ")
-            append("cp ").append(shellQuote(source)).append(' ').append(shellQuote(snapshot.absolutePath)).append(" || exit 24; ")
-            listOf("-wal", "-shm", "-journal").forEach { suffix ->
-                val extraSource = source + suffix
-                val extraTarget = snapshot.absolutePath + suffix
-                append("if [ -f ").append(shellQuote(extraSource)).append(" ]; then ")
-                append("[ ! -L ").append(shellQuote(extraSource)).append(" ] || exit 25; ")
-                append("[ \"\$(stat -c %s ").append(shellQuote(extraSource)).append(")\" -le ").append(maxBytes).append(" ] || exit 26; ")
-                append("cp ").append(shellQuote(extraSource)).append(' ').append(shellQuote(extraTarget)).append(" || exit 25; fi; ")
-            }
+        if (includeSidecars && !runCatching {
+                listOf("-wal", "-journal").all { File(snapshot.absolutePath + it).createNewFile() }
+            }.getOrDefault(false)) {
+            deleteSnapshot(snapshot)
+            return null
         }
+        val command = snapshotCommand(source, snapshot.absolutePath, maxBytes, includeSidecars)
         val result = root.execute(command, timeoutMillis = 15_000L, maxOutputBytes = 8 * 1024)
         if (result.ok) return snapshot
         deleteSnapshot(snapshot)
@@ -246,28 +249,27 @@ internal class AgentPrivateDatabaseTools(
     }
 
     private fun String.escapeLike(): String = replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     private fun error(code: String, message: String): String = JSONObject().put("ok", false).put("code", code).put("message", message).toString()
     private fun toolResult(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 
     private data class DatabaseSource(val path: String, val maxBytes: Long, val unavailableMessage: String)
 
-    private companion object {
-        val snapshotLock = Any()
-        const val SNAPSHOT_PREFIX = "eta-private-data-"
-        const val MAX_FIELD_CHARS = 4_000
-        const val DAY_MS = 24L * 60 * 60 * 1_000
-        val CLOCK_DATABASE = DatabaseSource(
+    companion object {
+        private val snapshotLock = Any()
+        private const val SNAPSHOT_PREFIX = "eta-private-data-"
+        private const val MAX_FIELD_CHARS = 4_000
+        private const val DAY_MS = 24L * 60 * 60 * 1_000
+        private val CLOCK_DATABASE = DatabaseSource(
             "/data/user_de/{user}/com.coloros.alarmclock/databases/alarms.db",
             32L * 1024 * 1024,
             "ColorOS 时钟数据暂时不可访问",
         )
-        val CLIPBOARD_DATABASE = DatabaseSource(
+        private val CLIPBOARD_DATABASE = DatabaseSource(
             "/data/user/{user}/com.sohu.inputmethod.sogouoem/databases/clipboard_db",
             32L * 1024 * 1024,
             "当前输入法没有可访问的剪贴板历史",
         )
-        val HEALTH_DATABASE = DatabaseSource(
+        private val HEALTH_DATABASE = DatabaseSource(
             "/data/system_ce/{user}/healthconnect/healthconnect.db",
             256L * 1024 * 1024,
             "系统健康数据暂时不可访问",

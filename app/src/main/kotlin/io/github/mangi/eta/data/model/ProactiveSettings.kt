@@ -37,6 +37,7 @@ internal data class ProactiveSettings(
     val heartbeatEnabled: Boolean = true,
     val heartbeatIntervalMinutes: Int = 30,
     val heartbeatSkipWhenBusy: Boolean = true,
+    val backgroundLocalInspection: Boolean = true,
 ) {
     val periodicHeartbeatEnabled get() = enabled && heartbeatEnabled && heartbeatIntervalMinutes > 0
     val effectiveHeartbeatIntervalMinutes get() = if (heartbeatIntervalMinutes > 0)

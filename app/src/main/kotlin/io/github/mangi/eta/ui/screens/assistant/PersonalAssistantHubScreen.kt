@@ -1,5 +1,13 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskHealthChecker
+import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import android.provider.Settings
+import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
@@ -49,8 +57,18 @@ internal fun PersonalAssistantHubScreen(
     val scope = rememberCoroutineScope()
     val settings = assistantSettings()
     val update = rememberAssistantSettingsUpdate()
-    val health by remember(context) { AssistantScheduleRepository.observe(context) }
-        .collectAsStateWithLifecycle(initialValue = null)
+    var healthRefresh by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) healthRefresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val health by remember(context, healthRefresh) { AssistantScheduleRepository.observe(context) }
+        .collectAsStateWithLifecycle(initialValue = AssistantScheduleRepository.snapshot(context))
+    val scheduledHealth = remember(context, healthRefresh) { ScheduledTaskHealthChecker.inspect(context) }
     val goals by remember(context) { ProactiveGoalRepository.observe(context) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val tasks by remember(context) { ScheduledTaskRepository.observeTasks(context) }
@@ -61,13 +79,48 @@ internal fun PersonalAssistantHubScreen(
         ?: providers.enabledModel(primaryId)?.model?.displayName
         ?: stringResource(R.string.assistant_models_follow_primary)
     val noSchedule = stringResource(R.string.assistant_schedule_not_scheduled)
-    val lastStatus = health?.lastHeartbeatStatus?.let { stringResource(runStatusLabel(it)) } ?: noSchedule
+    val lastStatus = health.lastHeartbeatStatus?.let { stringResource(runStatusLabel(it)) } ?: noSchedule
     val heartbeatInterval = settings.effectiveHeartbeatIntervalMinutes
     val intervals = (heartbeatPresets + heartbeatInterval).distinct().sorted()
     val settingsState = settings.enabled
     var confirmClear by remember { mutableStateOf(false) }
 
     ScaffoldPage(title = stringResource(R.string.route_personal_assistant_hub), onBack = onBack) {
+        if (!health.exactAlarmsAllowed || !health.notificationsAllowed || !health.notificationListenerGranted ||
+            !health.notificationListenerConnected || !scheduledHealth.ignoringBatteryOptimizations) {
+            item(key = "health") {
+                SmallTitle(stringResource(R.string.assistant_health_title))
+                AssistantCard {
+                    fun openSettings(intent: Intent, fallback: Intent = ScheduledTaskHealthChecker.appDetailsIntent(context)) {
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { runCatching { context.startActivity(fallback) } }
+                    }
+                    if (!health.exactAlarmsAllowed) ArrowPreference(
+                        title = stringResource(R.string.scheduled_health_exact_alarm_title),
+                        summary = stringResource(R.string.scheduled_health_exact_alarm_summary),
+                        onClick = { openSettings(ScheduledTaskHealthChecker.exactAlarmSettingsIntent(context)) },
+                    )
+                    if (!health.notificationsAllowed) ArrowPreference(
+                        title = stringResource(R.string.scheduled_health_notification_title),
+                        summary = stringResource(R.string.scheduled_health_notification_summary),
+                        onClick = { openSettings(ScheduledTaskHealthChecker.notificationSettingsIntent(context)) },
+                    )
+                    if (!health.notificationListenerGranted) ArrowPreference(
+                        title = stringResource(R.string.assistant_health_listener_access),
+                        onClick = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                    ) else if (!health.notificationListenerConnected) ArrowPreference(
+                        title = stringResource(R.string.assistant_health_listener_reconnect),
+                        onClick = { AgentNotificationHistoryService.requestRebindIfNeeded(context) },
+                    )
+                    if (!scheduledHealth.ignoringBatteryOptimizations) ArrowPreference(
+                        title = stringResource(R.string.scheduled_health_battery_title),
+                        summary = stringResource(R.string.scheduled_health_battery_summary),
+                        onClick = { openSettings(ScheduledTaskHealthChecker.batteryOptimizationIntent(context),
+                            ScheduledTaskHealthChecker.batterySettingsFallbackIntent(context)) },
+                    )
+                }
+            }
+        }
         item(key = "heartbeat") {
             SmallTitle(stringResource(R.string.assistant_section_heartbeat))
             AssistantCard {
@@ -95,12 +148,16 @@ internal fun PersonalAssistantHubScreen(
                 SwitchPreference(title = stringResource(R.string.assistant_heartbeat_skip_busy),
                     checked = settings.heartbeatSkipWhenBusy, enabled = settings.periodicHeartbeatEnabled,
                     onCheckedChange = { enabled -> update { it.copy(heartbeatSkipWhenBusy = enabled) } })
+                SwitchPreference(title = stringResource(R.string.assistant_background_inspection),
+                    summary = stringResource(R.string.assistant_background_inspection_hint),
+                    checked = settings.backgroundLocalInspection, enabled = settingsState,
+                    onCheckedChange = { enabled -> update { it.copy(backgroundLocalInspection = enabled) } })
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     AssistantMetadata(stringResource(R.string.assistant_heartbeat_next,
-                        health?.nextHeartbeatAt?.let(::assistantDateTime) ?: noSchedule))
+                        health.nextHeartbeatAt?.let(::assistantDateTime) ?: noSchedule))
                     AssistantMetadata(stringResource(R.string.assistant_heartbeat_last,
-                        health?.lastHeartbeatAt?.let(::assistantDateTime) ?: noSchedule, lastStatus))
+                        health.lastHeartbeatAt?.let(::assistantDateTime) ?: noSchedule, lastStatus))
                 }
                 ArrowPreference(title = stringResource(R.string.assistant_heartbeat_run_now),
                     summary = stringResource(R.string.assistant_heartbeat_model_summary, cheapModel),
@@ -138,7 +195,7 @@ internal fun PersonalAssistantHubScreen(
                 ArrowPreference(title = stringResource(R.string.assistant_open_chat),
                     summary = stringResource(R.string.assistant_open_chat_hint), onClick = onOpenChat)
                 ArrowPreference(title = stringResource(R.string.assistant_run_feed),
-                    summary = health?.nextFeedAt?.let { stringResource(R.string.assistant_schedule_next, assistantDateTime(it)) } ?: noSchedule,
+                    summary = health.nextFeedAt?.let { stringResource(R.string.assistant_schedule_next, assistantDateTime(it)) } ?: noSchedule,
                     enabled = settingsState, onClick = {
                         requestNotifications()
                         scope.assistantOperation(context) {

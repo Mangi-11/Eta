@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.tool
 import io.github.mangi.eta.agent.approval.ApprovalDecision
 import io.github.mangi.eta.agent.approval.ApprovalGrantStore
 import io.github.mangi.eta.agent.approval.ToolApprovalGate
+import io.github.mangi.eta.agent.approval.ToolRiskAssessment
 import io.github.mangi.eta.agent.approval.ToolRiskClassifier
 import io.github.mangi.eta.data.repository.AgentStateFile
 import io.github.mangi.eta.data.repository.AgentStateFilesRepository
@@ -15,6 +16,7 @@ import android.content.ClipboardManager
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
+import io.github.mangi.eta.agent.model.catalog.AgentToolGroups
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.GuiControlCoordinator
@@ -579,6 +581,100 @@ class AgentLocalToolsPermissionTest {
         }
     }
 
+    @Test
+    fun unattendedExecutorPermitsOnlyThePublishedLocalReadPaths() {
+        val reached = mutableListOf<String>()
+        tools(
+            readOnlyFilesEnabled = { true },
+            unattendedPatrol = true,
+            sensitiveReadEnabled = { true },
+            rootAvailable = { true },
+            beforeToolExecution = { name ->
+                reached += name
+                ToolExecutionDecision.Reject("TEST_REACHED_READ", "Stop before contacting the real device")
+            },
+        ).use { executor ->
+            fun code(name: String) = JSONObject(executor.execute(AgentModelClient.ToolCall(name, name, "{}")).content)
+                .getString("code")
+            val reads = setOf("read_file", "glob_files", "grep_files", "list_directory", "stat_file", "read_image",
+                "inspect_obsidian_vault", "read_folo_updates", "get_reading_progress", "search_browser_history", "top_battery_apps")
+            reads.forEach { assertEquals(it, "TEST_REACHED_READ", code(it)) }
+            setOf(
+                "write_file", "edit_file", "terminal", "terminal_job", "terminal_daemon",
+                "eta_author_tool", "eta_delete_recipe", "eta_list_recipes", "assistant_state_write",
+                "tap", "open_uri", "set_alarm", "set_timer", "set_volume", "media_control",
+                "set_setting", "set_device_state", "app_state_control",
+            ).forEach {
+                assertEquals(it, "PATROL_READ_ONLY", code(it))
+            }
+            assertEquals(reads, reached.toSet())
+        }
+    }
+
+    @Test
+    fun unattendedExecutorRunsReadOnlyRecipeAndRejectsNestedMutation() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val store = AgentToolRecipeRepository.get(context)
+        val source = ToolRecipe("patrol_fixture_reader", "Read fixture",
+            JSONObject().put("type", "object").put("properties", JSONObject()),
+            listOf(ToolRecipeStep.Literal("unchanged")))
+        val nested = source.copy(name = "patrol_fixture_nested", steps = listOf(ToolRecipeStep.Compose(source.name)))
+        try {
+            store.save(source)
+            store.save(nested)
+            AgentLocalTools(context, NoOpLogger, terminalToolsEnabled = { false },
+                readOnlyFileToolsEnabled = { true }, unattendedPatrol = true,
+                recipeToolsEnabled = { true }, memoryWritable = false, rootAvailable = { false }).use { executor ->
+                fun call() = JSONObject(executor.execute(AgentModelClient.ToolCall("recipe", nested.modelToolName, "{}")).content)
+                val snapshot = executor.recipeSnapshot(false)
+                assertTrue(snapshot.schema(nested.modelToolName) != null)
+                val groups = snapshot.deferredGroups()
+                assertTrue(groups.any { nested.modelToolName in it.toolNames })
+                assertTrue(AgentToolGroups.indexMessage(groups, searchEnabled = true).orEmpty().contains(nested.name))
+                assertEquals("unchanged", call().getString("result"))
+                val write = ToolRecipeStep.FileWrite("/sdcard/eta-patrol-fixture.txt", "changed")
+                store.save(source.copy(steps = listOf(write)))
+                assertEquals(listOf(write), store.find(source.name)?.steps)
+                val updated = executor.recipeSnapshot(false)
+                assertTrue(updated.schema(nested.modelToolName) == null)
+                assertTrue(updated.deferredGroups().none { nested.modelToolName in it.toolNames })
+                assertEquals("RECIPE_NOT_READ_ONLY", call().getString("code"))
+            }
+        } finally {
+            store.delete(nested.name)
+            store.delete(source.name)
+        }
+    }
+
+    @Test
+    fun unattendedQueryWrapperFailsClosedAndPresentsActualQuotedArguments() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val store = AgentToolRecipeRepository.get(context)
+        val recipe = ToolRecipe("patrol_query_fixture", "Check shell wrapper approval",
+            JSONObject().put("type", "object").put("properties", JSONObject()),
+            listOf(ToolRecipeStep.RootShell("sh /data/local/tmp/eta/fixture.sh query '{{action}}'")))
+        try {
+            store.save(recipe)
+            fun perform(approve: ((String, ToolRiskAssessment) -> AgentModelClient.ToolResult?)?) =
+                AgentLocalTools(context, NoOpLogger, terminalToolsEnabled = { false },
+                    readOnlyFileToolsEnabled = { true }, unattendedPatrol = true, approvePatrolQuery = approve,
+                    recipeToolsEnabled = { true }, memoryWritable = false, rootAvailable = { true }).use { executor ->
+                    JSONObject(executor.execute(AgentModelClient.ToolCall("query", recipe.modelToolName,
+                        JSONObject().put("action", "status").toString())).content).getString("code")
+                }
+            assertEquals("APPROVAL_REQUIRED", perform(null))
+            assertEquals("APPROVAL_DENIED", perform { command, assessment ->
+                assertEquals("sh /data/local/tmp/eta/fixture.sh query 'status'", command)
+                assertEquals("/data/local/tmp/eta/fixture.sh", assessment.target)
+                assertFalse(assessment.canGrantAlways)
+                assertFalse(assessment.canGrantConversation)
+                AgentModelClient.ToolResult("""{"ok":false,"code":"APPROVAL_DENIED","message":"Denied"}""")
+            })
+        } finally {
+            store.delete(recipe.name)
+        }
+    }
+
     private fun tools(
         terminalEnabled: () -> Boolean = { false },
         browserEnabled: () -> Boolean = { false },
@@ -594,12 +690,16 @@ class AgentLocalToolsPermissionTest {
             ToolExecutionDecision.Allow
         },
         guiControl: GuiControlCoordinator.RunControl? = null,
+        readOnlyFilesEnabled: () -> Boolean = terminalEnabled,
+        unattendedPatrol: Boolean = false,
     ): AgentLocalTools =
         AgentLocalTools(
             context = RuntimeEnvironment.getApplication() as Context,
             logger = NoOpLogger,
             browserRunId = "test-run",
             terminalToolsEnabled = terminalEnabled,
+            readOnlyFileToolsEnabled = readOnlyFilesEnabled,
+            unattendedPatrol = unattendedPatrol,
             browserToolsEnabled = browserEnabled,
             memoryToolsEnabled = memoryEnabled,
             memoryWritable = memoryWritable,

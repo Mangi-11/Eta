@@ -268,7 +268,8 @@ internal object AgentStateFilesRepository {
                 clock(settings.quietStartHour, settings.quietStartMinute), clock(settings.quietEndHour, settings.quietEndMinute))
             else "${context.getString(R.string.assistant_quiet_hours)} · ${state(false)}")
             appendLine(context.getString(R.string.assistant_schedule_health, state(health.exactAlarmsAllowed),
-                state(health.notificationsAllowed), state(health.notificationListenerGranted), state(health.notificationListenerConnected)))
+                state(health.notificationsAllowed), state(health.notificationListenerGranted),
+                state(health.notificationListenerConnected), state(health.ignoringBatteryOptimizations)))
             appendLine(context.getString(R.string.assistant_schedule_next_checks,
                 display(health.nextFeedAt), display(health.nextGoalCheckAt)))
             if (!settings.enabled) appendLine(context.getString(R.string.assistant_disabled))

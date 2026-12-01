@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.catalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.ProactiveReadOnlyGate
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +27,8 @@ internal object AgentToolDirectory {
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         rewriteReply: Boolean = false,
         stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
+        readOnlyFileTools: Boolean = config.terminalTools,
+        unattendedPatrol: Boolean = false,
     ): JSONArray = build(
         terminalTools = config.terminalTools,
         browserTools = config.browserTools,
@@ -46,6 +49,8 @@ internal object AgentToolDirectory {
         toolFilter = toolFilter,
         rewriteReply = rewriteReply,
         stateToolAccess = stateToolAccess,
+        readOnlyFileTools = readOnlyFileTools,
+        unattendedPatrol = unattendedPatrol,
     )
 
     fun build(
@@ -70,6 +75,8 @@ internal object AgentToolDirectory {
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         openVikingTools: Set<String> = emptySet(),
         stateToolAccess: AssistantStateToolAccess = AssistantStateToolAccess.NONE,
+        readOnlyFileTools: Boolean = terminalTools,
+        unattendedPatrol: Boolean = false,
     ): JSONArray {
         if (rewriteReply) return JSONArray()
         val tools = AgentToolCatalog.build(
@@ -87,15 +94,18 @@ internal object AgentToolDirectory {
             disabledTools = disabledTools,
             openVikingTools = openVikingTools,
             stateToolAccess = stateToolAccess,
+            readOnlyFileTools = readOnlyFileTools,
+            unattendedPatrol = unattendedPatrol,
         )
         if (recipesEnabled) {
-            AgentRecipeToolCatalog.appendTo(tools, recipeGroupsDeferred)
+            if (!unattendedPatrol) AgentRecipeToolCatalog.appendTo(tools, recipeGroupsDeferred)
             schemas(recipeTools).values.forEach(tools::put)
         }
         additionalTools?.let { schemas(it).values.forEach(tools::put) }
         val permitted = JSONArray()
         schemas(tools).forEach { (name, schema) ->
             if (Prefs.isToolEnabledInSet(name, disabledTools) &&
+                (!unattendedPatrol || !ProactiveReadOnlyGate.blocksLocalTool(name)) &&
                 (restrictedToolNames == null || name in restrictedToolNames)) {
                 permitted.put(schema)
             }

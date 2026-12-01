@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.data.model.ToolRecipe
+import io.github.mangi.eta.agent.model.catalog.AgentPatrolToolCatalog
+import io.github.mangi.eta.agent.tool.personal.AgentPatrolTools
 import io.github.mangi.eta.agent.model.catalog.AgentStateToolCatalog
 import io.github.mangi.eta.agent.approval.ToolRiskAssessment
 import io.github.mangi.eta.data.model.ToolRecipeConstants
@@ -124,6 +127,10 @@ internal class AgentLocalTools(
     browserSession: AgentBrowserSession? = null,
     private val onRootChecked: () -> Unit = {},
     private val originConversationId: String? = null,
+    private val readOnlyFileToolsEnabled: () -> Boolean = terminalToolsEnabled,
+    private val unattendedPatrol: Boolean = false,
+    private val backgroundLocalInspection: () -> Boolean = readOnlyFileToolsEnabled,
+    private val approvePatrolQuery: ((String, ToolRiskAssessment) -> AgentModelClient.ToolResult?)? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -141,6 +148,7 @@ internal class AgentLocalTools(
         rootAvailable = rootAvailable,
         foregroundAction = ::executeForegroundIntent,
     )
+    private val patrolTools = AgentPatrolTools(context, rootCommandExecutor, rootAvailable)
     private val imageTools = AgentImageTools(context, rootCommandExecutor, rootAvailable, imageBudgetProvider)
     private val webTools = AgentWebTools(
         transport = WebHttpTransport(AgentHttpClient.client),
@@ -150,16 +158,29 @@ internal class AgentLocalTools(
     private val recipeStore by lazy { AgentToolRecipeRepository.get(context) }
     private val selfAuthorTools by lazy { AgentSelfAuthorTools(recipeStore, rootAvailable, recipeGroupsDeferred) }
     private val recipeExecutor by lazy {
-        AgentToolRecipeExecutor(context, rootCommandExecutor, recipeStore, rootAvailable, ::recipeStepAllowed, approveRecipeStep)
+        AgentToolRecipeExecutor(context, rootCommandExecutor, recipeStore, rootAvailable, ::recipeStepAllowed,
+            approveRecipeStep, unattendedPatrol, approvePatrolQuery)
     }
 
     fun recipeSnapshot(rootAvailable: Boolean): RecipeRunSnapshot =
-        RecipeRunSnapshot.load(recipeStore, rootAvailable)
+        RecipeRunSnapshot.load(recipeStore, rootAvailable, recipeAllowed = ::recipeAllowed)
 
-    private fun recipeStepAllowed(step: ToolRecipeStep): Boolean = when (step) {
+    private fun recipeAllowed(recipe: ToolRecipe, recipes: Map<String, ToolRecipe>): Boolean =
+        !unattendedPatrol || backgroundLocalInspection() && ProactiveReadOnlyGate.recipeAllowed(recipe, recipes, ::recipeStepPermission)
+
+    private fun recipeStepAllowed(step: ToolRecipeStep): Boolean {
+        if (unattendedPatrol && (!backgroundLocalInspection() || !ProactiveReadOnlyGate.stepAllowed(step))) return false
+        if (unattendedPatrol && step is ToolRecipeStep.Compose) {
+            val recipes = recipeStore.all().associateBy(ToolRecipe::name)
+            return recipes[step.recipe]?.let { ProactiveReadOnlyGate.recipeAllowed(it, recipes, ::recipeStepPermission) } == true
+        }
+        return recipeStepPermission(step)
+    }
+
+    private fun recipeStepPermission(step: ToolRecipeStep): Boolean = when (step) {
         is ToolRecipeStep.HttpRequest -> browserToolsEnabled() && isToolEnabled("fetch_url")
-        is ToolRecipeStep.RootShell -> terminalToolsEnabled() && isToolEnabled("terminal")
-        is ToolRecipeStep.FileRead -> terminalToolsEnabled() && isToolEnabled("read_file")
+        is ToolRecipeStep.RootShell -> (terminalToolsEnabled() || unattendedPatrol && backgroundLocalInspection()) && isToolEnabled("terminal")
+        is ToolRecipeStep.FileRead -> readOnlyFileToolsEnabled() && isToolEnabled("read_file")
         is ToolRecipeStep.FileWrite -> terminalToolsEnabled() && isToolEnabled("write_file")
         is ToolRecipeStep.SettingsRead -> deviceSensitiveReadToolsEnabled() && isToolEnabled("get_setting")
         is ToolRecipeStep.ContentQuery -> deviceSensitiveReadToolsEnabled()
@@ -169,13 +190,17 @@ internal class AgentLocalTools(
 
     private fun executeRecipe(toolName: String, args: JSONObject): AgentModelClient.ToolResult {
         val name = toolName.removePrefix(ToolRecipeConstants.TOOL_PREFIX)
-        val recipe = recipeStore.find(name)
+        val recipes = recipeStore.all().associateBy(ToolRecipe::name)
+        val recipe = recipes[name]
             ?: return textResult(errorResult("RECIPE_NOT_FOUND", "配方「$name」已被删除"))
         if (!recipe.enabled) return textResult(errorResult("RECIPE_DISABLED", "配方「$name」已停用"))
-        if (!rootAvailable() && name in recipeStore.rootDependentRecipes(recipeStore.all())) {
+        if (!recipeAllowed(recipe, recipes)) {
+            return textResult(errorResult("RECIPE_NOT_READ_ONLY", "后台巡检仅执行只读配方"))
+        }
+        if (!rootAvailable() && name in recipeStore.rootDependentRecipes(recipes.values.toList())) {
             return textResult(errorResult("ROOT_REQUIRED", "该配方需要 Root 授权，本次未执行"))
         }
-        return AgentModelClient.ToolResult(recipeExecutor.execute(recipe, args))
+        return AgentModelClient.ToolResult(recipeExecutor.execute(recipe, args), sensitive = unattendedPatrol)
     }
 
     private val runSharedMounts by lazy { SharedFolderMounts.current() }
@@ -244,6 +269,7 @@ internal class AgentLocalTools(
         remoteTools.close()
         terminalController.interruptAll()
         deviceController.close()
+        patrolTools.close()
         rootCommandExecutor.close()
         skillTools.close()
         guiControl?.close()
@@ -262,6 +288,9 @@ internal class AgentLocalTools(
 
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
         if (closed.get()) throw AgentRunCancelledException()
+        if (unattendedPatrol && ProactiveReadOnlyGate.blocksLocalTool(toolCall.name)) {
+            return textResult(errorResult("PATROL_READ_ONLY", "后台巡检不允许此工具"))
+        }
         val control = guiControl
         return if (control != null && AgentToolRequirements.requiresGuiControl(toolCall.name)) {
             control.withAction { generation -> executeLocal(toolCall, generation) }
@@ -289,6 +318,12 @@ internal class AgentLocalTools(
                         toolCall.name in DEVICE_SENSITIVE_ACTION_TOOL_NAMES ||
                         toolCall.name in AgentOpenVikingToolCatalog.names,
                 )
+            }
+            if (toolCall.name in AgentFileToolCatalog.reads + "read_image" && !readOnlyFileToolsEnabled()) {
+                return@runCatching textResult(errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具"))
+            }
+            if (unattendedPatrol && toolCall.name in AgentPatrolToolCatalog.localNames && !backgroundLocalInspection()) {
+                return@runCatching textResult(errorResult("PATROL_INSPECTION_DISABLED", "后台本地资料巡检已关闭"))
             }
             deviceToolPermissionError(toolCall.name)?.let { return@runCatching it }
             memoryToolPermissionError(toolCall.name)?.let { return@runCatching it }
@@ -322,7 +357,7 @@ internal class AgentLocalTools(
             }
             val recipeCall = toolCall.name.startsWith(ToolRecipeConstants.TOOL_PREFIX)
             if ((recipeCall || toolCall.name in AgentRecipeToolCatalog.names) &&
-                (!memoryWritable || !recipeToolsEnabled())
+                (!recipeToolsEnabled() || !memoryWritable && !(recipeCall && unattendedPatrol && backgroundLocalInspection()))
             ) {
                 return@runCatching textResult(errorResult("RECIPES_UNAVAILABLE", "当前会话未启用自建工具"))
             }
@@ -383,10 +418,13 @@ internal class AgentLocalTools(
                 "wait_for_text" -> textResult(guiTools.waitForText(args))
                 "wait_for_package" -> textResult(guiTools.waitForPackage(args))
                 "open_system_panel" -> textResult(guiTools.openSystemPanel(args))
+                in AgentPatrolToolCatalog.names -> patrolTools.execute(toolCall.name, args)
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(toolCall.name, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
-                "read_image" -> fileVisionTool { imageTools.readImage(args) }
+                "read_image" -> imageTools.readImage(args).let { result ->
+                    if (unattendedPatrol) result.copy(sensitive = true) else result
+                }
                 in AgentTerminalToolCatalog.names -> textResult(
                     terminalTool {
                         if (toolCall.name == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {
@@ -396,7 +434,10 @@ internal class AgentLocalTools(
                         }
                     },
                 )
-                in AgentFileToolCatalog.names -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
+                in AgentFileToolCatalog.reads -> AgentModelClient.ToolResult(
+                    terminalController.fileTool(toolCall.name, args), sensitive = unattendedPatrol,
+                )
+                in AgentFileToolCatalog.writes -> textResult(terminalTool { terminalController.fileTool(toolCall.name, args) })
                 in AgentStateToolCatalog.names -> AgentModelClient.ToolResult(
                     content = AssistantStateTools.execute(toolCall.name, args, assistantStateWritable, soulWriteApproved(toolCall.id)),
                     sensitive = true,
@@ -478,13 +519,6 @@ internal class AgentLocalTools(
     private fun terminalTool(block: () -> String): String {
         if (!terminalToolsEnabled()) {
             return errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具")
-        }
-        return block()
-    }
-
-    private fun fileVisionTool(block: () -> AgentModelClient.ToolResult): AgentModelClient.ToolResult {
-        if (!terminalToolsEnabled()) {
-            return textResult(errorResult("TERMINAL_TOOLS_DISABLED", "请先启用终端/文件工具"))
         }
         return block()
     }
@@ -660,7 +694,8 @@ internal class AgentLocalTools(
             "media_control",
             "set_volume",
         )
-        private val DEVICE_SENSITIVE_READ_TOOL_NAMES = PersonalSearchTools.names + AgentPhoneToolCatalog.reads + setOf(
+        private val DEVICE_SENSITIVE_READ_TOOL_NAMES = PersonalSearchTools.names + AgentPhoneToolCatalog.reads +
+            AgentPatrolToolCatalog.names + setOf(
             "search_notes", "search_system_memories",
             "get_setting",
             "wifi_credentials",

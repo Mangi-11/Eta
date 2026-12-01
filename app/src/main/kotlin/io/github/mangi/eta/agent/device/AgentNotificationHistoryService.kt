@@ -19,7 +19,7 @@ class AgentNotificationHistoryService : NotificationListenerService() {
         super.onListenerConnected()
         connectedService = this
         AssistantScheduleRepository.notificationListenerConnected = true
-        activeNotifications?.forEach(::record)
+        currentNotifications()?.forEach(::record)
     }
 
     override fun onListenerDisconnected() {
@@ -60,6 +60,16 @@ class AgentNotificationHistoryService : NotificationListenerService() {
                 service.activeNotifications
             } catch (_: RuntimeException) {
                 null
+            }
+        }
+
+        /** 应用重启或覆盖安装后恢复已授权的通知监听。 */
+        internal fun requestRebindIfNeeded(context: Context) {
+            if (AssistantScheduleRepository.notificationListenerConnected) return
+            runCatching {
+                if (isEnabled(context)) {
+                    NotificationListenerService.requestRebind(ComponentName(context, AgentNotificationHistoryService::class.java))
+                }
             }
         }
 

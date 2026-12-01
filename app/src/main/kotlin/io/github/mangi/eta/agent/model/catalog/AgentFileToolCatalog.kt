@@ -8,7 +8,10 @@ import org.json.JSONObject
 internal object AgentFileToolCatalog {
     val names = setOf("read_file", "write_file", "edit_file", "stat_file", "list_directory", "glob_files", "grep_files")
 
-    fun appendTo(tools: JSONArray) {
+    val writes = setOf("write_file", "edit_file")
+    val reads = names - writes
+
+    fun appendTo(tools: JSONArray, includeWrites: Boolean = true) {
         tools.put(tool("read_file", "读取 UTF-8 文本。已知路径直接读取；多个独立文件在同一轮批量调用，需要大段代码时设 max_lines=2000、max_bytes=51200，避免逐轮读取小片段。优先复用已读结果；仅缺少关键范围或文件变化时补读。返回 total_lines（超过 256 KiB 扫描预算时可为 null）、行范围和 continuation；仅 truncated=true 时按 next_offset_bytes + expected_revision 续读。start_line 定位遇到 scan_limit 时改用 continuation，不要重试原 start_line。超长行可分段，二进制请使用对应媒体工具。", properties()
             .put("path", path())
             .put("offset_bytes", integer("字节起点，默认 0；续读使用上次 next_offset_bytes，不要自行推算。", 0))
@@ -16,11 +19,11 @@ internal object AgentFileToolCatalog {
             .put("start_line", integer("可选的 1 起始行号，按行读取时 offset_bytes 应省略或为 0；远距离定位受扫描预算限制，检查 start_line_reached。", 1))
             .put("max_lines", integer("最多返回多少行，默认/最多 2000；超长单行也受字节预算限制。", 1, FileToolReadLimits.MAX_LINES).put("default", FileToolReadLimits.MAX_LINES))
             .put("expected_revision", revision()), listOf("path")))
-        tools.put(tool("write_file", "创建、完整覆盖或追加 UTF-8 文件；会创建父目录。局部修改请用 edit_file。expected_revision 可防止覆盖已变化的文件；atomic 说明后端是否原子替换。", properties()
+        if (includeWrites) tools.put(tool("write_file", "创建、完整覆盖或追加 UTF-8 文件；会创建父目录。局部修改请用 edit_file。expected_revision 可防止覆盖已变化的文件；atomic 说明后端是否原子替换。", properties()
             .put("path", path()).put("content", text("完整文件内容或追加内容，UTF-8 编码后最多 512 KiB。", 524288))
             .put("append", JSONObject().put("type", "boolean").put("default", false))
             .put("expected_revision", revision()), listOf("path", "content")))
-        tools.put(tool("edit_file", "精确替换不超过 512 KiB 的文本文件中的 UTF-8 old_text。容忍匹配片段之外的少量异常编码，未编辑字节原样保留；含 NUL 或大量异常字节的二进制拒绝编辑。默认必须唯一匹配；未找到或多处匹配时不写入，应重新读取或补充上下文。写入前再次检查旧内容；atomic 不代表与外部程序互斥。", properties()
+        if (includeWrites) tools.put(tool("edit_file", "精确替换不超过 512 KiB 的文本文件中的 UTF-8 old_text。容忍匹配片段之外的少量异常编码，未编辑字节原样保留；含 NUL 或大量异常字节的二进制拒绝编辑。默认必须唯一匹配；未找到或多处匹配时不写入，应重新读取或补充上下文。写入前再次检查旧内容；atomic 不代表与外部程序互斥。", properties()
             .put("path", path()).put("old_text", text("必须与文件中旧内容完全匹配，不可为空。", 524288).put("minLength", 1))
             .put("new_text", text("替换内容，空字符串表示删除匹配片段。", 524288))
             .put("replace_all", JSONObject().put("type", "boolean").put("default", false))

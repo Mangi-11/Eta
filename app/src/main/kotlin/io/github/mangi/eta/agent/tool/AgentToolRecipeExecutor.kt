@@ -39,6 +39,8 @@ internal class AgentToolRecipeExecutor(
     private val rootAvailable: () -> Boolean = { false },
     private val stepAllowed: (ToolRecipeStep) -> Boolean = { true },
     private val approveStep: (String, ToolRiskAssessment) -> AgentModelClient.ToolResult? = { _, _ -> null },
+    private val unattendedPatrol: Boolean = false,
+    private val approvePatrolQuery: ((String, ToolRiskAssessment) -> AgentModelClient.ToolResult?)? = null,
 ) {
 
     /**
@@ -206,14 +208,30 @@ internal class AgentToolRecipeExecutor(
                 "该配方需要 Root 权限；未授权前不要重复调用本工具",
             )
         }
-        val command = ToolRecipeTemplate.interpolateShell(step.command, values)
+        val wrapper = if (unattendedPatrol) ProactiveReadOnlyGate.queryWrapper(step.command) else null
+        val command = ToolRecipeTemplate.interpolateShell(wrapper?.template ?: step.command, values)
         if (command.contains("{{")) {
             return StepOutcome.Failed(
                 "RECIPE_MISSING_PARAMETERS",
                 "命令里的占位符没有对应实参，请补齐参数后重试一次",
             )
         }
-        approvalError("recipe_shell", ShellRiskAnalyzer.assess(command))?.let { return it }
+        val assessment = ShellRiskAnalyzer.assess(command)
+        if (unattendedPatrol) {
+            if (assessment.requiresApproval || !ProactiveReadOnlyGate.stepAllowed(step)) {
+                return StepOutcome.Failed("RECIPE_NOT_READ_ONLY", "后台巡检不能执行此命令")
+            }
+            wrapper?.let {
+                val approve = approvePatrolQuery
+                    ?: return StepOutcome.Failed("APPROVAL_REQUIRED", "运行自建查询脚本需要单次审批")
+                val decision = approve(command, ToolRiskAssessment(
+                    ToolRiskClass.REMOTE, "后台运行自建查询脚本", it.path, rememberable = false,
+                ))
+                if (decision != null) return approvalFailure(decision)
+            }
+        } else {
+            approvalError("recipe_shell", assessment)?.let { return it }
+        }
         val result = root.execute(command, timeoutMillis = step.timeoutMillis)
         if (!result.ok) {
             val code = result.errorCode.ifBlank { if (result.timedOut) "RECIPE_TIMEOUT" else "RECIPE_COMMAND_FAILED" }
@@ -383,6 +401,10 @@ internal class AgentToolRecipeExecutor(
 
     private fun approvalError(tool: String, assessment: ToolRiskAssessment): StepOutcome.Failed? {
         val result = approveStep(tool, assessment) ?: return null
+        return approvalFailure(result)
+    }
+
+    private fun approvalFailure(result: AgentModelClient.ToolResult): StepOutcome.Failed {
         val detail = JSONObject(result.content)
         return StepOutcome.Failed(detail.getString("code"), detail.getString("message"))
     }

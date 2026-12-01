@@ -10,10 +10,14 @@ internal object AgentDeviceToolCatalog {
         directTools: Boolean,
         sensitiveReadTools: Boolean,
         sensitiveActionTools: Boolean,
+        localPatrolTools: Boolean = true,
     ) {
         AgentPhoneToolCatalog.appendTo(tools, directTools, sensitiveReadTools, sensitiveActionTools)
         if (directTools) appendDirectTools(tools)
-        if (sensitiveReadTools) appendSensitiveReadTools(tools)
+        if (sensitiveReadTools) {
+            appendSensitiveReadTools(tools)
+            AgentPatrolToolCatalog.appendTo(tools, localInspection = localPatrolTools)
+        }
         if (sensitiveActionTools) appendSensitiveActionTools(tools)
     }
 

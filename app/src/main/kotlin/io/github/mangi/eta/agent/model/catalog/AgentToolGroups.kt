@@ -61,7 +61,7 @@ internal object AgentToolGroups {
     )
     val PERSONAL_GROUP = AgentToolGroup(
         "personal", "Contacts, calls, messages, notes, media, files, recordings and personal indexes.",
-        PersonalSearchTools.names + setOf(
+        PersonalSearchTools.names + AgentPatrolToolCatalog.localNames + setOf(
             "search_clipboard_history", "get_health_summary", "read_sms_code", "search_media",
             "search_audio", "search_recordings", "search_files", "search_contacts", "search_call_history",
             "search_messages", "search_downloads", "search_notes", "read_note", "search_coloros_recordings",
@@ -75,7 +75,7 @@ internal object AgentToolGroups {
             "get_setting", "wifi_credentials", "recent_notifications", "search_notification_history",
             "recent_app_activity", "app_usage_summary", "get_current_location", "get_device_environment",
             "list_alarms", "list_active_timers", "get_logcat", "device_status", "network_info",
-            "top_memory_apps", "top_storage_apps",
+            "top_memory_apps", "top_storage_apps", AgentPatrolToolCatalog.BATTERY,
         ) + (AgentPhoneToolCatalog.reads - CALENDAR_GROUP.toolNames - PERSONAL_GROUP.toolNames),
     )
     val EXTENSIONS_GROUP = AgentToolGroup(

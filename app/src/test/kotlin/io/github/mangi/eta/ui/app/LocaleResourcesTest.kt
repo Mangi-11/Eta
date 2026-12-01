@@ -203,11 +203,15 @@ class LocaleResourcesTest {
             R.string.assistant_approval_deny to listOf("Deny", "拒绝", "拒絕"),
             R.string.assistant_approval_once to listOf("Allow once", "仅此一次", "僅此一次"),
             R.string.assistant_schedule_overview to listOf("Live schedule", "实时排程", "即時排程"),
+            R.string.assistant_health_title to listOf("Background reliability", "后台运行健康", "背景執行狀態"),
+            R.string.assistant_background_inspection to listOf("Read local data during background patrols",
+                "后台只读本地资料巡检", "背景唯讀本機資料巡檢"),
         )
         val queues = listOf("3 more waiting", "还有 3 项待审", "另有 3 項待審")
         listOf("en-US", "zh-CN", "zh-TW").forEachIndexed { index, locale ->
             labels.forEach { (id, expected) -> assertEquals(expected[index], localizedString(locale, id)) }
             assertEquals(queues[index], context.getString(R.string.assistant_approval_queue, 3))
+            assertTrue(context.getString(R.string.assistant_schedule_health, "1", "2", "3", "4", "5").endsWith("5"))
             assertTrue(context.getString(R.string.assistant_state_revision, 32, "abc123").contains("abc123"))
         }
     }

@@ -1,5 +1,6 @@
 package io.github.mangi.eta
 
+import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.data.repository.AgentStateFile
 import io.github.mangi.eta.agent.proactive.ProactiveAlarmScheduler
 import io.github.mangi.eta.data.repository.AgentStateFilesRepository
@@ -78,6 +79,7 @@ internal class AppContainer(
     }
 
     private fun scheduleBackgroundWarmup() {
+        applicationScope.launch { AgentNotificationHistoryService.requestRebindIfNeeded(appContext) }
         applicationScope.launch { AgentRequestSnapshot.init(appContext) }
         applicationScope.launch {
             listOf(AgentStateFile.SOUL, AgentStateFile.USER, AgentStateFile.HEARTBEAT).forEach { file ->

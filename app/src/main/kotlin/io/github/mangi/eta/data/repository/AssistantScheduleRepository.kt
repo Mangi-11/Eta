@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.repository
 
+import android.os.PowerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import android.app.AlarmManager
@@ -24,6 +25,7 @@ internal data class AssistantScheduleHealth(
     val notificationsAllowed: Boolean,
     val notificationListenerGranted: Boolean,
     val notificationListenerConnected: Boolean,
+    val ignoringBatteryOptimizations: Boolean,
 )
 
 internal object AssistantScheduleRepository {
@@ -53,6 +55,9 @@ internal object AssistantScheduleRepository {
             notificationsAllowed = notifications?.areNotificationsEnabled() == true,
             notificationListenerGranted = listenerGranted,
             notificationListenerConnected = listenerGranted && notificationListenerConnected,
+            ignoringBatteryOptimizations = runCatching {
+                context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }.getOrDefault(false),
         )
     }
 

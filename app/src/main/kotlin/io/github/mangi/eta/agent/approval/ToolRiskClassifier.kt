@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.approval
 
+import io.github.mangi.eta.agent.model.catalog.AgentPatrolToolCatalog
 import org.json.JSONArray
 import io.github.mangi.eta.agent.tool.AgentLocalTools
 import io.github.mangi.eta.agent.mcp.McpRunTool
@@ -134,7 +135,8 @@ internal object ToolRiskClassifier {
     )
 
     private fun isReadOnly(name: String): Boolean =
-        name in AgentToolGroupCatalog.discoveryNames || name in setOf("assistant_state_read", "read_file", "stat_file",
+        name in AgentToolGroupCatalog.discoveryNames || name in AgentPatrolToolCatalog.names ||
+            name in setOf("assistant_state_read", "read_file", "stat_file", "read_image",
             "list_directory", "glob_files", "grep_files", "get_current_context", "fetch_url", "web_search",
             "ov_memory_recall", "ov_search", "ov_read", "ov_list", "ov_grep", "ov_glob")
 
