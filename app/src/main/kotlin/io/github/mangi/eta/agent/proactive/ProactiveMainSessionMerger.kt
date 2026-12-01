@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.proactive
 
+import android.content.Context
+import io.github.mangi.eta.data.repository.PersonalAssistantUnreadStore
+import io.github.mangi.eta.ui.MainActivity
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -25,6 +28,7 @@ internal object ProactiveMainSessionMerger {
 
     internal suspend fun append(
         database: EtaDatabase, run: ProactiveRunEntity, text: String, meta: ProactiveMessageMeta, now: Long,
+        status: ProactiveRunStatus = ProactiveRunStatus.DELIVERED,
     ): ProactiveMergeEvent? = database.withTransaction {
         val dao = database.conversationDao()
         val id = PersonalAssistantSessionRepository.ensure(dao, now)
@@ -52,12 +56,15 @@ internal object ProactiveMainSessionMerger {
             AgentConversationCodec.encodeConversationCheckpoint(history + turn),
             AgentConversationCodec.encodeTranscriptForStorage(journal + turn))
         dao.touchConversation(id, now)
-        database.proactiveDao().saveRun(run.copy(status = ProactiveRunStatus.DELIVERED.wireValue,
+        database.proactiveDao().saveRun(run.copy(status = status.wireValue,
             summary = summary.take(300), mergedMessageId = messageId, finishedAt = now))
         ProactiveMergeEvent(id, messageId, now)
     }
 
-    suspend fun publish(event: ProactiveMergeEvent) { events.emit(event) }
+    suspend fun publish(context: Context, event: ProactiveMergeEvent) {
+        PersonalAssistantUnreadStore.get(context).recordDelivery(event.messageId, event.updatedAt, MainActivity.isInForeground)
+        events.emit(event)
+    }
 
     fun summary(text: String, meta: ProactiveMessageMeta): String = buildList {
         if (text.isNotBlank()) add(text.take(2200))

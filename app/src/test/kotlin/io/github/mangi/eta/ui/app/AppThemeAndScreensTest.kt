@@ -392,6 +392,10 @@ class AppThemeAndScreensTest {
                 if (assistantTitle != null) {
                     assertTrue("Expected assistant title for screenIndex=$index", showsText(activity, assistantTitle))
                 }
+                if (index == 42) {
+                    assertTrue(showsText(activity, R.string.assistant_section_heartbeat))
+                    assertTrue(showsText(activity, R.string.assistant_heartbeat_enabled))
+                }
                 if (index == 44) assertTrue(showsText(activity, "HEARTBEAT.md"))
                 if (index == 36) {
                     assertTrue(showsText(activity, R.string.prompt_preset_editor_new) ||

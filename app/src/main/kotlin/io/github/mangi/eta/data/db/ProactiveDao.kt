@@ -26,6 +26,9 @@ internal interface ProactiveDao {
     @Query("SELECT * FROM proactive_runs ORDER BY started_at DESC, id LIMIT :limit")
     fun observeRuns(limit: Int): Flow<List<ProactiveRunEntity>>
 
+    @Query("SELECT * FROM proactive_runs WHERE origin = :origin AND finished_at <= :now ORDER BY finished_at DESC, id DESC LIMIT 1")
+    suspend fun latestFinishedRun(origin: String, now: Long): ProactiveRunEntity?
+
     @Query("SELECT * FROM proactive_runs WHERE id = :id")
     suspend fun run(id: String): ProactiveRunEntity?
 

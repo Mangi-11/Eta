@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.screens.scheduled
 
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.ui.components.chat.AssistantBadge
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -265,6 +267,9 @@ private fun ScheduledTaskCard(
                 }
             },
             endActions = {
+                if (task.sessionMode == ScheduledTaskSessionMode.PERSONAL_ASSISTANT) {
+                    AssistantBadge(stringResource(R.string.route_personal_assistant), modifier = Modifier.padding(end = 8.dp))
+                }
                 Switch(
                     checked = task.enabled,
                     onCheckedChange = onToggle,

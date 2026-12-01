@@ -287,7 +287,7 @@ internal fun ChatMessageItem(
 ) {
     when (message) {
         is UserMessageUi -> if (message.turnOrigin.isProactive) {
-            AssistantBadge(assistantOriginLabel(message.turnOrigin, message.originLabel ?: message.content),
+            AssistantOriginBadge(message.turnOrigin, message.originLabel ?: message.content,
                 modifier = modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         } else if (message.origin == UserMessageOrigin.BackgroundJob) BackgroundJobNoticeInline(
             message = message,

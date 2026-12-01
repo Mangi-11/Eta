@@ -76,6 +76,22 @@ class ProactiveScheduleCalculatorTest {
     }
 
     @Test
+    fun heartbeatUsesLastRunClampsIntervalAndDefersAcrossQuietHours() {
+        val now = at("2026-12-01T18:00:00Z")
+        assertEquals(now + 30 * 60_000L, ProactiveScheduleCalculator.nextHeartbeat(now, null, settings, zone))
+        assertEquals(now + 20 * 60_000L, ProactiveScheduleCalculator.nextHeartbeat(now, now - 10 * 60_000L, settings, zone))
+        assertEquals(now + 5 * 60_000L, ProactiveScheduleCalculator.nextHeartbeat(now, null,
+            settings.copy(heartbeatIntervalMinutes = 1), zone))
+        assertEquals(now + 24 * 60 * 60_000L, ProactiveScheduleCalculator.nextHeartbeat(now, null,
+            settings.copy(heartbeatIntervalMinutes = 2000), zone))
+        val evening = at("2026-12-01T22:45:00Z")
+        assertEquals(at("2026-12-02T07:30:00Z"), ProactiveScheduleCalculator.nextHeartbeat(evening, null, settings, zone))
+        assertNull(ProactiveScheduleCalculator.nextHeartbeat(now, null, settings.copy(heartbeatIntervalMinutes = 0), zone))
+        assertNull(ProactiveScheduleCalculator.nextHeartbeat(now, null, settings.copy(heartbeatEnabled = false), zone))
+        assertNull(ProactiveScheduleCalculator.nextHeartbeat(now, null, settings.copy(enabled = false), zone))
+    }
+
+    @Test
     fun dailyClockSurvivesGapAndQuietEndUsesCorrectOverlapOffset() {
         val ny = ZoneId.of("America/New_York")
         assertEquals(at("2026-03-08T07:30:00Z"), ProactiveScheduleCalculator.nextFeed(at("2026-03-08T05:00:00Z"),

@@ -1,7 +1,19 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.ui.Alignment
+import io.github.mangi.eta.ui.components.TopBarActionButton
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.glass.Ok
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import io.github.mangi.eta.ui.components.chat.AssistantBadge
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +36,6 @@ import io.github.mangi.eta.data.model.TaskModelBinding
 import io.github.mangi.eta.data.repository.ProactiveGoalRepository
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
-import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import java.time.LocalDate
 import java.util.UUID
@@ -40,6 +51,7 @@ internal fun ProactiveGoalEditorScreen(goalId: String?, onBack: () -> Unit) {
     var initialized by remember(goalId) { mutableStateOf(goalId == null) }
     var failed by remember(goalId) { mutableStateOf(false) }
     var saving by remember(goalId) { mutableStateOf(false) }
+    var confirmDelete by remember(goalId) { mutableStateOf(false) }
     var title by remember(goalId) { mutableStateOf("") }
     var why by remember(goalId) { mutableStateOf("") }
     var category by remember(goalId) { mutableStateOf("") }
@@ -108,24 +120,28 @@ internal fun ProactiveGoalEditorScreen(goalId: String?, onBack: () -> Unit) {
     }
 
     ScaffoldPage(title = stringResource(if (goalId == null) R.string.assistant_goal_new else R.string.route_proactive_goal_editor),
-        onBack = onBack) {
+        onBack = onBack, modifier = Modifier.imePadding(),
+        actions = {
+            TopBarActionButton(icon = MiuixIcons.Glass.Ok, contentDescription = stringResource(R.string.action_save),
+                enabled = initialized && valid && !saving, onClick = ::save)
+        }) {
         if (!initialized) {
             if (failed) item { FooterHint(text = stringResource(R.string.assistant_load_error)) }
         } else {
             item(key = "details") {
                 AssistantCard {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingsTextField(stringResource(R.string.assistant_goal_title), title, enabled = !saving) { title = it.take(160) }
-                        SettingsTextField(stringResource(R.string.assistant_goal_why), why, singleLine = false, enabled = !saving) { why = it.take(2000) }
-                        SettingsTextField(stringResource(R.string.assistant_goal_category), category, enabled = !saving) { category = it.take(80) }
-                        SettingsTextField(stringResource(R.string.assistant_goal_due), due, enabled = !saving) { due = it.take(10) }
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AssistantField(stringResource(R.string.assistant_goal_title), title, enabled = !saving) { title = it.take(160) }
+                        AssistantField(stringResource(R.string.assistant_goal_why), why, lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 6), enabled = !saving) { why = it.take(2000) }
+                        AssistantField(stringResource(R.string.assistant_goal_category), category, enabled = !saving) { category = it.take(80) }
+                        AssistantField(stringResource(R.string.assistant_goal_due), due, enabled = !saving) { due = it.take(10) }
                     }
                     GlassDropdownPreference(title = stringResource(R.string.assistant_goal_cadence),
                         items = listOf(stringResource(R.string.assistant_goal_daily_mode), stringResource(R.string.assistant_goal_interval_mode)),
                         selectedIndex = if (interval) 1 else 0, backdrop = currentGlassOverlayBackdrop(),
                         enabled = !saving, onSelectedIndexChange = { interval = it == 1 })
-                    if (interval) Column(Modifier.padding(16.dp)) {
-                        SettingsTextField(stringResource(R.string.assistant_goal_interval_hours), intervalHours, enabled = !saving) {
+                    if (interval) Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        AssistantField(stringResource(R.string.assistant_goal_interval_hours), intervalHours, enabled = !saving) {
                             intervalHours = it.filter(Char::isDigit).take(9)
                         }
                     } else AssistantTimePreference(stringResource(R.string.assistant_goal_daily_time), hour, minute, !saving) { h, m ->
@@ -137,17 +153,25 @@ internal fun ProactiveGoalEditorScreen(goalId: String?, onBack: () -> Unit) {
             item(key = "steps") {
                 SmallTitle(stringResource(R.string.assistant_goal_steps))
                 AssistantCard {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         steps.forEachIndexed { index, step ->
-                            SettingsTextField(stringResource(R.string.assistant_goal_step, index + 1), step.title, enabled = !saving) { text ->
-                                steps = steps.mapIndexed { idx, old -> if (idx == index) old.copy(title = text.take(240)) else old }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AssistantField(stringResource(R.string.assistant_goal_step, index + 1), step.title,
+                                    modifier = Modifier.weight(1f), enabled = !saving) { text ->
+                                    steps = steps.mapIndexed { idx, old -> if (idx == index) old.copy(title = text.take(240)) else old }
+                                }
+                                if (step.completed) Icon(MiuixIcons.Glass.Ok,
+                                    contentDescription = stringResource(R.string.assistant_goal_step_done),
+                                    modifier = Modifier.size(18.dp), tint = MiuixTheme.colorScheme.primary)
+                                IconButton(enabled = !saving, onClick = { steps = steps.filterIndexed { idx, _ -> idx != index } }) {
+                                    Icon(MiuixIcons.Glass.Delete, contentDescription = stringResource(
+                                        R.string.assistant_goal_remove_step, index + 1), modifier = Modifier.size(22.dp))
+                                }
                             }
-                            if (step.completed) AssistantBadge(stringResource(R.string.assistant_goal_step_done))
-                            TextButton(text = stringResource(R.string.assistant_goal_remove_step, index + 1), enabled = !saving,
-                                onClick = { steps = steps.filterIndexed { idx, _ -> idx != index } })
                         }
                         TextButton(text = stringResource(R.string.assistant_goal_add_step), enabled = steps.size < 30 && !saving,
-                            onClick = { steps = steps + ProactiveGoalStep("") })
+                            modifier = Modifier.fillMaxWidth(), onClick = { steps = steps + ProactiveGoalStep("") })
                     }
                 }
             }
@@ -157,11 +181,27 @@ internal fun ProactiveGoalEditorScreen(goalId: String?, onBack: () -> Unit) {
                         stringResource(R.string.assistant_goal_follow_model), enabled = !saving)
                 }
             }
-            item(key = "save") {
-                if (!valid) FooterHint(text = stringResource(R.string.assistant_goal_invalid))
+            if (!valid) item(key = "validation") {
+                FooterHint(text = stringResource(R.string.assistant_goal_invalid))
+            }
+            if (goalId != null) item(key = "delete") {
                 AssistantCard {
-                    ArrowPreference(title = stringResource(R.string.action_save), enabled = valid && !saving, onClick = ::save)
+                    ArrowPreference(title = stringResource(R.string.assistant_goal_delete), enabled = !saving,
+                        onClick = { confirmDelete = true })
                 }
+            }
+        }
+    }
+    if (goalId != null) AssistantConfirm(confirmDelete, stringResource(R.string.assistant_goal_delete),
+        stringResource(R.string.assistant_goal_delete_summary, title), { confirmDelete = false }) {
+        confirmDelete = false
+        saving = true
+        scope.assistantOperation(context) {
+            try {
+                assistantIo { ProactiveGoalRepository.delete(goalId, context) }
+                onBack()
+            } finally {
+                saving = false
             }
         }
     }

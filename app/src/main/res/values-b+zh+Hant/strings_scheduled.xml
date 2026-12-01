@@ -107,7 +107,6 @@
     <string name="scheduled_effort_model_default">模型預設</string>
     <string name="scheduled_editor_section_capabilities">單任務能力邊界</string>
     <string name="scheduled_editor_section_session_policy">對話與保護策略</string>
-    <string name="scheduled_editor_session_mode">結果歸屬</string>
     <string name="scheduled_editor_misfire_policy">錯過觸發時</string>
     <string name="scheduled_editor_quiet_hours_title">夜間勿擾（23:00 – 07:30）</string>
     <string name="scheduled_editor_quiet_hours_summary">落在勿擾時段的週期觸發將自動略過</string>
@@ -124,8 +123,6 @@
     <string name="scheduled_delivery_option_on_change">僅發現變動時通知</string>
     <string name="scheduled_delivery_option_silent">靜默歸檔不通知</string>
 
-    <string name="scheduled_session_option_isolated">每次獨立歸檔（主對話保持簡潔）</string>
-    <string name="scheduled_session_option_dedicated">固定專屬頻道（按時間續寫）</string>
 
     <string name="scheduled_misfire_option_catchup">3 小時內最多補跑最近 1 次</string>
     <string name="scheduled_misfire_option_skip">錯過即略過</string>

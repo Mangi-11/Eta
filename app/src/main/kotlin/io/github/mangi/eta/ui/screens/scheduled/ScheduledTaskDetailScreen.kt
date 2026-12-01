@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.scheduled
 
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -245,6 +246,9 @@ internal fun ScheduledTaskDetailScreen(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
+                    ArrowPreference(title = stringResource(R.string.scheduled_editor_session_mode),
+                        summary = ScheduledTaskUiFormatting.sessionModeLabel(currentTask.sessionMode),
+                        onClick = { onNavigate(AppRoute.ScheduledTaskEditor(taskId = taskId)) })
                 }
             }
             if (currentTask.memo.isNotBlank()) {

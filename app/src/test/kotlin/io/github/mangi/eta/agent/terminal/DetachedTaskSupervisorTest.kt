@@ -16,6 +16,37 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class DetachedTaskSupervisorTest {
+    @Test fun recentCompletionsAreProtectedAboveTheSoftLimitWhileExpiredRecordsArePruned() {
+        val day = 24 * 60 * 60 * 1_000L
+        val now = 2 * day
+        val recent = (1..64).map { completedJob("recent-$it", now - it) }
+        val expired = completedJob("expired", now - day - 1)
+        val justFinished = completedJob("long-running-job", now - 1).let {
+            it.copy(task = it.task.copy(startedAt = 1L))
+        }
+        assertEquals(listOf("expired"),
+            DetachedTaskSupervisor.retentionVictims(recent + listOf(expired, justFinished), now).map { it.task.id })
+    }
+
+    @Test fun hardLimitPrunesOnlyTheOldestEligibleCompletions() {
+        val now = 2 * 24 * 60 * 60 * 1_000L
+        val recent = (0..128).map { completedJob("recent-$it", now - 1_000 + it) }
+        val awaitingNotification = completedJob("awaiting-notification", 1).let {
+            it.copy(task = it.task.copy(completionNotified = false))
+        }
+        val running = completedJob("running", 1).let {
+            it.copy(task = it.task.copy(completedAt = null), running = true)
+        }
+        assertEquals(listOf("recent-0", "recent-1", "recent-2"),
+            DetachedTaskSupervisor.retentionVictims(recent + listOf(awaitingNotification, running), now).map { it.task.id })
+    }
+
+    private fun completedJob(id: String, at: Long): DetachedTaskStatus = DetachedTaskStatus(
+        DetachedTask(id, Long.MAX_VALUE, "fixture", "true", "/tmp", "user", TerminalEnvironment.ANDROID,
+            "/tmp/$id.log", 0L, commandTask = true, completedAt = at, completionNotified = true),
+        running = false,
+    )
+
     @Test fun oldTaskJsonDefaultsToWakeupWithoutOwnershipOrConsumption() {
         val record = DetachedTask("legacy", Long.MAX_VALUE, "标记", "true", "/tmp", "user",
             TerminalEnvironment.ANDROID, "/tmp/legacy.log", 1).toRecordJson()

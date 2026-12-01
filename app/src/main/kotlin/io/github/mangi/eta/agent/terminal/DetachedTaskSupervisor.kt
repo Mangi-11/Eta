@@ -75,7 +75,9 @@ internal class DetachedTaskSupervisor(
         const val DEFAULT_DAEMON_DIR = "/data/local/tmp/eta/daemon"
         const val LINUX_DAEMON_DIR = "/workspace/daemon"
         const val MAX_TASKS = 8
-        const val MAX_RETAINED_RECORDS = 32
+        const val MAX_RETAINED_RECORDS = 64
+        private const val HARD_RETAINED_RECORDS = 128
+        private const val RECENT_COMPLETION_MS = 24 * 60 * 60 * 1_000L
         const val MAX_LOG_READ_BYTES = 64 * 1024
 
         // 进程内允许 AI 侧与 UI 侧各持一个实例；记录文件的读-改-写必须经同一把锁串行。
@@ -87,6 +89,17 @@ internal class DetachedTaskSupervisor(
         /** AI 工具侧与 UI 侧共用同一份记录文件，路径只能在这里定义一次。 */
         fun defaultRecordsFile(context: Context): File =
             File(context.filesDir, "terminal-daemons.json")
+
+        internal fun retentionVictims(statuses: List<DetachedTaskStatus>, now: Long): List<DetachedTaskStatus> {
+            val excess = statuses.size - MAX_RETAINED_RECORDS
+            if (excess <= 0) return emptyList()
+            fun finishedAt(status: DetachedTaskStatus) = status.task.completedAt ?: status.task.startedAt
+            val exited = statuses.filter { !it.running && (!it.task.commandTask || it.task.completionNotified) }
+                .sortedBy(::finishedAt)
+            val expired = exited.count { finishedAt(it) <= now - RECENT_COMPLETION_MS }
+            val overflow = statuses.size - HARD_RETAINED_RECORDS
+            return exited.take(maxOf(overflow, minOf(expired, excess)))
+        }
     }
 
     /** command/cwd/identity/environment 必须已由调用方归一化。 */
@@ -687,12 +700,7 @@ internal class DetachedTaskSupervisor(
         linuxRootfsPathProvider?.invoke(environment) ?: linuxRootfsPath
 
     private fun pruneExitedRecords(statuses: List<DetachedTaskStatus>) {
-        val excess = statuses.size - MAX_RETAINED_RECORDS
-        if (excess <= 0) return
-        val victims = statuses
-            .filter { !it.running && (!it.task.commandTask || it.task.completionNotified) }
-            .sortedBy { it.task.startedAt }
-            .take(excess)
+        val victims = retentionVictims(statuses, System.currentTimeMillis())
         if (victims.isEmpty()) return
         victims.groupBy { it.task.identity }.forEach { (identity, group) ->
             val removeScript = group.joinToString("\n") {

@@ -40,6 +40,38 @@ class ProactiveFenceParserTest {
     }
 
     @Test
+    fun recognizesBareHeartbeatAcknowledgementsAndKeepsSubstantiveAlerts() {
+        for (ack in listOf("HEARTBEAT_OK", "  heartbeat_ok!  ", "(**Heartbeat_OK**)", "「[quiet]。」")) {
+            assertEquals(ack, true to "", ProactiveFenceParser.splitQuiet(ack))
+        }
+        val alerts = mapOf(
+            "HEARTBEAT_OK: Doctor appointment in 20 minutes." to "Doctor appointment in 20 minutes.",
+            "HEARTBEAT_OK 发现一条重要提醒" to "发现一条重要提醒",
+            "Backup failed. HEARTBEAT_OK" to "Backup failed.",
+            "The string HEARTBEAT_OK is a marker." to "The string HEARTBEAT_OK is a marker.",
+            "HEARTBEAT_OKAY" to "HEARTBEAT_OKAY",
+        )
+        alerts.forEach { (wireText, expected) ->
+            assertEquals(wireText, false to expected, ProactiveFenceParser.splitQuiet(wireText))
+        }
+    }
+
+    @Test
+    fun stripsMarkdownAndPunctuationFromQuietAcknowledgements() {
+        val acknowledgements = listOf(
+            "**[quiet]**",
+            "`[quiet]`",
+            "> [quiet]",
+            "**HEARTBEAT_OK**",
+            "HEARTBEAT_OK" + ".".repeat(301),
+        )
+        for (ack in acknowledgements) {
+            assertEquals(ack, true to "", ProactiveFenceParser.splitQuiet(ack))
+        }
+        assertEquals(true to "still fine", ProactiveFenceParser.splitQuiet("> **[quiet]**: still fine"))
+    }
+
+    @Test
     fun capsValidFeedPostsAndRecognizesOnlyLeadingQuiet() {
         val text = (1..5).joinToString("\n") {
             fence(if (it % 2 == 0) "eta-feed" else "nanomuse-feed",

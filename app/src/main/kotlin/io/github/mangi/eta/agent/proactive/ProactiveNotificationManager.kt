@@ -29,7 +29,11 @@ internal object ProactiveNotificationManager {
         val open = PendingIntent.getActivity(context, 32, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify(event.messageId, 1, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(if (origin == ProactiveTurnOrigin.FEED) context.getString(R.string.assistant_feed_title) else label)
+            .setContentTitle(when (origin) {
+                ProactiveTurnOrigin.FEED -> context.getString(R.string.assistant_feed_title)
+                ProactiveTurnOrigin.HEARTBEAT -> context.getString(R.string.assistant_heartbeat_title)
+                else -> label
+            })
             .setContentText(summary.take(220))
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary.take(1200)))
             .setAutoCancel(true)

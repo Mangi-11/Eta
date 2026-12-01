@@ -39,8 +39,18 @@ internal interface ConversationDao : ChunkedTextDao {
     suspend fun conversationIndex(includePersonalAssistant: Boolean = false): List<ConversationIndexRow>
 
     @Query("SELECT * FROM conversation_messages WHERE conversation_id = :id AND sort_index >= :start " +
-        "AND origin IN ('routine', 'feed', 'goal_check') ORDER BY sort_index")
+        "AND origin IN ('routine', 'feed', 'goal_check', 'heartbeat') ORDER BY sort_index")
     suspend fun proactiveDeliveryRows(id: String, start: Int): List<ConversationMessageEntity>
+
+    @Query(
+        "SELECT m.type || ': ' || COALESCE((SELECT substr(chunk.content, 1, 250) FROM agent_text_chunks chunk " +
+            "WHERE chunk.owner_table = 'conversation_messages' AND chunk.owner_id = m.id AND chunk.field = 'content' " +
+            "AND chunk.chunk_index = 0), NULLIF(substr(m.content, 1, 250), ''), substr(r.summary, 1, 250), '') " +
+            "FROM conversation_messages m LEFT JOIN proactive_runs r ON r.merged_message_id = m.id " +
+            "WHERE m.conversation_id = :id AND m.type IN ('user', 'assistant') AND (m.content != '' OR r.summary != '') " +
+            "ORDER BY m.sort_index DESC LIMIT 6",
+    )
+    suspend fun recentAssistantContext(id: String): List<String>
 
     @Query("SELECT id, title, created_at, updated_at, is_pinned FROM conversations")
     suspend fun conversationIdentities(): List<ConversationIdentity>

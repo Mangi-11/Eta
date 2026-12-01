@@ -143,7 +143,7 @@ class AgentPromptBuilderTest {
         val routine = resolveRuntimeTurnOrigin(null, ScheduledTaskSessionMode.PERSONAL_ASSISTANT, isJobNotice = false)
         assertEquals(ProactiveTurnOrigin.ROUTINE, routine)
         assertTrue(usesIndependentAssistantState(personalAssistant = false, origin = routine))
-        for (requested in listOf(ProactiveTurnOrigin.ROUTINE, ProactiveTurnOrigin.FEED, ProactiveTurnOrigin.GOAL_CHECK)) {
+        for (requested in listOf(ProactiveTurnOrigin.ROUTINE, ProactiveTurnOrigin.FEED, ProactiveTurnOrigin.GOAL_CHECK, ProactiveTurnOrigin.HEARTBEAT)) {
             val origin = resolveRuntimeTurnOrigin(requested, sessionMode = null, isJobNotice = false)
             assertEquals(requested, origin)
             assertTrue(usesIndependentAssistantState(personalAssistant = false, origin = origin))

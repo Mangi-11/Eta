@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.runtime
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
+import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import java.io.File
 import java.util.Base64
@@ -206,13 +207,85 @@ class AgentContinuationBaseStoreTest {
         assertTrue(temporary.root.listFiles().orEmpty().none { it.extension == "json" })
     }
 
-    @Test fun ninthConversationEvictsOldestSavedAt() {
+    @Test fun oversizedOlderAssistantPayloadIsTrimmedAndToolBatchRemainsConsistent() {
+        val store = AgentContinuationBaseStore(temporary.root)
+        val original = base()
+        val arguments = JSONObject().put("text", "x".repeat(20_000)).toString()
+        val oldAssistant = AgentModelClient.ConversationMessage(
+            "assistant",
+            content = "Old context ".repeat(1_500),
+            reasoningContent = highEntropyText(),
+            toolCallsJson = """[{"id":"old-call","type":"function","function":{"name":"terminal_job","arguments":${JSONObject.quote(arguments)}}}]""",
+            messageId = "assistant-old",
+        )
+        val history = listOf(
+            AgentModelClient.ConversationMessage("user", "old turn", messageId = "user-old"),
+            oldAssistant,
+            AgentModelClient.ConversationMessage("tool", "Old result", toolCallId = "old-call"),
+            AgentModelClient.ConversationMessage("user", "previous turn", messageId = "user-previous"),
+            AgentModelClient.ConversationMessage("assistant", "previous response", reasoningContent = "Retain this"),
+        )
+        val recent = listOf(
+            AgentModelClient.ConversationMessage("user", "current turn", messageId = "user-current"),
+            AgentModelClient.ConversationMessage("assistant", "current response", reasoningContent = "Retain this too"),
+        )
+        store.save(original.copy(
+            request = original.request.copy(history = history),
+            snapshot = original.snapshot!!.copy(messages = history + recent),
+            transcript = recent.takeLast(1),
+        ))
+
+        val restored = requireNotNull(store.load(original.conversationId))
+        val messages = requireNotNull(restored.snapshot).messages
+        val trimmed = messages.single { it.messageId == oldAssistant.messageId }
+        assertTrue(trimmed.reasoningContent.isNotBlank() && trimmed.reasoningContent.length < 10_000)
+        assertTrue(trimmed.content.contains("Historical tool call batch omitted"))
+        assertTrue(trimmed.content.length < 10_000)
+        assertTrue(trimmed.toolCallsJson.isBlank())
+        assertFalse(messages.any { it.toolCallId == "old-call" })
+        assertEquals(history.takeLast(2) + recent, messages.takeLast(4))
+        assertEquals(messages.dropLast(2), restored.request.history)
+        assertEquals(recent.takeLast(1), restored.transcript)
+    }
+
+    @Test fun oversizedHistoryFallsBackToRecentTurnsAndKeepsTheHumanWakeAnchor() {
+        val store = AgentContinuationBaseStore(temporary.root)
+        val original = base()
+        val anchor = AgentModelClient.ConversationMessage("user", "Keep monitoring", messageId = "user-anchor")
+        val history = listOf(
+            AgentModelClient.ConversationMessage("user", highEntropyText(), messageId = "discarded-old"),
+            anchor,
+        ) + (1..10).flatMap { index ->
+            listOf(
+                AgentModelClient.ConversationMessage(AgentConversationCodec.JOB_NOTICE_ROLE, "Job $index completed"),
+                AgentModelClient.ConversationMessage("assistant", "Report $index"),
+            )
+        }
+        store.save(original.copy(
+            request = original.request.copy(history = history.dropLast(2)),
+            snapshot = original.snapshot!!.copy(messages = history),
+            transcript = history.takeLast(1),
+            historyUserMessageId = anchor.messageId,
+        ))
+
+        val restored = requireNotNull(store.load(original.conversationId))
+        val messages = requireNotNull(restored.snapshot).messages
+        assertFalse(messages.any { it.messageId == "discarded-old" })
+        assertEquals(anchor, messages.first())
+        assertEquals(history.takeLast(4), messages.takeLast(4))
+        assertEquals(anchor, restored.request.history.first())
+        assertEquals(history.takeLast(1), restored.transcript)
+        assertEquals(anchor, AgentContinuationBuilder.buildJobNotice(restored, "Next result", "job-next")
+            .history.last { it.role == "user" })
+    }
+
+    @Test fun seventeenthConversationEvictsOldestSavedAt() {
         val store = AgentContinuationBaseStore(temporary.root)
         val now = System.currentTimeMillis()
-        listOf(8, 2, 6, 1, 7, 3, 5, 4, 9).forEach { store.save(base("c$it", now - 100 + it)) }
+        ((16 downTo 1).toList() + 17).forEach { store.save(base("c$it", now - 100 + it)) }
         assertNull(store.load("c1"))
-        (2..9).forEach { assertEquals("c$it", store.load("c$it")?.conversationId) }
-        assertEquals(8, temporary.root.listFiles().orEmpty().count { it.extension == "json" })
+        (2..17).forEach { assertEquals("c$it", store.load("c$it")?.conversationId) }
+        assertEquals(16, temporary.root.listFiles().orEmpty().count { it.extension == "json" })
     }
 
     @Test fun expiredBaseReturnsNullAndDeletesFile() {

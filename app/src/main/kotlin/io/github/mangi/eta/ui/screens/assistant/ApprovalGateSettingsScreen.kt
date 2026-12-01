@@ -63,12 +63,11 @@ internal fun ApprovalGateSettingsScreen(
         }
         items(grants.sortedByDescending { it.grantedAt }, key = { it.key }) { grant ->
             AssistantCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AssistantBadge(stringResource(grant.riskClass.labelRes))
-                    Text(grant.label)
-                    grant.target?.let { Text(stringResource(R.string.assistant_approval_target, it)) }
-                    Text(stringResource(R.string.assistant_approval_granted, assistantDateTime(grant.grantedAt)),
-                        style = MiuixTheme.textStyles.body2)
+                    Text(grant.label, style = MiuixTheme.textStyles.body2)
+                    grant.target?.let { AssistantMetadata(stringResource(R.string.assistant_approval_target, it)) }
+                    AssistantMetadata(stringResource(R.string.assistant_approval_granted, assistantDateTime(grant.grantedAt)))
                 }
                 ArrowPreference(title = stringResource(R.string.assistant_approval_revoke), onClick = { onRevoke(grant.key) })
             }

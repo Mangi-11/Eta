@@ -1,5 +1,10 @@
 package io.github.mangi.eta.ui.components.chat
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import io.github.mangi.eta.ui.screens.assistant.AssistantMetadata
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +31,17 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun AssistantBadge(label: String, modifier: Modifier = Modifier, emphasized: Boolean = false) {
+internal fun AssistantBadge(
+    label: String, modifier: Modifier = Modifier, emphasized: Boolean = false, tint: Color? = null,
+) {
     val scheme = MiuixTheme.colorScheme
+    val accent = if (emphasized) scheme.error else tint
     Text(label,
         modifier = modifier.clip(RoundedCornerShape(12.dp))
-            .background(if (emphasized) scheme.error.copy(alpha = 0.12f) else scheme.secondaryContainer)
+            .background(accent?.copy(alpha = 0.13f) ?: scheme.secondaryContainer)
             .padding(horizontal = 10.dp, vertical = 4.dp),
-        color = if (emphasized) scheme.error else scheme.onSurface,
-        style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        color = accent ?: scheme.onSurface,
+        style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -43,9 +51,24 @@ internal fun assistantOriginLabel(origin: ProactiveTurnOrigin, label: String): S
     ProactiveTurnOrigin.ROUTINE -> stringResource(R.string.assistant_origin_routine, label)
     ProactiveTurnOrigin.FEED -> stringResource(R.string.assistant_origin_feed)
     ProactiveTurnOrigin.GOAL_CHECK -> stringResource(R.string.assistant_origin_goal, label)
+    ProactiveTurnOrigin.HEARTBEAT -> stringResource(R.string.assistant_heartbeat_title)
+}
+
+@Composable
+internal fun AssistantOriginBadge(origin: ProactiveTurnOrigin, label: String, modifier: Modifier = Modifier) {
+    val colors = MiuixTheme.colorScheme
+    val tint = when (origin) {
+        ProactiveTurnOrigin.HEARTBEAT -> colors.primary
+        ProactiveTurnOrigin.FEED -> colors.onTertiaryContainer
+        ProactiveTurnOrigin.GOAL_CHECK -> colors.onSecondaryContainer
+        ProactiveTurnOrigin.ROUTINE -> colors.onSurfaceVariantSummary
+        ProactiveTurnOrigin.HUMAN, ProactiveTurnOrigin.BACKGROUND_JOB -> null
+    }
+    AssistantBadge(assistantOriginLabel(origin, label), modifier, tint = tint)
 }
 
 /** 卡片读取已持久化的结构化数据，支持只含卡片而没有正文的结果。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ProactiveMessageCards(
     meta: ProactiveMessageMeta, onOpenGoals: () -> Unit, modifier: Modifier = Modifier,
@@ -53,39 +76,45 @@ internal fun ProactiveMessageCards(
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         meta.goalUpdates.forEach { goal ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                 ArrowPreference(title = goal.goalTitle ?: goal.goalId, onClick = onOpenGoals)
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     AssistantBadge(stringResource(goalStatusLabel(goal.status)), emphasized = goal.status == "attention")
                     AssistantProgress(goal.progress)
-                    Text(stringResource(R.string.assistant_goal_progress, goal.progress))
+                    AssistantMetadata(stringResource(R.string.assistant_goal_progress, goal.progress))
                     if (goal.completedSteps.isNotEmpty()) {
                         Text(stringResource(R.string.assistant_goal_completed_steps, goal.completedSteps.joinToString(", ")),
                             style = MiuixTheme.textStyles.body2)
                     }
-                    if (goal.note.isNotBlank()) Text(goal.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (goal.note.isNotBlank()) Text(goal.note, style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         meta.goalsCreated.forEach { goal ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                 ArrowPreference(title = goal.title, summary = stringResource(R.string.assistant_goal_created), onClick = onOpenGoals)
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(goalCadence(goal.checkEveryHours, goal.checkTime), style = MiuixTheme.textStyles.body2)
+                    AssistantMetadata(goalCadence(goal.checkEveryHours, goal.checkTime))
                     goal.steps.forEachIndexed { index, step -> Text("${index + 1}. $step") }
                 }
             }
         }
         meta.feed.forEach { post ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (post.emoji.isNotBlank()) Text(post.emoji)
-                        Text(post.title, style = MiuixTheme.textStyles.title3)
+                        Text(post.title, modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.title3)
+                        AssistantBadge(stringResource(feedTypeLabel(post.type)))
                     }
-                    AssistantBadge(stringResource(feedTypeLabel(post.type)))
-                    Text(post.body, style = MiuixTheme.textStyles.body1)
-                    post.source.filter(String::isNotBlank).forEach { AssistantBadge(it) }
+                    Text(post.body, style = MiuixTheme.textStyles.body2)
+                    val sources = post.source.filter(String::isNotBlank)
+                    if (sources.isNotEmpty()) FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        sources.forEach { AssistantBadge(it, tint = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
+                    }
                 }
             }
         }

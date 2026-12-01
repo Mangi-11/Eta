@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.components.pane
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -129,6 +132,7 @@ internal fun ConversationPanePanel(
     onOpenTools: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenPersonalAssistant: () -> Unit = {},
+    personalAssistantUnreadCount: Int = 0,
     onOpenScheduledTasks: () -> Unit = {},
     onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
@@ -199,6 +203,7 @@ internal fun ConversationPanePanel(
                                         onOpenTools = onOpenTools,
                                         onOpenSkills = onOpenSkills,
                                         onOpenPersonalAssistant = onOpenPersonalAssistant,
+                                        personalAssistantUnreadCount = personalAssistantUnreadCount,
                                         onOpenScheduledTasks = onOpenScheduledTasks,
                                     )
                                 }
@@ -284,6 +289,7 @@ private data class WorkbenchEntry(
     val icon: ImageVector,
     val title: String,
     val trailingValue: String? = null,
+    val hasUnreadDot: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -295,6 +301,7 @@ private fun PaneWorkbenchSection(
     onOpenTools: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenPersonalAssistant: () -> Unit = {},
+    personalAssistantUnreadCount: Int = 0,
     onOpenScheduledTasks: () -> Unit = {},
 ) {
     val modelSummary = activeModelLabel?.takeIf { it.isNotBlank() }
@@ -325,6 +332,7 @@ private fun PaneWorkbenchSection(
             icon = MiuixIcons.Glass.Reply,
             title = stringResource(R.string.route_personal_assistant),
             onClick = onOpenPersonalAssistant,
+            hasUnreadDot = personalAssistantUnreadCount > 0,
         ),
         WorkbenchEntry(
             icon = MiuixIcons.Glass.ClockOutline,
@@ -375,12 +383,18 @@ private fun WorkbenchRow(entry: WorkbenchEntry) {
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = entry.icon,
-            contentDescription = null,
-            modifier = Modifier.size(ConversationPanelMetrics.WorkbenchIconSize),
-            tint = colors.onSurface.copy(alpha = 0.85f),
-        )
+        Box(Modifier.size(ConversationPanelMetrics.WorkbenchIconSize)) {
+            Icon(
+                imageVector = entry.icon,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize(),
+                tint = colors.onSurface.copy(alpha = 0.85f),
+            )
+            if (entry.hasUnreadDot) AssistantUnreadDot(
+                ring = conversationPaneCardColor(),
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
+            )
+        }
         Spacer(Modifier.width(ConversationPanelMetrics.WorkbenchIconGap))
         Text(
             text = entry.title,
@@ -795,4 +809,12 @@ private fun isUpdatedToday(timestampMillis: Long): Boolean {
     return now.get(java.util.Calendar.ERA) == target.get(java.util.Calendar.ERA) &&
         now.get(java.util.Calendar.YEAR) == target.get(java.util.Calendar.YEAR) &&
         now.get(java.util.Calendar.DAY_OF_YEAR) == target.get(java.util.Calendar.DAY_OF_YEAR)
+}
+
+/** 以卡片底色描边，让未读提示在浅色及深色背景上清晰可辨。 */
+@Composable
+internal fun AssistantUnreadDot(ring: Color, modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.assistant_unread)
+    Box(modifier.size(8.dp).background(MiuixTheme.colorScheme.error, CircleShape)
+        .border(1.dp, ring, CircleShape).semantics { contentDescription = label })
 }

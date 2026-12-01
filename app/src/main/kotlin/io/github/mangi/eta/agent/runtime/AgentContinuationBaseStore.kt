@@ -175,8 +175,22 @@ internal class AgentContinuationBaseStore(
         if (olderTrimmed != base) compress(olderTrimmed)?.let { return it }
         val allTrimmed = trimToolResults(olderTrimmed, olderOnly = false, limit = 8_192)
         if (allTrimmed != olderTrimmed) compress(allTrimmed)?.let { return it }
-        val lastResort = trimToolResults(allTrimmed, olderOnly = false, limit = 1_024)
-        return if (lastResort == allTrimmed) null else compress(lastResort)
+        val toolsTrimmed = trimToolResults(allTrimmed, olderOnly = false, limit = 1_024)
+        if (toolsTrimmed != allTrimmed) compress(toolsTrimmed)?.let { return it }
+
+        val assistantTrimmed = trimAssistantPayloads(toolsTrimmed, olderOnly = true)
+        if (assistantTrimmed != toolsTrimmed) compress(assistantTrimmed)?.let { return it }
+
+        var tail = assistantTrimmed
+        for (turns in listOf(8, 4, 2)) {
+            val shorter = keepRecentTurns(tail, turns)
+            if (shorter != tail) compress(shorter)?.let { return it }
+            tail = shorter
+        }
+        val trimmedTail = trimAssistantPayloads(tail, olderOnly = false)
+        if (trimmedTail != tail) compress(trimmedTail)?.let { return it }
+        val latestTurn = keepRecentTurns(trimmedTail, 1)
+        return if (latestTurn == trimmedTail) null else compress(latestTurn)
     }
 
     private fun compress(base: Base): ByteArray? {
@@ -234,6 +248,78 @@ internal class AgentContinuationBaseStore(
             snapshot = snapshot,
             transcript = if (olderOnly) base.transcript else trim(base.transcript, base.transcript.size),
         )
+    }
+
+    private fun trimAssistantPayloads(base: Base, olderOnly: Boolean): Base {
+        fun trim(messages: List<AgentModelClient.ConversationMessage>, protectedTurns: Int) =
+            buildList {
+                val recentStart = if (olderOnly) recentTurnStart(messages, protectedTurns) else messages.size
+                var omitToolResults = false
+                messages.forEachIndexed { index, message ->
+                    if (message.role != "tool") omitToolResults = false
+                    if (message.role == "tool" && omitToolResults) return@forEachIndexed
+                    if (index >= recentStart || message.role != "assistant") {
+                        add(message)
+                        return@forEachIndexed
+                    }
+                    // Oversized call arguments cannot be sliced as JSON. Omit the whole batch together.
+                    omitToolResults = message.toolCallsJson.length > HISTORICAL_FIELD_CHARS
+                    val omitContentJson = message.contentJson.length > HISTORICAL_FIELD_CHARS
+                    val content = message.content.take(HISTORICAL_FIELD_CHARS).trimEnd { it.isHighSurrogate() }
+                    val reasoning = message.reasoningContent.take(HISTORICAL_FIELD_CHARS).trimEnd { it.isHighSurrogate() }
+                    val note = if (omitToolResults) {
+                        "\n[Historical tool call batch omitted in saved continuation]"
+                    } else if (content != message.content || omitContentJson) {
+                        "\n[Assistant message shortened in saved continuation]"
+                    } else ""
+                    add(message.copy(
+                        content = content + note,
+                        contentJson = if (note.isNotEmpty()) "" else message.contentJson,
+                        reasoningContent = reasoning,
+                        toolCallsJson = if (omitToolResults) "" else message.toolCallsJson,
+                    ))
+                }
+            }
+        return base.copy(
+            request = base.request.copy(history = trim(base.request.history, protectedTurns = 1)),
+            snapshot = base.snapshot?.let { it.copy(messages = trim(it.messages, protectedTurns = 2)) },
+            transcript = if (olderOnly) base.transcript else trim(base.transcript, protectedTurns = 0),
+        )
+    }
+
+    private fun keepRecentTurns(base: Base, turns: Int): Base {
+        fun tail(messages: List<AgentModelClient.ConversationMessage>, count: Int): List<AgentModelClient.ConversationMessage> {
+            val start = recentTurnStart(messages, count)
+            if (start == 0) return messages
+            val kept = messages.drop(start)
+            if (base.historyUserMessageId.isBlank()) return kept
+            // Several job notices can follow the last human turn. Keep its ID for the next wake's freshness check.
+            val anchor = messages.subList(0, start).lastOrNull {
+                it.role == "user" && it.messageId == base.historyUserMessageId
+            } ?: return kept
+            val bounded = if (maxOf(anchor.content.length, anchor.contentJson.length) > HISTORICAL_FIELD_CHARS) {
+                anchor.copy(
+                    content = anchor.content.take(HISTORICAL_FIELD_CHARS).trimEnd { it.isHighSurrogate() } +
+                        "\n[Earlier user message shortened in saved continuation]",
+                    contentJson = "",
+                )
+            } else anchor
+            return listOf(bounded) + kept
+        }
+        return base.copy(
+            request = base.request.copy(history = tail(base.request.history, turns - 1)),
+            snapshot = base.snapshot?.let { it.copy(messages = tail(it.messages, turns)) },
+        )
+    }
+
+    private fun recentTurnStart(messages: List<AgentModelClient.ConversationMessage>, turns: Int): Int {
+        if (turns == 0) return messages.size
+        var remaining = turns
+        for (index in messages.indices.reversed()) {
+            val role = messages[index].role
+            if ((role == "user" || role == AgentConversationCodec.JOB_NOTICE_ROLE) && --remaining == 0) return index
+        }
+        return 0
     }
 
     private fun encode(base: Base): JSONObject {
@@ -336,7 +422,8 @@ internal class AgentContinuationBaseStore(
         }
         private const val MAX_BYTES = 4 * 1024 * 1024
         private const val MAX_DECODED_BYTES = 32 * 1024 * 1024
-        private const val MAX_BASES = 8
+        private const val MAX_BASES = 16
+        private const val HISTORICAL_FIELD_CHARS = 8_192
         private const val TTL_MS = 24 * 60 * 60 * 1000L
         fun default(context: Context) = AgentContinuationBaseStore(File(context.filesDir, "agent/continuation-bases"))
         private fun warn(message: String) { runCatching { AndroidAgentLogger.warn(message) } }

@@ -33,5 +33,6 @@ internal object PersonalAssistantSessionRepository {
             dao.resetAssistantConversationMetadata(id)
             dao.touchConversation(id, System.currentTimeMillis())
         }
+        PersonalAssistantUnreadStore.get(context).markRead()
     }
 }

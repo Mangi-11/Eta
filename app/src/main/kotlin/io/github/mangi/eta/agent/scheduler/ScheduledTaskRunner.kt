@@ -1,5 +1,10 @@
 package io.github.mangi.eta.agent.scheduler
 
+import io.github.mangi.eta.agent.proactive.ProactiveMainSessionMerger
+import io.github.mangi.eta.agent.proactive.ProactiveNotificationManager
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.model.ProactiveMessageMeta
+import io.github.mangi.eta.data.model.RoutineMeta
 import io.github.mangi.eta.agent.proactive.ProactiveRunner
 import io.github.mangi.eta.agent.proactive.ProactivePromptBuilder
 import io.github.mangi.eta.agent.proactive.ProactiveScheduleCalculator
@@ -230,7 +235,7 @@ internal object ScheduledTaskRunner {
                 cancelRunningTask(context, task.id)
             }
             if (!fgsAcquired && !allowBoundFallback) {
-                if (assistantRoutine) recordAssistantRun(context, task, runId, startedAt, ProactiveRunStatus.FAILED,
+                if (assistantRoutine) publishAssistantFailure(context, task, runId, startedAt, ProactiveRunStatus.FAILED,
                     context.getString(R.string.scheduled_skip_fgs_denied))
                 recordSkippedAndAdvance(
                     context = context,
@@ -297,7 +302,10 @@ internal object ScheduledTaskRunner {
                     nowMs = finishedAt,
                     context = context,
                 )
-                if (commit != null) {
+                if (assistantRoutine) {
+                    publishAssistantFailure(context, task, runId, startedAt, ProactiveRunStatus.FAILED,
+                        commit?.task?.autoDisabledReason ?: reason, commit?.autoDisabledNow == true)
+                } else if (commit != null) {
                     ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
                         context = context,
                         task = commit.task,
@@ -355,7 +363,6 @@ internal object ScheduledTaskRunner {
         if (baseModelConfig == null) {
             val finishedAt = System.currentTimeMillis()
             val message = context.getString(R.string.scheduled_error_no_model_configured)
-            if (assistantRoutine) recordAssistantRun(context, task, runId, startedAt, ProactiveRunStatus.FAILED, message)
             val failedRun = ScheduledTaskRun(
                 id = runId,
                 taskId = task.id,
@@ -373,7 +380,10 @@ internal object ScheduledTaskRunner {
                 nowMs = finishedAt,
                 context = context,
             )
-            if (commit != null) {
+            if (assistantRoutine) {
+                publishAssistantFailure(context, task, runId, startedAt, ProactiveRunStatus.FAILED,
+                    commit?.task?.autoDisabledReason ?: message, commit?.autoDisabledNow == true)
+            } else if (commit != null) {
                 ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
                     context = context,
                     task = commit.task,
@@ -454,10 +464,14 @@ internal object ScheduledTaskRunner {
                 ProactiveRunStatus.FAILED, ProactiveRunStatus.RUNNING -> ScheduledTaskRunStatus.FAILED
             }
             val finishedAt = System.currentTimeMillis()
-            ScheduledTaskRepository.recordRunFinished(ScheduledTaskRun(
+            val commit = ScheduledTaskRepository.recordRunFinished(ScheduledTaskRun(
                 runId, task.id, triggerSource, scheduledForAt, startedAt, finishedAt, status,
                 result.summary, result.notified, modelLabel = modelLabel,
             ), advanceSchedule, nowMs = finishedAt, context = context)
+            if (status.countsAsFailure) {
+                publishAssistantFailure(context, task, runId, startedAt, result.status,
+                    commit?.task?.autoDisabledReason ?: result.summary, commit?.autoDisabledNow == true, modelLabel)
+            }
             return
         }
 
@@ -582,6 +596,36 @@ internal object ScheduledTaskRunner {
             nowMs = nowMs,
             context = context,
         )
+    }
+
+    private suspend fun publishAssistantFailure(
+        context: Context, task: ScheduledTask, runId: String, startedAt: Long, status: ProactiveRunStatus,
+        reason: String, autoDisabled: Boolean = false, modelLabel: String = "",
+    ) {
+        val now = System.currentTimeMillis()
+        val origin = ProactiveTurnOrigin.ROUTINE
+        val message = context.getString(
+            if (autoDisabled) R.string.assistant_routine_auto_disabled else R.string.assistant_routine_failure,
+            task.name, reason.take(300),
+        )
+        val run = ProactiveRunEntity(runId, origin.wireValue, task.id, task.name, modelLabel,
+            status.wireValue, startedAt = startedAt)
+        val meta = ProactiveMessageMeta(routine = RoutineMeta(task.id, task.name))
+        val event = try {
+            ProactiveMainSessionMerger.append(EtaDatabase.get(context), run, message, meta, now, status)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AndroidAgentLogger.warn("Assistant routine failure alert could not be saved: type=${failure.safeLogType()}")
+            if (task.deliveryMode != ScheduledTaskDeliveryMode.SILENT &&
+                !ProactiveScheduleCalculator.isQuiet(now, RuntimeConfigRepository.proactiveSettings())
+            ) ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(context, task, reason, autoDisabled)
+            return
+        } ?: return
+        withContext(NonCancellable) { ProactiveMainSessionMerger.publish(context, event) }
+        if (task.deliveryMode != ScheduledTaskDeliveryMode.SILENT &&
+            !ProactiveScheduleCalculator.isQuiet(now, RuntimeConfigRepository.proactiveSettings())
+        ) ProactiveNotificationManager.deliver(context, event, origin, task.name, message)
     }
 
     private suspend fun recordAssistantRun(

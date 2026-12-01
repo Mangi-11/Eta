@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.components.pane.AssistantUnreadDot
 import top.yukonga.miuix.kmp.icon.glass.SettingsFill
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -111,6 +112,8 @@ internal fun AgentAppShell(
     onOpenTools: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenPersonalAssistant: () -> Unit = {},
+    personalAssistantUnreadCount: Int = 0,
+    showAssistantUnreadOnTopBar: Boolean = false,
     onOpenScheduledTasks: () -> Unit = {},
     onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
@@ -150,6 +153,7 @@ internal fun AgentAppShell(
                         onOpenBrowser = onOpenBrowser,
                         homeTitle = homeTitle,
                         onOpenPersonalAssistantHub = onOpenPersonalAssistantHub,
+                        showAssistantUnread = showAssistantUnreadOnTopBar,
                         homeCharacter = homeCharacter,
                         homeModelPickerState = homeModelPickerState,
                         isHomeStreaming = isHomeStreaming,
@@ -195,6 +199,7 @@ internal fun AgentAppShell(
                 onOpenTools = onOpenTools,
                 onOpenSkills = onOpenSkills,
                 onOpenPersonalAssistant = onOpenPersonalAssistant,
+                personalAssistantUnreadCount = personalAssistantUnreadCount,
                 onOpenScheduledTasks = onOpenScheduledTasks,
                 onOpenCharacters = onOpenCharacters,
                 onOpenPermissions = onOpenPermissions,
@@ -232,6 +237,7 @@ private fun AgentTopBar(
     onOpenBrowser: () -> Unit,
     homeTitle: String?,
     onOpenPersonalAssistantHub: (() -> Unit)?,
+    showAssistantUnread: Boolean,
     homeCharacter: RoleplayChatUi?,
     homeModelPickerState: AgentModelPickerUiState?,
     isHomeStreaming: Boolean,
@@ -248,6 +254,7 @@ private fun AgentTopBar(
             onOpenTerminal = onOpenTerminal,
             onOpenBrowser = onOpenBrowser,
             onOpenPersonalAssistantHub = onOpenPersonalAssistantHub,
+            showAssistantUnread = showAssistantUnread,
         ) {
             AgentTopBarChatHeader(
                 conversationTitle = homeTitle,
@@ -280,6 +287,7 @@ private fun HomeTopBar(
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenPersonalAssistantHub: (() -> Unit)?,
+    showAssistantUnread: Boolean,
     centerContent: @Composable () -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -327,12 +335,17 @@ private fun HomeTopBar(
                 onClick = onOpenConversationPane,
                 backdrop = buttonBackdrop,
             ) {
-                Icon(
-                    imageVector = MiuixIcons.Glass.Sidebar,
-                    modifier = Modifier.size(28.dp),
-                    tint = MiuixTheme.colorScheme.onSurface,
-                    contentDescription = stringResource(R.string.action_conversation_history),
-                )
+                Box {
+                    Icon(
+                        imageVector = MiuixIcons.Glass.Sidebar,
+                        modifier = Modifier.size(28.dp),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        contentDescription = stringResource(R.string.action_conversation_history),
+                    )
+                    if (showAssistantUnread) AssistantUnreadDot(
+                        ring = MiuixTheme.colorScheme.surface, modifier = Modifier.align(Alignment.TopEnd),
+                    )
+                }
             }
             Box(
                 modifier = Modifier

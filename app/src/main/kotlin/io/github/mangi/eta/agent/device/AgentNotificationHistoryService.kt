@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.device
 
+import io.github.mangi.eta.data.repository.AssistantScheduleRepository
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
@@ -17,16 +18,23 @@ class AgentNotificationHistoryService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         connectedService = this
+        AssistantScheduleRepository.notificationListenerConnected = true
         activeNotifications?.forEach(::record)
     }
 
     override fun onListenerDisconnected() {
-        if (connectedService === this) connectedService = null
+        if (connectedService === this) {
+            connectedService = null
+            AssistantScheduleRepository.notificationListenerConnected = false
+        }
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
-        if (connectedService === this) connectedService = null
+        if (connectedService === this) {
+            connectedService = null
+            AssistantScheduleRepository.notificationListenerConnected = false
+        }
         super.onDestroy()
     }
 

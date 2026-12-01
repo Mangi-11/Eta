@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +18,6 @@ import io.github.mangi.eta.data.model.TaskModelBinding
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
-import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.OptionalModelPickerContent
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -40,22 +42,28 @@ internal fun ProactiveModelRoutingScreen(onBack: () -> Unit) {
             SmallTitle(stringResource(R.string.assistant_models_heartbeat))
             AssistantCard {
                 TaskModelBindingPreferences(settings.heartbeatCheckModel, { binding -> update { it.copy(heartbeatCheckModel = binding) } })
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    AssistantMetadata(stringResource(R.string.assistant_models_heartbeat_hint))
+                }
             }
-            FooterHint(text = stringResource(R.string.assistant_models_heartbeat_hint))
         }
         item(key = "feed") {
             SmallTitle(stringResource(R.string.assistant_models_feed))
             AssistantCard {
                 TaskModelBindingPreferences(settings.feedDigestModel, { binding -> update { it.copy(feedDigestModel = binding) } })
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    AssistantMetadata(stringResource(R.string.assistant_models_feed_hint))
+                }
             }
-            FooterHint(text = stringResource(R.string.assistant_models_feed_hint))
         }
         item(key = "routine") {
             SmallTitle(stringResource(R.string.assistant_models_routine))
             AssistantCard {
                 TaskModelBindingPreferences(settings.routineDefaultModel, { binding -> update { it.copy(routineDefaultModel = binding) } })
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    AssistantMetadata(stringResource(R.string.assistant_models_routine_hint))
+                }
             }
-            FooterHint(text = stringResource(R.string.assistant_models_routine_hint))
         }
     }
 }

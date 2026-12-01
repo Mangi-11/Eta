@@ -20,11 +20,38 @@ internal object ProactiveFenceParser {
     private val feedTypes = setOf("brief", "reminder", "idea", "goal", "memory", "note")
     private const val MAX_BLOCK_CHARS = 16_000
 
+    private val heartbeatAck = Regex("""(?i)(?<![\p{L}\p{N}_])HEARTBEAT_OK(?![\p{L}\p{N}_])""")
+    private val quietPrefix = Regex("""^(?:>\s*)*(?:([*_`]+)\[quiet\]\1|\[quiet\])""", RegexOption.IGNORE_CASE)
+
     fun splitQuiet(text: String): Pair<Boolean, String> {
         val trimmed = text.trimStart()
-        return if (trimmed.startsWith("[quiet]", ignoreCase = true)) {
-            true to trimmed.drop(7).trimStart { it.isWhitespace() || it in ":,-—" }
-        } else false to text
+        val normalized = trimmed.trim(::isDecoration)
+        if (normalized.equals("quiet", ignoreCase = true) &&
+            trimmed.contains("[quiet]", ignoreCase = true)
+        ) return true to ""
+        quietPrefix.find(trimmed)?.let { ack ->
+            return true to trimmed.substring(ack.range.last + 1).trimStart { it.isWhitespace() || it in ":,-—" }
+        }
+        val candidate = trimmed.trimEnd()
+        val ack = heartbeatAck.find(candidate) ?: return false to text
+        val prefix = candidate.substring(0, ack.range.first)
+        val suffix = candidate.substring(ack.range.last + 1)
+        val prefixIsDecoration = prefix.all(::isDecoration)
+        val suffixIsDecoration = suffix.all(::isDecoration)
+        return when {
+            prefixIsDecoration && suffixIsDecoration -> true to ""
+            prefixIsDecoration -> false to suffix.trimStart { it.isWhitespace() || it in ":,-—" }
+            suffixIsDecoration -> false to prefix.trimEnd()
+            else -> false to text
+        }
+    }
+
+    private fun isDecoration(char: Char): Boolean = char.isWhitespace() || char in "<>`" || when (char.category) {
+        CharCategory.CONNECTOR_PUNCTUATION, CharCategory.DASH_PUNCTUATION,
+        CharCategory.START_PUNCTUATION, CharCategory.END_PUNCTUATION,
+        CharCategory.INITIAL_QUOTE_PUNCTUATION, CharCategory.FINAL_QUOTE_PUNCTUATION,
+        CharCategory.OTHER_PUNCTUATION -> true
+        else -> false
     }
 
     fun stripFences(text: String): String = scan(text) { _, _ -> }

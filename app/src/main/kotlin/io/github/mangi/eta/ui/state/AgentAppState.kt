@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.data.repository.PersonalAssistantUnreadStore
 import io.github.mangi.eta.data.model.TaskModelBinding
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.data.db.EtaDatabase
@@ -206,6 +207,11 @@ internal class AgentAppState(
         }
 
     private var assistantDeliveryPending = false
+    private val assistantUnread = PersonalAssistantUnreadStore.get(appContext)
+    val personalAssistantUnreadCount = assistantUnread.unreadCount
+
+    fun setPersonalAssistantViewing(owner: Any, visible: Boolean) = assistantUnread.setViewing(owner, visible)
+
     val pendingToolApproval get() = RuntimeToolApprovals.get(appContext).pending
     val queuedToolApprovals get() = RuntimeToolApprovals.get(appContext).queuedCount
     val approvalGrants get() = RuntimeToolApprovals.get(appContext).grants.alwaysGrants
@@ -1227,6 +1233,7 @@ internal class AgentAppState(
     fun openPersonalAssistant() {
         scope.launch {
             val id = PersonalAssistantSessionRepository.ensure(appContext)
+            assistantUnread.markRead()
             if (conversationsById[id] == null) {
                 conversationsById = conversationsById + (id to emptyChatState(defaultReasoningEffort()).copy(isConversationLoaded = false))
             }
@@ -2239,7 +2246,7 @@ internal class AgentAppState(
         val userHistoryMessage = AgentModelClient.buildUserHistoryMessage(
             text = boundary.userMessage.content,
             images = images.toHistoryImages(),
-        )
+        ).copy(messageId = boundary.userMessage.id)
         if (boundary.contextWasCompacted) showCompactedRevisionNotice()
         launchConversationRun(
             conversationId = conversationId,
@@ -2427,7 +2434,10 @@ internal class AgentAppState(
                         handoff = AgentRuntimeWire.EntryHandoff(
                             id = runId,
                             source = AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE,
-                            payload = conversationId,
+                            payload = userHistoryMessage?.messageId
+                                ?.takeIf { it.isNotBlank() && it != "user-$runId" }
+                                ?.let { AgentUiHandoffPayload(conversationId, promptMessageId = it).toJson() }
+                                ?: conversationId,
                         ),
                     ),
                     onEvent = { event -> enqueueRunEvent(runId, event) },

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
 import io.github.mangi.eta.agent.proactive.ProactiveFenceParser
+import io.github.mangi.eta.agent.proactive.ProactiveRunner
 import io.github.mangi.eta.agent.proactive.ProactiveTurnPostProcessor
 import io.github.mangi.eta.data.model.PersonalAssistantSession
 import io.github.mangi.eta.data.model.ProactiveTurnOrigin
@@ -435,7 +436,11 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 eventSink = { event -> sendEventTo(replyTo, event) },
                 resultSink = { result -> sendResultTo(replyTo, result) },
                 beforeTerminalPublish = {
-                    runs.finish(request.runId, session)?.releaseIncoming()
+                    val finished = runs.finish(request.runId, session)
+                    finished?.releaseIncoming()
+                    if (finished?.conversationId == PersonalAssistantSession.CONVERSATION_ID) {
+                        ProactiveRunner.requestScheduleReconciliation(applicationContext)
+                    }
                     AgentExecutionService.release("run:${request.runId}")
                     mainHandler.post {
                         if (!destroyed) {
@@ -1362,6 +1367,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 publicationEvents.tryEmit(RunPublication(id, request.runId, started))
             }
         }
+
+        internal fun hasActiveConversationRun(conversationId: String): Boolean =
+            activeInstance?.runs?.all()?.any { it.conversationId == conversationId && !it.session.isTerminal } == true
 
         internal fun deliverToActiveRun(conversationId: String, notice: String, jobId: String): Boolean =
             activeInstance?.deliverJobNotice(conversationId, notice, jobId) ?: false

@@ -107,7 +107,6 @@
     <string name="scheduled_effort_model_default">Model default</string>
     <string name="scheduled_editor_section_capabilities">Per-task capabilities</string>
     <string name="scheduled_editor_section_session_policy">Session &amp; safeguards</string>
-    <string name="scheduled_editor_session_mode">Result destination</string>
     <string name="scheduled_editor_misfire_policy">When missed</string>
     <string name="scheduled_editor_quiet_hours_title">Quiet hours (23:00 – 07:30)</string>
     <string name="scheduled_editor_quiet_hours_summary">Recurring triggers falling within quiet hours are skipped automatically</string>
@@ -124,8 +123,6 @@
     <string name="scheduled_delivery_option_on_change">Notify only when changes are found</string>
     <string name="scheduled_delivery_option_silent">Archive silently without notifications</string>
 
-    <string name="scheduled_session_option_isolated">Isolated archive each run (keep main chat clean)</string>
-    <string name="scheduled_session_option_dedicated">Dedicated channel (append chronologically)</string>
 
     <string name="scheduled_misfire_option_catchup">Catch up once within 3 hours</string>
     <string name="scheduled_misfire_option_skip">Skip if missed</string>

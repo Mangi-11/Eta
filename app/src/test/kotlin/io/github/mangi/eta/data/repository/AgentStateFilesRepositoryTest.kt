@@ -32,6 +32,7 @@ class AgentStateFilesRepositoryTest {
         val heartbeat = store.read(AgentStateFile.HEARTBEAT)
         assertTrue(heartbeat.content.contains("安静时段"))
         assertTrue(heartbeat.content.contains("[quiet]"))
+        assertTrue(heartbeat.content.contains("HEARTBEAT_OK"))
         val edited = "# HEARTBEAT\n只在有异常时报告。"
         val written = store.write(AgentStateFile.HEARTBEAT, heartbeat.revision, edited) as AgentStateWriteResult.Success
         assertEquals(edited, File(root, "assistant/HEARTBEAT.md").readText())

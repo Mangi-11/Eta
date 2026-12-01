@@ -8,12 +8,13 @@ internal data class AgentUiHandoffPayload(
     val promptSupplement: Supplement? = null,
     val supplements: List<Supplement> = emptyList(),
     val origin: String = ORIGIN_USER,
+    val promptMessageId: String = "",
 ) {
     val lastSupplementIndex: Int
         get() = (listOfNotNull(promptSupplement?.index) + supplements.map { it.index }).maxOrNull() ?: 0
 
     fun promptMessageId(runId: String): String =
-        promptSupplement?.let { "user-$runId-supplement-${it.index}" } ?: "user-$runId"
+        promptSupplement?.let { "user-$runId-supplement-${it.index}" } ?: promptMessageId.ifBlank { "user-$runId" }
 
     data class Supplement(
         val index: Int,
@@ -31,6 +32,7 @@ internal data class AgentUiHandoffPayload(
             .put("origin", origin)
             .also { json ->
                 promptSupplement?.let { json.put("promptSupplement", it.toJson()) }
+                if (promptMessageId.isNotBlank()) json.put("promptMessageId", promptMessageId)
             }
             .put(
                 "supplements",
@@ -64,6 +66,7 @@ internal data class AgentUiHandoffPayload(
                 AgentUiHandoffPayload(
                     conversationId = json.optString("conversationId"),
                     origin = json.optString("origin", ORIGIN_USER).ifBlank { ORIGIN_USER },
+                    promptMessageId = (json.opt("promptMessageId") as? String).orEmpty(),
                     promptSupplement = json.optJSONObject("promptSupplement")
                         ?.toSupplement(defaultIndex = 1),
                     supplements = (0 until supplementsJson.length()).mapNotNull { index ->

@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.proactive
 
+import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.runtime.AgentRuntimeService
+import io.github.mangi.eta.data.model.PersonalAssistantSession
 import io.github.mangi.eta.data.model.ProactiveMessageMeta
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +29,7 @@ import io.github.mangi.eta.data.repository.ProactiveRunRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -50,7 +54,10 @@ internal object ProactiveRunner {
     private val active = ConcurrentHashMap<String, Execution>()
     private val activeCount = MutableStateFlow(0)
 
-    private fun reserve(key: String, execution: Execution): Boolean = synchronized(active) {
+    private fun reserve(key: String, execution: Execution, requireIdle: Boolean = false): Boolean = synchronized(active) {
+        if (requireIdle && (active.isNotEmpty() ||
+                AgentRuntimeService.hasActiveConversationRun(PersonalAssistantSession.CONVERSATION_ID))
+        ) return@synchronized false
         if (!hasCapacity() || active.putIfAbsent(key, execution) != null) return@synchronized false
         activeCount.value = active.size
         true
@@ -61,6 +68,10 @@ internal object ProactiveRunner {
             if (!active.remove(key, execution)) return
             activeCount.value = active.size
         }
+        requestScheduleReconciliation(context)
+    }
+
+    internal fun requestScheduleReconciliation(context: Context) {
         val app = context.applicationContext
         scope.launch {
             runCatching { ProactiveAlarmScheduler.reconcile(app) }
@@ -82,6 +93,13 @@ internal object ProactiveRunner {
 
     suspend fun runFeedNow(context: Context): String? = launch(context, ProactiveTurnOrigin.FEED, "feed", FEED_LABEL)
 
+    suspend fun runHeartbeatNow(context: Context): String? =
+        launch(context, ProactiveTurnOrigin.HEARTBEAT, "heartbeat", context.getString(R.string.assistant_heartbeat_title))
+
+    internal suspend fun scheduledHeartbeat(context: Context, due: Long): String? =
+        launch(context, ProactiveTurnOrigin.HEARTBEAT, "heartbeat",
+            context.getString(R.string.assistant_heartbeat_title), scheduledAt = due)
+
     suspend fun checkGoalNow(context: Context, goalId: String): String? {
         val goal = ProactiveGoalRepository.get(goalId, context)?.takeIf { it.enabled && ProactiveGoalStatus.schedules(it.status) } ?: return null
         return launch(context, ProactiveTurnOrigin.GOAL_CHECK, goal.id, goal.title, goal)
@@ -92,6 +110,8 @@ internal object ProactiveRunner {
 
     internal suspend fun scheduledGoal(context: Context, goal: ProactiveGoalEntity): String? =
         launch(context, ProactiveTurnOrigin.GOAL_CHECK, goal.id, goal.title, goal, goal.nextCheckAt)
+
+    internal fun hasActiveChecks() = active.isNotEmpty()
 
     internal fun hasCapacity() = active.size < MAX_ACTIVE_CHECKS
 
@@ -112,16 +132,19 @@ internal object ProactiveRunner {
         val settings = RuntimeConfigRepository.proactiveSettings()
         if (!settings.enabled || origin == ProactiveTurnOrigin.FEED && scheduledAt != null && !settings.feedEnabled) return null
         val key = "${origin.wireValue}:$sourceId"
-        val runId = if (origin == ProactiveTurnOrigin.FEED && scheduledAt != null) "feed-alarm-$scheduledAt"
-            else "${origin.wireValue}-${UUID.randomUUID()}"
+        val periodicHeartbeat = origin == ProactiveTurnOrigin.HEARTBEAT && scheduledAt != null
+        if (periodicHeartbeat && !settings.periodicHeartbeatEnabled) return null
+        val runId = if (scheduledAt != null && (origin == ProactiveTurnOrigin.FEED || periodicHeartbeat)) {
+            "${origin.wireValue}-alarm-$scheduledAt"
+        } else "${origin.wireValue}-${UUID.randomUUID()}"
         val run = ProactiveRunEntity(runId, origin.wireValue, sourceId, label,
             status = ProactiveRunStatus.RUNNING.wireValue, startedAt = System.currentTimeMillis())
         val lease = "proactive:$runId"
         if (ProactiveRunRepository.get(runId, app) != null) return null
-        var leased = false
+        val leased = AtomicBoolean(false)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (!leased) {
+                if (!leased.get()) {
                     finish(app, run, origin, settings, ProactiveRunStatus.FAILED, "系统未允许启动后台执行服务")
                     return@launch
                 }
@@ -166,16 +189,17 @@ internal object ProactiveRunner {
             }
         }
         val execution = Execution(runId, job)
-        val reserved = reserve(key, execution)
+        val reserved = reserve(key, execution, requireIdle = periodicHeartbeat && settings.heartbeatSkipWhenBusy)
         if (!reserved) {
             job.cancel()
             return null
         }
-        leased = AgentExecutionService.acquire(app, lease) { execution.job.cancel() }
-        val wakeLock = if (leased) acquireWakeLock(app) else null
+        val leaseAcquired = AgentExecutionService.acquire(app, lease) { execution.job.cancel() }
+        leased.set(leaseAcquired)
+        val wakeLock = if (leaseAcquired) acquireWakeLock(app) else null
         job.invokeOnCompletion {
             release(app, key, execution)
-            if (leased) AgentExecutionService.release(lease)
+            if (leaseAcquired) AgentExecutionService.release(lease)
             runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
         }
         job.start()
@@ -222,9 +246,9 @@ internal object ProactiveRunner {
                 io.github.mangi.eta.agent.scheduler.ScheduledTaskRunReportRegistry.consume(run.id) else null
             val noChange = report?.outcome ==
                 io.github.mangi.eta.agent.scheduler.ScheduledTaskReportedOutcome.Outcome.NO_CHANGE
-            val (quiet, unmarked) = ProactiveFenceParser.splitQuiet(response.content)
-            val responseText = ProactiveFenceParser.stripFences(unmarked)
-            val text = if (responseText.isBlank() && report != null) report.summary.take(1200) else responseText
+            val (quiet, responseText) = ProactiveFenceParser.splitQuiet(ProactiveFenceParser.stripFences(response.content))
+            val heartbeat = origin == ProactiveTurnOrigin.HEARTBEAT
+            val text = if (responseText.isBlank() && report != null && !noChange && (!allowQuiet || !quiet)) report.summary.take(1200) else responseText
             val now = System.currentTimeMillis()
             val database = EtaDatabase.get(context)
             val liveSettings = RuntimeConfigRepository.proactiveSettings()
@@ -240,7 +264,8 @@ internal object ProactiveRunner {
                 val meta = if (origin == ProactiveTurnOrigin.ROUTINE) cards.copy(routine =
                     RoutineMeta(checkNotNull(run.sourceId), run.label)) else cards
                 advanceGoal(context, origin, run.sourceId, now, liveSettings, ProactiveRunStatus.DELIVERED)
-                if (shouldSuppressDelivery(text, meta, quiet || noChange, allowQuiet, silent)) {
+                val suppressAck = quiet && (!heartbeat || text.isBlank() && meta.feed.isEmpty())
+                if (shouldSuppressDelivery(text, meta, suppressAck || noChange, allowQuiet, silent)) {
                     ProactiveRunRepository.save(run.copy(status = ProactiveRunStatus.QUIET.wireValue,
                         summary = ProactiveMainSessionMerger.summary(text, cards).take(300), finishedAt = now), context)
                     null
@@ -254,7 +279,7 @@ internal object ProactiveRunner {
                     else ProactiveRunStatus.QUIET
                 return Result(status, committed?.summary.orEmpty())
             }
-            ProactiveMainSessionMerger.publish(event)
+            withContext(NonCancellable) { ProactiveMainSessionMerger.publish(context, event) }
             val summary = ProactiveRunRepository.get(run.id, context)?.summary.orEmpty()
             val notified = !ProactiveScheduleCalculator.isQuiet(now, liveSettings) &&
                 ProactiveNotificationManager.deliver(context, event, origin, run.label, summary)

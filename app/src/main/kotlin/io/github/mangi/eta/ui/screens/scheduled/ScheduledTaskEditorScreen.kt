@@ -584,6 +584,13 @@ internal fun ScheduledTaskEditorScreen(
                     .padding(bottom = 12.dp),
             ) {
                 GlassDropdownPreference(
+                    title = stringResource(R.string.scheduled_editor_session_mode),
+                    items = sessionOptions.map { it.second },
+                    selectedIndex = sessionOptions.indexOfFirst { it.first == sessionMode }.coerceAtLeast(0),
+                    onSelectedIndexChange = { idx -> sessionMode = sessionOptions[idx].first },
+                    backdrop = currentGlassOverlayBackdrop(),
+                )
+                GlassDropdownPreference(
                     title = stringResource(R.string.scheduled_editor_result_notification),
                     items = deliveryOptions.map { it.second },
                     selectedIndex = deliveryOptions.indexOfFirst { it.first == deliveryMode }.coerceAtLeast(0),
@@ -709,13 +716,6 @@ internal fun ScheduledTaskEditorScreen(
                         .padding(horizontal = 12.dp)
                         .padding(bottom = 12.dp),
                 ) {
-                    GlassDropdownPreference(
-                        title = stringResource(R.string.scheduled_editor_session_mode),
-                        items = sessionOptions.map { it.second },
-                        selectedIndex = sessionOptions.indexOfFirst { it.first == sessionMode }.coerceAtLeast(0),
-                        onSelectedIndexChange = { idx -> sessionMode = sessionOptions[idx].first },
-                        backdrop = currentGlassOverlayBackdrop(),
-                    )
                     GlassDropdownPreference(
                         title = stringResource(R.string.scheduled_editor_misfire_policy),
                         items = misfireOptions.map { it.second },

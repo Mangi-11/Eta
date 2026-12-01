@@ -18,8 +18,18 @@ internal object ScheduledTaskToolCatalog {
     val manageNames = setOf(TOOL_MANAGE)
     val selfRunNames = setOf(TOOL_UPDATE_MEMO, TOOL_REPORT)
 
-    fun appendManageTool(tools: JSONArray) {
-        tools.put(manageToolSchema())
+    fun appendManageTool(tools: JSONArray, readOnly: Boolean = false) {
+        if (!readOnly) {
+            tools.put(manageToolSchema())
+            return
+        }
+        tools.put(AgentToolSchema.function(
+            name = TOOL_MANAGE,
+            description = "列出本机定时任务、结果去向、下一次运行和最近运行状态。",
+            parameters = JSONObject().put("type", "object").put("required", JSONArray(listOf("action")))
+                .put("properties", JSONObject().put("action", JSONObject().put("type", "string")
+                    .put("enum", JSONArray(listOf("list"))))),
+        ))
     }
 
     fun appendSelfRunTools(tools: JSONArray) {

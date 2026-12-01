@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.app
 
+import io.github.mangi.eta.ui.MainActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.onStart
 import io.github.mangi.eta.agent.approval.ApprovalDecision
@@ -354,6 +355,22 @@ fun AgentAppRoot(
 
     val personalAssistantSelected =
         agentState.conversationPaneState.selectedConversationId == PersonalAssistantSession.CONVERSATION_ID
+    val personalAssistantUnreadCount by agentState.personalAssistantUnreadCount.collectAsStateWithLifecycle()
+    val viewingAssistant = personalAssistantSelected && backStack.lastOrNull() == AppRoute.Home && !conversationPaneOpen
+    val assistantViewOwner = remember { Any() }
+    DisposableEffect(lifecycleOwner, assistantViewOwner, viewingAssistant) {
+        fun updateViewing() {
+            agentState.setPersonalAssistantViewing(assistantViewOwner, viewingAssistant &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && MainActivity.isInForeground)
+        }
+        val observer = LifecycleEventObserver { _, _ -> updateViewing() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        updateViewing()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            agentState.setPersonalAssistantViewing(assistantViewOwner, false)
+        }
+    }
     var assistantName by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(personalAssistantSelected) {
         if (personalAssistantSelected) {
@@ -438,6 +455,8 @@ fun AgentAppRoot(
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenPersonalAssistant = ::openPersonalAssistantChat,
+            personalAssistantUnreadCount = personalAssistantUnreadCount,
+            showAssistantUnreadOnTopBar = !personalAssistantSelected && personalAssistantUnreadCount > 0,
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
             onOpenCharacters = { pushRoute(AppRoute.Characters) },
             onOpenPermissions = { pushRoute(AppRoute.Permissions) },
@@ -982,7 +1001,7 @@ fun AgentAppRoot(
                     entry<AppRoute.PersonalAssistantHub>(swipeDismiss = activeSwipeDismiss) {
                         PersonalAssistantHubScreen(onNavigate = { pushRoute(it) }, onOpenChat = ::openPersonalAssistantChat,
                             onClearChat = agentState::clearPersonalAssistant, onBack = ::popRoute,
-                            requestNotifications = requestExecutionNotifications)
+                            requestNotifications = requestExecutionNotifications, approvalGrantCount = approvalGrants.size)
                     }
                     entry<AppRoute.AssistantStateFiles>(swipeDismiss = activeSwipeDismiss) {
                         AssistantStateFilesScreen(onNavigate = { pushRoute(it) }, onBack = ::popRoute)

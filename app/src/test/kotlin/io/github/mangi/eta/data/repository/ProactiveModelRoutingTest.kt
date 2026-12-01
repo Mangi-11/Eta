@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.repository
 
+import org.junit.Assert.assertTrue
 import kotlinx.serialization.encodeToString
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
@@ -30,6 +31,7 @@ class ProactiveModelRoutingTest {
         assertEquals(settings, restored)
         assertEquals("chat", restored.bindingFor(ProactiveTurnOrigin.HUMAN).modelId)
         assertEquals("cheap", restored.bindingFor(ProactiveTurnOrigin.GOAL_CHECK).modelId)
+        assertEquals("cheap", restored.bindingFor(ProactiveTurnOrigin.HEARTBEAT).modelId)
         assertEquals("digest", restored.bindingFor(ProactiveTurnOrigin.FEED).modelId)
         assertEquals("routine", restored.bindingFor(ProactiveTurnOrigin.ROUTINE).modelId)
         assertNull(restored.bindingFor(ProactiveTurnOrigin.BACKGROUND_JOB).modelId)
@@ -52,6 +54,20 @@ class ProactiveModelRoutingTest {
             null, null, enabled::get) { primary }
         assertEquals(primary, fallback)
         assertNull(RuntimeConfigRepository.resolveProactiveModel(TaskModelBinding(), null, null, enabled::get) { null })
+    }
+
+    @Test
+    fun heartbeatDefaultsAndRoutesToItsBoundModelWithPrimaryFallback() = runBlocking {
+        val legacy = Json.decodeFromString<ProactiveSettings>("{}")
+        assertTrue(legacy.periodicHeartbeatEnabled)
+        assertEquals(30, legacy.heartbeatIntervalMinutes)
+        assertTrue(legacy.heartbeatSkipWhenBusy)
+        val heartbeat = ProactiveTurnOrigin.HEARTBEAT
+        for ((id, expected) in listOf("cheap" to cheap, "disabled" to primary, null to primary)) {
+            val binding = legacy.copy(heartbeatCheckModel = TaskModelBinding(id)).bindingFor(heartbeat)
+            assertEquals(expected, RuntimeConfigRepository.resolveProactiveModel(binding,
+                null, null, enabled::get) { primary })
+        }
     }
 
     private fun model(name: String) = AgentModelClient.ModelConfig(

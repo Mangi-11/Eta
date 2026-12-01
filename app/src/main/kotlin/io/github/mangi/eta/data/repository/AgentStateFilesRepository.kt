@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.repository
 
+import io.github.mangi.eta.data.model.ProactiveRunStatus
 import io.github.mangi.eta.R
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -194,7 +195,7 @@ internal class AgentStateFilesStore(
                 # HEARTBEAT · 助理唤醒规则
 
                 ## 何时醒来
-                按目标检查、每日简报和例程各自的设定唤醒。遵守本地安静时段，自动检查推迟到安静时段结束后。
+                心跳默认每 30 分钟主动巡检，可在助理设置调整周期或立即执行。目标检查、每日简报和例程也按各自的设定运行。遵守本地安静时段及忙碌时跳过规则。
 
                 ## 醒来检查什么
                 - 长期目标是否有可核实的新进展、阻碍或截止日期。
@@ -203,7 +204,7 @@ internal class AgentStateFilesStore(
                 - 查看相关的关键通知与即将到来的日程，避免重复提醒。
 
                 ## 什么值得打扰
-                有实质变化、明显的时间压力，或需要用户决策时才报告。没有新变化时正文严格输出 [quiet]，保持静默。
+                有实质变化、明显的时间压力，或需要用户决策时才报告。已汇报的事项只在有新证据时再次提醒。没有新变化时正文只输出 HEARTBEAT_OK 或 [quiet]，保持静默。
             """.trimIndent() + "\n"
             AgentStateFile.USER, AgentStateFile.MEMORY -> ""
         }
@@ -232,14 +233,44 @@ internal object AgentStateFilesRepository {
         store.reset(file, revision).also { if (it is AgentStateWriteResult.Success) changes.tryEmit(file) }
 
     /** 单独生成实时快照，保留用户编辑的唤醒规则。 */
-    suspend fun renderLiveScheduleOverview(context: Context): String {
+    suspend fun renderLiveScheduleOverview(
+        context: Context, health: AssistantScheduleHealth = AssistantScheduleRepository.snapshot(context),
+    ): String {
         val settings = RuntimeConfigRepository.proactiveSettings()
         val goals = ProactiveGoalRepository.active(context)
         val routines = ScheduledTaskRepository.allTasks(context).filter { it.enabled }
         fun display(at: Long?) = at?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toString() }
             ?: context.getString(R.string.assistant_schedule_not_scheduled)
+        fun state(enabled: Boolean) = context.getString(if (enabled) R.string.assistant_schedule_available else R.string.assistant_routine_disabled)
+        fun clock(hour: Int, minute: Int) = "%02d:%02d".format(Locale.ROOT, hour, minute)
         return buildString {
             appendLine("# ${context.getString(R.string.assistant_schedule_overview)}")
+            appendLine("## ${context.getString(R.string.assistant_heartbeat_title)}")
+            if (settings.periodicHeartbeatEnabled) {
+                val heartbeatStatus = health.lastHeartbeatStatus?.let { status ->
+                    context.getString(when (status) {
+                        ProactiveRunStatus.RUNNING -> R.string.assistant_run_running
+                        ProactiveRunStatus.DELIVERED -> R.string.assistant_run_delivered
+                        ProactiveRunStatus.QUIET -> R.string.assistant_run_quiet
+                        ProactiveRunStatus.FAILED -> R.string.assistant_run_failed
+                        ProactiveRunStatus.CANCELLED -> R.string.assistant_run_cancelled
+                        ProactiveRunStatus.TIMEOUT -> R.string.assistant_run_timeout
+                    })
+                } ?: context.getString(R.string.assistant_schedule_not_scheduled)
+                appendLine(context.getString(R.string.assistant_heartbeat_interval_summary,
+                    state(true), settings.effectiveHeartbeatIntervalMinutes))
+                appendLine(context.getString(R.string.assistant_heartbeat_next, display(health.nextHeartbeatAt)))
+                appendLine(context.getString(R.string.assistant_heartbeat_last, display(health.lastHeartbeatAt), heartbeatStatus))
+            } else {
+                appendLine(state(false))
+            }
+            appendLine(if (settings.quietHoursEnabled) context.getString(R.string.assistant_quiet_summary,
+                clock(settings.quietStartHour, settings.quietStartMinute), clock(settings.quietEndHour, settings.quietEndMinute))
+            else "${context.getString(R.string.assistant_quiet_hours)} · ${state(false)}")
+            appendLine(context.getString(R.string.assistant_schedule_health, state(health.exactAlarmsAllowed),
+                state(health.notificationsAllowed), state(health.notificationListenerGranted), state(health.notificationListenerConnected)))
+            appendLine(context.getString(R.string.assistant_schedule_next_checks,
+                display(health.nextFeedAt), display(health.nextGoalCheckAt)))
             if (!settings.enabled) appendLine(context.getString(R.string.assistant_disabled))
             appendLine("## ${context.getString(R.string.assistant_schedule_goals, goals.size)}")
             goals.take(20).forEach { appendLine("- ${it.title.replace('\n', ' ').take(120)} · ${it.progress}% · ${display(it.nextCheckAt)}") }

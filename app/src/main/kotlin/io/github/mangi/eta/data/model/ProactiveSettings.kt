@@ -34,12 +34,19 @@ internal data class ProactiveSettings(
     val heartbeatCheckModel: TaskModelBinding = TaskModelBinding(),
     val feedDigestModel: TaskModelBinding = TaskModelBinding(),
     val routineDefaultModel: TaskModelBinding = TaskModelBinding(),
+    val heartbeatEnabled: Boolean = true,
+    val heartbeatIntervalMinutes: Int = 30,
+    val heartbeatSkipWhenBusy: Boolean = true,
 ) {
+    val periodicHeartbeatEnabled get() = enabled && heartbeatEnabled && heartbeatIntervalMinutes > 0
+    val effectiveHeartbeatIntervalMinutes get() = if (heartbeatIntervalMinutes > 0)
+        heartbeatIntervalMinutes.coerceIn(5, 1440) else 0
+
     fun bindingFor(origin: ProactiveTurnOrigin): TaskModelBinding = when (origin) {
         ProactiveTurnOrigin.HUMAN -> assistantChatModel
         ProactiveTurnOrigin.BACKGROUND_JOB -> TaskModelBinding()
         ProactiveTurnOrigin.ROUTINE -> routineDefaultModel
         ProactiveTurnOrigin.FEED -> feedDigestModel
-        ProactiveTurnOrigin.GOAL_CHECK -> heartbeatCheckModel
+        ProactiveTurnOrigin.GOAL_CHECK, ProactiveTurnOrigin.HEARTBEAT -> heartbeatCheckModel
     }
 }

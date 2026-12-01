@@ -107,7 +107,6 @@
     <string name="scheduled_effort_model_default">模型默认</string>
     <string name="scheduled_editor_section_capabilities">单任务能力边界</string>
     <string name="scheduled_editor_section_session_policy">会话与保护策略</string>
-    <string name="scheduled_editor_session_mode">结果归属</string>
     <string name="scheduled_editor_misfire_policy">错过触发时</string>
     <string name="scheduled_editor_quiet_hours_title">夜间免打扰（23:00 – 07:30）</string>
     <string name="scheduled_editor_quiet_hours_summary">命中免打扰时段的周期触发将被自动跳过</string>
@@ -124,8 +123,6 @@
     <string name="scheduled_delivery_option_on_change">仅发现变化时通知</string>
     <string name="scheduled_delivery_option_silent">静默归档不通知</string>
 
-    <string name="scheduled_session_option_isolated">每次独立归档（主聊天保持干净）</string>
-    <string name="scheduled_session_option_dedicated">固定专属频道（按时间续写）</string>
 
     <string name="scheduled_misfire_option_catchup">3 小时内最多补跑最近 1 次</string>
     <string name="scheduled_misfire_option_skip">错过即跳过</string>

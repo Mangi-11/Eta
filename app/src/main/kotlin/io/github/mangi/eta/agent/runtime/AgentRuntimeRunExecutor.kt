@@ -266,7 +266,9 @@ internal class AgentRuntimeRunExecutor(
             val toolLoadingMode = conversationId?.let { Prefs.resolveToolLoadingMode(it, frozenToolMode) }
                 ?: Prefs.toolLoadingMode()
             val mcpDeferred = Prefs.mcpToolExposureDeferred()
-            val unattendedCheck = origin == ProactiveTurnOrigin.FEED || origin == ProactiveTurnOrigin.GOAL_CHECK
+            val heartbeat = origin == ProactiveTurnOrigin.HEARTBEAT
+            val unattendedCheck = heartbeat || origin == ProactiveTurnOrigin.FEED || origin == ProactiveTurnOrigin.GOAL_CHECK
+            val allowStateWrites = roleplayContext == null && (!unattendedCheck || heartbeat)
             val recipesEnabled = !unattendedCheck && recipesEnabledForRun(scheduledRunContext, roleplay = roleplayContext != null)
             val assistantState = if (roleplayContext != null) AssistantStatePrompt() else runCatching {
                 AgentStateFilesRepository.prompt(independentAssistantState)
@@ -336,6 +338,7 @@ internal class AgentRuntimeRunExecutor(
                 recipeGroupsDeferred = toolLoadingMode != Prefs.Keys.TOOL_LOADING_MODE_OFF,
                 recipeToolsEnabled = { recipesEnabled && Prefs.isEnabled(Prefs.Keys.AGENT_SELF_AUTHOR_TOOLS) },
                 memoryWritable = roleplayContext == null && !unattendedCheck,
+                assistantStateWritable = allowStateWrites,
                 soulWriteApproved = soulWriteIds::contains,
                 approveRecipeStep = { name, assessment ->
                     approvalFailure(evaluateApproval(name, assessment, runController))
@@ -473,8 +476,9 @@ internal class AgentRuntimeRunExecutor(
             val scheduledToolExecutor = ScheduledTaskToolExecutor(
                 context = appContext,
                 activeRunContext = scheduledRunContext,
+                manageReadOnly = heartbeat,
             )
-            val imageGenEnabled = runBlocking {
+            val imageGenEnabled = !heartbeat && runBlocking {
                 runCatching { ImageGenSettingsRepository.settings().enabled }.getOrDefault(false)
             } && Prefs.isToolEnabled(ImageGenToolCatalog.TOOL_NAME) &&
                 request.operation == AgentRuntimeWire.OP_CHAT
@@ -496,6 +500,7 @@ internal class AgentRuntimeRunExecutor(
                 includeCharacterMemoryTools = characterMemoryTools != null && memoryEnabled,
                 includeScheduledManageTool = scheduledRunContext == null &&
                     supportsHistoryTool(request.operation),
+                scheduledManageReadOnly = heartbeat,
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
             )
@@ -616,7 +621,7 @@ internal class AgentRuntimeRunExecutor(
                     AgentPromptBuilder.approvalPolicy).joinToString("\n\n"),
                 assistantState = assistantState,
                 assistantTurnGuidance = proactiveGuidance,
-                stateToolAccess = if (roleplayContext == null && !unattendedCheck) AssistantStateToolAccess.WRITE
+                stateToolAccess = if (allowStateWrites) AssistantStateToolAccess.WRITE
                     else AssistantStateToolAccess.READ,
                 mcpProjection = mcpSnapshot,
                 mcpDeferred = mcpDeferred,
@@ -833,10 +838,11 @@ internal class AgentRuntimeRunExecutor(
             includeScheduledManageTool: Boolean = false,
             includeScheduledSelfRunTools: Boolean = false,
             includeImageGenTool: Boolean = false,
+            scheduledManageReadOnly: Boolean = false,
         ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
             if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
             if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
-            if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
+            if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools, scheduledManageReadOnly)
             if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
             if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
             if (includeCharacterMemoryTools) {

@@ -21,6 +21,14 @@ internal object ProactiveScheduleCalculator {
         deferQuiet(it.coerceAtLeast(now + delay), settings, zone)
     }
 
+    fun nextHeartbeat(
+        now: Long, lastHeartbeatAt: Long?, settings: ProactiveSettings, zone: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        if (!settings.periodicHeartbeatEnabled) return null
+        val interval = Duration.ofMinutes(settings.effectiveHeartbeatIntervalMinutes.toLong()).toMillis()
+        return deferQuiet((lastHeartbeatAt ?: now) + interval, settings, zone)
+    }
+
     fun nextFeed(now: Long, settings: ProactiveSettings, zone: ZoneId = ZoneId.systemDefault()): Long? =
         if (!settings.enabled || !settings.feedEnabled) null else deferQuiet(
             nextDaily(now, time(settings.feedHour, settings.feedMinute), zone), settings, zone,

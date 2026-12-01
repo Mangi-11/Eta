@@ -1,5 +1,9 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import io.github.mangi.eta.data.repository.AssistantScheduleRepository
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -52,9 +56,10 @@ internal fun AssistantStateFilesScreen(onNavigate: (AppRoute) -> Unit, onBack: (
     }
     LaunchedEffect(context) {
         combine(ProactiveGoalRepository.observe(context), ScheduledTaskRepository.observeTasks(context),
-            RuntimeConfigRepository.proactiveSettingsFlow()) { _, _, _ -> Unit }.collectLatest {
+            RuntimeConfigRepository.proactiveSettingsFlow(), AssistantScheduleRepository.observe(context)) { _, _, _, health -> health }
+            .collectLatest { health ->
             try {
-                overview = assistantIo { AgentStateFilesRepository.renderLiveScheduleOverview(context) }
+                overview = assistantIo { AgentStateFilesRepository.renderLiveScheduleOverview(context, health) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -64,6 +69,7 @@ internal fun AssistantStateFilesScreen(onNavigate: (AppRoute) -> Unit, onBack: (
     }
     ScaffoldPage(title = stringResource(R.string.route_assistant_state_files), onBack = onBack) {
         item(key = "files") {
+            SmallTitle(stringResource(R.string.assistant_files_count, stateFiles.size))
             AssistantCard {
                 stateFiles.forEach { file ->
                     val snapshot = files[file]
@@ -81,8 +87,15 @@ internal fun AssistantStateFilesScreen(onNavigate: (AppRoute) -> Unit, onBack: (
         item(key = "live_schedule") {
             AssistantCard {
                 ArrowPreference(title = stringResource(R.string.assistant_schedule_overview), onClick = { expanded = !expanded })
-                if (expanded) Text(overview ?: stringResource(R.string.assistant_load_error),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MiuixTheme.textStyles.body2)
+                if (expanded) Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val content = overview
+                    if (content == null) AssistantMetadata(stringResource(R.string.assistant_load_error))
+                    else content.lineSequence().filter(String::isNotBlank).drop(1).forEach { line ->
+                        if (line.startsWith("## ")) Text(line.removePrefix("## "), style = MiuixTheme.textStyles.body1)
+                        else AssistantMetadata(line)
+                    }
+                }
             }
         }
     }

@@ -16,9 +16,9 @@ internal enum class ProactiveTurnOrigin(val wireValue: String) {
     BACKGROUND_JOB("background_job"),
     ROUTINE("routine"),
     FEED("feed"),
-    GOAL_CHECK("goal_check");
+    GOAL_CHECK("goal_check"), HEARTBEAT("heartbeat");
 
-    val isProactive: Boolean get() = this == ROUTINE || this == FEED || this == GOAL_CHECK
+    val isProactive: Boolean get() = this == ROUTINE || this == FEED || this == GOAL_CHECK || this == HEARTBEAT
 
     companion object {
         fun fromWireValue(value: String?): ProactiveTurnOrigin =

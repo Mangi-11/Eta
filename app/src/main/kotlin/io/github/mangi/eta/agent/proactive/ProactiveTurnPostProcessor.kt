@@ -51,10 +51,14 @@ internal object ProactiveTurnPostProcessor {
                 card.copy(goalId = id)
             } else emptyList()
             val updates = parsed.goalUpdates.distinctBy { it.goalId }.mapNotNull { card ->
-                if (origin != ProactiveTurnOrigin.HUMAN &&
-                    (origin != ProactiveTurnOrigin.GOAL_CHECK || sourceId != card.goalId)) return@mapNotNull null
+                val allowed = when (origin) {
+                    ProactiveTurnOrigin.HUMAN, ProactiveTurnOrigin.HEARTBEAT -> true
+                    ProactiveTurnOrigin.GOAL_CHECK -> sourceId == card.goalId
+                    else -> false
+                }
+                if (!allowed) return@mapNotNull null
                 val goal = dao.goal(card.goalId) ?: return@mapNotNull null
-                if (origin == ProactiveTurnOrigin.GOAL_CHECK && (!goal.enabled || !ProactiveGoalStatus.schedules(goal.status))) return@mapNotNull null
+                if (origin.isProactive && (!goal.enabled || !ProactiveGoalStatus.schedules(goal.status))) return@mapNotNull null
                 val steps = ProactiveGoalRepository.steps(goal)
                 val completed = card.completedSteps.filter { it <= steps.size }
                 val updated = goal.copy(
@@ -75,7 +79,7 @@ internal object ProactiveTurnPostProcessor {
                 card.copy(progress = updated.progress, completedSteps = completed, goalTitle = goal.title)
             }
             ProactiveMessageMeta(updates, created, parsed.feed.takeIf {
-                origin == ProactiveTurnOrigin.FEED || origin == ProactiveTurnOrigin.HUMAN
+                origin in setOf(ProactiveTurnOrigin.FEED, ProactiveTurnOrigin.HUMAN, ProactiveTurnOrigin.HEARTBEAT)
             }.orEmpty())
         }
     }

@@ -10,6 +10,7 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import java.security.MessageDigest
 
@@ -38,16 +39,19 @@ internal object AgentJobWakePolicy {
     }
 
     fun saveCompletedTurn(context: Context, request: AgentRuntimeWire.RunRequest, result: AgentRuntimeWire.RunResult) {
-        if (!result.ok || request.operation != AgentRuntimeWire.OP_CHAT ||
-            (request.images.isNotEmpty() && result.contextSnapshot == null)
-        ) return
-        val handoff = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE } ?: return
+        if (!result.ok) return skipSave("run_failed")
+        if (request.operation != AgentRuntimeWire.OP_CHAT) return skipSave("unsupported_operation")
+        if (request.images.isNotEmpty() && result.contextSnapshot == null) return skipSave("missing_image_snapshot")
+        val handoff = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+            ?: return skipSave("missing_ui_handoff")
         val payload = AgentUiHandoffPayload.from(handoff.payload)
-        val stamp = runBlocking(Dispatchers.IO) { loadHistory(context, payload.conversationId) }?.second ?: return
+        val stamp = runBlocking(Dispatchers.IO) { loadHistory(context, payload.conversationId) }?.second
+            ?: return skipSave("conversation_not_found")
 
         val humanHistory = request.history.filter { it.role == "user" }
         val knownUserIds = buildSet {
             humanHistory.forEach { add(it.messageId) }
+            result.contextSnapshot?.messages?.forEach { if (it.role == "user") add(it.messageId) }
             if (payload.promptSupplement?.source != AgentRuntimeWire.SUPPLEMENT_SOURCE_BACKGROUND_JOB) {
                 add(payload.promptMessageId(request.runId))
             }
@@ -55,7 +59,7 @@ internal object AgentJobWakePolicy {
                 .forEach { add("user-${request.runId}-supplement-${it.index}") }
         }
         // A completed older run cannot publish a continuation for a newer human turn.
-        if (stamp.userMessageId !in knownUserIds) return
+        if (stamp.userMessageId.isBlank() || stamp.userMessageId !in knownUserIds) return skipSave("stamp_mismatch")
         val includedRunIds = humanHistory.mapNotNull {
             it.messageId.takeIf { id -> id.startsWith("user-") }
                 ?.removePrefix("user-")?.substringBefore("-supplement-")
@@ -75,6 +79,10 @@ internal object AgentJobWakePolicy {
                 appliedRuntimeRunIds = (stamp.appliedRunIds + request.effectiveModelSessionId + includedRunIds).distinct(),
             ),
         )
+    }
+
+    private fun skipSave(reason: String) {
+        AndroidAgentLogger.warn("Continuation base save skipped: reason=$reason")
     }
 
     fun isFresh(base: AgentContinuationBaseStore.Base, current: HistoryStamp): Boolean =

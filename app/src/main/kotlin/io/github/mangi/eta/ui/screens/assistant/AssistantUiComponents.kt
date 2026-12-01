@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import top.yukonga.miuix.kmp.basic.TextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
@@ -47,6 +50,26 @@ internal fun AssistantCard(content: @Composable () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         content()
     }
+}
+
+@Composable
+internal fun AssistantField(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    enabled: Boolean = true,
+    lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
+    onEdit: (String) -> Unit,
+) {
+    TextField(state = rememberDraftTextFieldState(value, onEdit), label = label,
+        modifier = modifier, enabled = enabled, lineLimits = lineLimits)
+}
+
+@Composable
+internal fun AssistantMetadata(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    Text(text, modifier = modifier, style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = maxLines,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
 @Composable

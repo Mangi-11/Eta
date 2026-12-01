@@ -21,6 +21,7 @@ import org.json.JSONObject
 internal class ScheduledTaskToolExecutor(
     context: Context,
     private val activeRunContext: ScheduledTaskRunContext? = null,
+    private val manageReadOnly: Boolean = false,
 ) {
     private val appContext = context.applicationContext
 
@@ -32,6 +33,9 @@ internal class ScheduledTaskToolExecutor(
             return errorJson("INVALID_ARGUMENTS", "工具参数不是合法的 JSON 对象")
         }
         val action = args.optString("action").trim().lowercase()
+        if (manageReadOnly && action != "list") {
+            return errorJson("SCHEDULED_TASKS_READ_ONLY", "心跳巡检仅可列出定时任务")
+        }
         return runBlocking {
             when (action) {
                 "list" -> handleList()

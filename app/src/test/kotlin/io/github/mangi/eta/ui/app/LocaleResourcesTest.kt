@@ -212,6 +212,19 @@ class LocaleResourcesTest {
         }
     }
 
+    @Test
+    fun heartbeatAndResultDestinationsUseAllSupportedLocales() {
+        val locales = listOf("en-US", "zh-CN", "zh-TW")
+        val labels = listOf("Heartbeat patrol", "心跳巡检", "心跳巡檢")
+        val times = listOf("30 min", "30 分钟", "30 分鐘")
+        val destinations = listOf("Result destination", "结果去向", "結果去向")
+        locales.forEachIndexed { index, locale ->
+            assertEquals(labels[index], localizedString(locale, R.string.assistant_heartbeat_title))
+            assertEquals(destinations[index], localizedString(locale, R.string.scheduled_editor_session_mode))
+            assertEquals(times[index], context.getString(R.string.assistant_heartbeat_minutes, 30))
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun applyLocale(languageTag: String) {
         val resources = context.resources

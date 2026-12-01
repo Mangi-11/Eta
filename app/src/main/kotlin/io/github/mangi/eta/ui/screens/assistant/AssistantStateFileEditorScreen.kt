@@ -1,9 +1,15 @@
 package io.github.mangi.eta.ui.screens.assistant
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import io.github.mangi.eta.ui.components.TopBarActionButton
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Ok
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +29,6 @@ import io.github.mangi.eta.data.repository.AgentStateFilesRepository
 import io.github.mangi.eta.data.repository.AgentStateFilesStore
 import io.github.mangi.eta.data.repository.AgentStateSnapshot
 import io.github.mangi.eta.data.repository.AgentStateWriteResult
-import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import top.yukonga.miuix.kmp.basic.Text
@@ -83,30 +88,43 @@ internal fun AssistantStateFileEditorScreen(fileName: String, onBack: () -> Unit
     val byteSize = remember(draft) { draft.toByteArray(Charsets.UTF_8).size }
     val withinLimits = byteSize <= AgentStateFilesStore.MAX_BYTES &&
         (file != AgentStateFile.SOUL || draft.length <= AgentStateFilesStore.MAX_SOUL_CHARS)
-    ScaffoldPage(title = file?.fileName ?: stringResource(R.string.route_assistant_state_file_editor), onBack = onBack) {
+    ScaffoldPage(
+        title = file?.fileName ?: stringResource(R.string.route_assistant_state_file_editor),
+        onBack = onBack,
+        modifier = Modifier.imePadding(),
+        actions = {
+            TopBarActionButton(icon = MiuixIcons.Glass.Ok, contentDescription = stringResource(R.string.action_save),
+                enabled = snapshot != null && !conflict && !saving && withinLimits && draft != snapshot?.content,
+                onClick = { save(reset = false) })
+        },
+    ) {
         item(key = "editor") {
             AssistantCard {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (loadError) Text(stringResource(R.string.assistant_load_error))
                     if (snapshot != null && file != null) {
-                        Text(stringResource(stateFileDescription(file)), style = MiuixTheme.textStyles.body2)
+                        AssistantMetadata(stringResource(stateFileDescription(file)))
                         TextField(state = rememberDraftTextFieldState(draft) { draft = it },
                             readOnly = saving, label = stringResource(R.string.assistant_state_editor_body),
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 240.dp, max = 500.dp))
-                        FooterHint(text = stringResource(R.string.assistant_state_counts, draft.length, byteSize, AgentStateFilesStore.MAX_BYTES))
-                        if (file == AgentStateFile.SOUL) FooterHint(text = stringResource(
+                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 10, maxHeightInLines = 22),
+                            modifier = Modifier.fillMaxWidth())
+                        AssistantMetadata(stringResource(R.string.assistant_state_counts, draft.length, byteSize, AgentStateFilesStore.MAX_BYTES))
+                        if (file == AgentStateFile.SOUL) AssistantMetadata(stringResource(
                             R.string.assistant_state_soul_limit, AgentStateFilesStore.MAX_SOUL_CHARS))
                         if (conflict) Text(stringResource(R.string.assistant_state_conflict), color = MiuixTheme.colorScheme.error)
-                        Row {
-                            TextButton(text = stringResource(R.string.action_save),
-                                enabled = !conflict && !saving && withinLimits && draft != snapshot?.content,
-                                onClick = { save(reset = false) })
+                    }
+                    if (file != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
+                        10.dp, androidx.compose.ui.Alignment.End,
+                    )) {
+                        if (conflict || loadError) {
+                            TextButton(text = stringResource(R.string.assistant_state_reload),
+                                colors = ButtonDefaults.textButtonColorsPrimary(), onClick = { reload++ })
+                        }
+                        if (snapshot != null) {
                             TextButton(text = stringResource(R.string.assistant_state_reset),
                                 enabled = !conflict && !saving, onClick = { confirmReset = true })
                         }
-                    }
-                    if (file != null && (conflict || loadError)) {
-                        TextButton(text = stringResource(R.string.assistant_state_reload), onClick = { reload++ })
                     }
                 }
             }
