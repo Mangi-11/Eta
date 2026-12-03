@@ -248,6 +248,41 @@ class VertexGenerateContentTest {
     }
 
     @Test
+    fun steeringStaysInsideLastToolResponse() {
+        for (count in 1..2) {
+            val messages = JSONArray().put(AgentConversationCodec.userTextMessage("start").also(GeminiEphemeralState::markRunStart))
+            val calls = JSONArray()
+            val parts = JSONArray()
+            val assistant = JSONObject().put("role", "assistant").put("tool_calls", calls)
+            for (i in 1..count) {
+                calls.put(JSONObject().put("id", "local-$i"))
+                parts.put(JSONObject().put("functionCall", JSONObject().put("id", "call-$i").put("name", "lookup")))
+            }
+            GeminiEphemeralState.attachVertexParts(assistant, parts)
+            messages.put(assistant)
+            for (i in 1..count) {
+                messages.put(JSONObject().put("role", "tool").put("tool_call_id", "local-$i")
+                    .put("content", """{"user_supplements":42}"""))
+            }
+            for (prompt in listOf("first correction", "second correction")) {
+                messages.put(AgentConversationCodec.userTextMessage(prompt).put("_eta_steering", true))
+            }
+            val image = AgentModelClient.ModelImage("data:image/png;base64,AA==", "image/png", 1)
+            val contents = VertexContentHistory.contents(messages, mapOf("local-1" to listOf(image)))
+            assertEquals(3, contents.length())
+            val results = contents.getJSONObject(2).getJSONArray("parts")
+            assertEquals(count, results.length())
+            val responses = (0 until count).map { results.getJSONObject(it).getJSONObject("functionResponse") }
+            assertEquals((1..count).map { "call-$it" }, responses.map { it.getString("id") })
+            assertEquals("AA==", responses.first().getJSONArray("parts").getJSONObject(0).getJSONObject("inlineData").getString("data"))
+            if (count == 2) assertEquals(42, responses.first().getJSONObject("response").getInt("user_supplements"))
+            val wrapped = responses.last().getJSONObject("response")
+            assertEquals(42, wrapped.getJSONObject("tool_result").getInt("user_supplements"))
+            assertEquals("""["first correction","second correction"]""", wrapped.getJSONArray("user_supplements").toString())
+        }
+    }
+
+    @Test
     fun agentLoopAttachesImagesToTheirCallsForOnlyTheNextRequest() {
         val sent = mutableListOf<JSONArray>()
         val cfg = config().copy(hostedWebSearchEnabled = true)
