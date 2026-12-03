@@ -94,7 +94,7 @@ internal class AgentLocalTools(
     skillPackageInstaller: SkillPackageInstaller? = null,
     runAvailableSkillIds: Set<String> = emptySet(),
     pendingSkillConflict: PendingSkillConflictCapability? = null,
-    private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    private val rootAvailable: () -> Boolean = { io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() },
     private val virtualDisplayEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED)
     },
@@ -114,12 +114,17 @@ internal class AgentLocalTools(
 
     private val browserSessionRef = lazy { browserSession ?: AgentBrowserSession() }
     private val deviceController = RootShellDeviceController(logger, screenshotExcludedPackages, rootAvailable)
-    private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
+    private val rootCommandExecutor = BoundedRootCommandExecutor(
+        logger,
+        rootAvailable = rootAvailable,
+        shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() },
+        deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() },
+    )
     private val structuredDeviceTools = AgentStructuredDeviceTools(
         context = context,
         logger = logger,
         root = rootCommandExecutor,
-        rootAvailable = rootAvailable,
+        rootAvailable = { rootAvailable() || io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() },
         foregroundAction = ::executeForegroundIntent,
     )
     private val imageTools = AgentImageTools(context, rootCommandExecutor, rootAvailable, imageBudgetProvider)
@@ -211,7 +216,12 @@ internal class AgentLocalTools(
             if (closed.get()) throw AgentRunCancelledException()
             val args = JSONObject(toolCall.argumentsJson.ifBlank { "{}" })
             if (AgentToolRequirements.find(toolCall.name) != null &&
-                AgentToolRequirements.rootDenied(toolCall.name, args, rootAvailable())
+                AgentToolRequirements.rootDenied(
+                    toolCall.name,
+                    args,
+                    rootAvailable(),
+                    io.github.mangi.eta.agent.device.PrivilegePolicy.useShell(),
+                )
             ) {
                 return@runCatching textResult(errorResult("ROOT_REQUIRED", "此操作需要 Root 授权，本次未执行"))
             }

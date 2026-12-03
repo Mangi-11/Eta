@@ -118,7 +118,10 @@ internal class AgentStructuredDeviceTools(
                     "set_do_not_disturb" -> sensitive(displaySound.dnd(args).toString())
                     "get_device_state" -> {
                         val target = args.optString("target")
-                        if (target in setOf("mobile_data", "night_light"))
+                        if (target in setOf("mobile_data", "night_light")) {
+                            if (!io.github.mangi.eta.agent.device.PrivilegePolicy.useSu()) {
+                                return sensitive(error("ROOT_REQUIRED", "移动数据和护眼模式需要 Root，shell 权限不能调用这个系统桥").toString())
+                            }
                             return sensitive(
                                 phoneApps
                                     .execute("get_$target", JSONObject())!!
@@ -126,6 +129,7 @@ internal class AgentStructuredDeviceTools(
                                     .put("target", target)
                                     .toString()
                             )
+                        }
                         val state =
                             if (target in setOf("wifi", "bluetooth"))
                                 stateMutations.readDeviceState(target)
@@ -162,7 +166,10 @@ internal class AgentStructuredDeviceTools(
                     "get_logcat" -> sensitive(logcatQuery.execute(args).toString())
                     "set_setting" -> sensitive(stateMutations.setSetting(args))
                     "set_device_state" ->
-                        if (args.optString("target") in setOf("mobile_data", "night_light"))
+                        if (args.optString("target") in setOf("mobile_data", "night_light")) {
+                            if (!io.github.mangi.eta.agent.device.PrivilegePolicy.useSu()) {
+                                return sensitive(error("ROOT_REQUIRED", "移动数据和护眼模式需要 Root，shell 权限不能调用这个系统桥").toString())
+                            }
                             sensitive(
                                 phoneApps
                                     .execute(
@@ -172,7 +179,7 @@ internal class AgentStructuredDeviceTools(
                                     )!!
                                     .toString()
                             )
-                        else text(stateMutations.setDeviceState(args))
+                        } else text(stateMutations.setDeviceState(args))
                     "app_state_control" -> text(stateMutations.appStateControl(args))
                     else -> null
                 }

@@ -80,6 +80,8 @@ class AgentToolRequirementsTest {
         assertTrue(AgentToolRequirements.rootDenied("press_key", JSONObject().put("button", "PASTE"), false))
         assertTrue(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false))
         assertFalse(AgentToolRequirements.rootDenied("set_setting", JSONObject(), true))
+        assertFalse(AgentToolRequirements.rootDenied("set_setting", JSONObject(), false, shellAvailable = true))
+        assertTrue(AgentToolRequirements.rootDenied("wifi_credentials", JSONObject(), false, shellAvailable = true))
     }
 
     @Test

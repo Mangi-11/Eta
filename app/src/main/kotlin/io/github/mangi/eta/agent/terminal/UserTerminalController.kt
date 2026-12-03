@@ -86,9 +86,7 @@ internal class UserTerminalController(
         identity: String? = null,
     ): OpenResult {
         val environmentRootfsPath = rootfsPath(environment)
-        val selectedIdentity = identity ?: if (environment.isLinux) {
-            TerminalRuntime.defaultIdentity(environment, environmentRootfsPath)
-        } else if (rootAvailable()) "root" else "user"
+        val selectedIdentity = identity ?: TerminalRuntime.defaultIdentity(environment, environmentRootfsPath)
         synchronized(sessionLock) {
             pruneDeadSessionsLocked()
             if (sessions.size >= MAX_SESSIONS) {
@@ -100,7 +98,15 @@ internal class UserTerminalController(
             if (environment.isLinux && selectedIdentity != "root" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) {
                 return OpenResult.Failed("LINUX_ENVIRONMENT_REQUIRES_ROOT", "Linux 工具环境仅支持 root identity")
             }
-            if (selectedIdentity == "root" && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            if (selectedIdentity == "root" && environment.isLinux && !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu()) {
+                return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            }
+            if (selectedIdentity == "root" && !environment.isLinux &&
+                !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() &&
+                !io.github.mangi.eta.agent.device.PrivilegePolicy.useShell()
+            ) {
+                return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            }
             if (environment.isLinux &&
                 !LinuxEnvironmentPaths.rootfsReady(environmentRootfsPath)
             ) {
@@ -181,7 +187,7 @@ internal class UserTerminalController(
                 sessionClosed = true,
                 interrupted = false,
             )
-        if (current.identity == "root" && !rootAvailable()) {
+        if (!TerminalRuntime.identityAvailable(current.environment, current.identity)) {
             stopSession(sessionId)
             return ExecResult(null, current.cwd, sessionClosed = true, interrupted = true)
         }
@@ -231,7 +237,7 @@ internal class UserTerminalController(
     fun writeInput(sessionId: String, text: String): Boolean {
         val current = synchronized(sessionLock) { sessions[sessionId] } ?: return false
         if (current.closed || !current.process.isAlive) return false
-        if (current.identity == "root" && !rootAvailable()) return false
+        if (!TerminalRuntime.identityAvailable(current.environment, current.identity)) return false
         return runCatching {
             synchronized(current.stdinLock) {
                 current.process.outputStream.write(text.toByteArray(Charsets.UTF_8))

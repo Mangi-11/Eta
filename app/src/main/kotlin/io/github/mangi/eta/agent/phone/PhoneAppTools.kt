@@ -11,6 +11,10 @@ internal class PhoneAppTools(
     private val rootAvailable: () -> Boolean,
     private val colorOs: () -> Boolean,
 ) {
+    private fun uid0(): Boolean = rootAvailable() &&
+        !io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() &&
+        !io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner()
+
     fun execute(tool: String, arguments: JSONObject): JSONObject? {
         if (tool !in PhoneOperation.tools) return null
         val calendar = tool.contains("calendar")
@@ -26,16 +30,16 @@ internal class PhoneAppTools(
                         "set_hotspot",
                         "set_sound_mode",
                     )
-        if (tool == "set_sound_mode" && !rootAvailable())
+        if (tool == "set_sound_mode" && !uid0())
             return PhoneOperations.execute(context, tool, arguments)
         if (!calendar && !system && !colorOs())
             return if (tool in setOf("set_alarm", "list_alarms")) null
             else PhoneOperation.failure("DEVICE_UNSUPPORTED", "当前设备没有兼容的一方应用接口")
         // 标准 Intent 仍承担显式震动设置；厂商创建接口没有对应参数，不能静默忽略。
-        if (tool == "set_alarm" && (arguments.has("vibrate") || !rootAvailable())) return null
+        if (tool == "set_alarm" && (arguments.has("vibrate") || !uid0())) return null
         if (calendar && hasCalendarAccess(tool in PhoneOperation.writes))
             return PhoneOperations.execute(context, tool, arguments)
-        if (!rootAvailable())
+        if (!uid0())
             return PhoneOperation.failure(
                 if (calendar) "CALENDAR_PERMISSION_REQUIRED" else "ROOT_REQUIRED",
                 if (calendar) "请在权限健康页授予日历读取和写入权限" else "此一方应用接口需要 Root",

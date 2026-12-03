@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.terminal
 import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.PrivilegePolicy
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
 import java.io.File
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
@@ -56,8 +57,14 @@ internal object TerminalRuntime {
 
     fun defaultIdentity(environment: TerminalEnvironment, rootfsPath: String? = null): String = when {
         environment.isLinux -> if (LinuxEnvironmentPaths.backendOf(rootfsPath) == LinuxExecutionBackend.PROOT) "user" else "root"
-        rootAvailable -> "root"
+        PrivilegePolicy.useSu() || PrivilegePolicy.useShell() -> "root"
         else -> "user"
+    }
+
+    fun identityAvailable(environment: TerminalEnvironment, identity: String): Boolean {
+        if (identity != "root") return true
+        return if (environment.isLinux) PrivilegePolicy.useSu()
+        else PrivilegePolicy.useSu() || PrivilegePolicy.useShell()
     }
 
     fun workspace(identity: String): String =
