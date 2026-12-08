@@ -14,10 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,8 +58,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ai
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -475,7 +476,9 @@ internal fun ImageGenSettingsScreen(
                             trailingIcon = {
                                 IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
                                     Icon(
-                                        imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        painter = rememberSymbolPainter(
+                                            if (apiKeyVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                                        ),
                                         contentDescription = stringResource(R.string.imagegen_toggle_api_key_visibility),
                                     )
                                 }
@@ -668,7 +671,7 @@ private fun ImageGenFeedbackBlock(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ai),
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary,
                         )

@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +42,10 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -378,7 +379,7 @@ private fun ExpandableHeaderRow(
         title = title,
         endActions = {
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                 contentDescription = stringResource(
                     if (expanded) R.string.speech_collapse else R.string.speech_expand,
                 ),
@@ -414,7 +415,7 @@ private fun WebToolsNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun WebToolsLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = Icons.Rounded.ErrorOutline)
+        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error2)
     } else {
         Box(
             modifier = Modifier

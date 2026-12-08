@@ -10,9 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +32,9 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -111,7 +111,7 @@ private fun DaemonTaskRow(
                 )
             }
             RowIconAction(
-                icon = Icons.AutoMirrored.Rounded.Article,
+                icon = MiuixIcons.Symbol.Document,
                 contentDescription = stringResource(
                     if (logsExpanded) R.string.terminal_daemon_hide_logs else R.string.terminal_daemon_view_logs,
                 ),
@@ -125,7 +125,7 @@ private fun DaemonTaskRow(
             )
             if (task.running) {
                 RowIconAction(
-                    icon = Icons.Rounded.Stop,
+                    icon = MiuixIcons.Symbol.Prohibit,
                     contentDescription = stringResource(R.string.terminal_stop),
                     tint = colors.error,
                     onClick = { onStop(task.id) },

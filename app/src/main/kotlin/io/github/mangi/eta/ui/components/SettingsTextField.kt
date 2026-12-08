@@ -3,9 +3,6 @@ package io.github.mangi.eta.ui.components
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +14,10 @@ import io.github.mangi.eta.R
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 @Composable
 internal fun SettingsTextField(
@@ -41,7 +42,9 @@ internal fun SettingsTextField(
             trailingIcon = {
                 IconButton(onClick = { visible = !visible }) {
                     Icon(
-                        imageVector = if (visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        painter = rememberSymbolPainter(
+                            if (visible) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
+                        ),
                         contentDescription = stringResource(
                             if (visible) R.string.page_hide_bb0e7e else R.string.page_show_71b677,
                         ),

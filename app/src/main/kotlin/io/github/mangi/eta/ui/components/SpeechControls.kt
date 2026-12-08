@@ -37,10 +37,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -108,8 +104,13 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Mic
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -502,11 +503,13 @@ internal fun SpeechDictationButton(
             label = "mic_glyph_transition",
         ) { targetGlyph ->
             Icon(
-                imageVector = when (targetGlyph) {
-                    MicGlyphState.HOLD_CANCEL -> Icons.Rounded.Close
-                    MicGlyphState.TAP_FINISH -> Icons.Rounded.Check
-                    MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> Icons.Rounded.Mic
-                },
+                painter = rememberSymbolPainter(
+                    when (targetGlyph) {
+                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close1
+                        MicGlyphState.TAP_FINISH -> MiuixIcons.Symbol.Ok
+                        MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> MiuixIcons.Symbol.Mic
+                    },
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = iconTint,
@@ -654,7 +657,7 @@ internal fun SpeechInputFeedback(
             } else if (isHold && state.phase == EtaSpeechPhase.RECOGNIZING) {
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -670,7 +673,7 @@ internal fun SpeechInputFeedback(
                 }
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,

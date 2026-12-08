@@ -24,11 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +41,14 @@ import io.github.mangi.eta.ui.model.QueuedMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Rocket
+import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.label
@@ -140,7 +141,7 @@ internal fun AgentChatQueueStrip(
                 if (hasMultiple) {
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                         contentDescription = null,
                         modifier = Modifier
                             .size(14.dp)
@@ -275,7 +276,7 @@ private fun QueuedMessageItemActions(
                 minHeight = QueueActionSize,
             ) {
                 Icon(
-                    imageVector = if (isStreaming) Icons.Rounded.Bolt else Icons.Rounded.ArrowUpward,
+                    painter = rememberSymbolPainter(if (isStreaming) MiuixIcons.Symbol.Rocket else MiuixIcons.Symbol.Send),
                     contentDescription = stringResource(R.string.chat_queue_steer_now),
                     modifier = Modifier.size(15.dp),
                     tint = MiuixTheme.colorScheme.primary,
@@ -288,7 +289,7 @@ private fun QueuedMessageItemActions(
             minHeight = QueueActionSize,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Close,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                 contentDescription = stringResource(R.string.chat_queue_remove),
                 modifier = Modifier.size(14.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.markdown
 
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,16 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Feedback
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.Report
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -51,7 +42,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -76,9 +66,19 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.Feedback2
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.QuickNotes
+import top.yukonga.miuix.kmp.icon.symbol.Report
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -354,7 +354,7 @@ private fun CopyButton(text: String, tint: Color) {
         minHeight = 32.dp,
     ) {
         Icon(
-            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
             contentDescription = stringResource(if (copied) R.string.copy_copied else R.string.copy_code),
             modifier = Modifier.size(14.dp),
             tint = if (copied) MiuixTheme.colorScheme.primary else tint,
@@ -426,7 +426,7 @@ private fun MarkdownAlertBlock(block: MarkdownAlert, scope: MarkdownRenderScope)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = block.kind.icon,
+                painter = rememberSymbolPainter(block.kind.icon),
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = accent,
@@ -448,13 +448,13 @@ private fun MarkdownAlertBlock(block: MarkdownAlert, scope: MarkdownRenderScope)
     }
 }
 
-private val MarkdownAlertKind.icon: ImageVector
+private val MarkdownAlertKind.icon: VariableSymbol
     get() = when (this) {
-        MarkdownAlertKind.Note -> Icons.Rounded.Info
-        MarkdownAlertKind.Tip -> Icons.Rounded.Lightbulb
-        MarkdownAlertKind.Important -> Icons.Rounded.Feedback
-        MarkdownAlertKind.Warning -> Icons.Rounded.Warning
-        MarkdownAlertKind.Caution -> Icons.Rounded.Report
+        MarkdownAlertKind.Note -> MiuixIcons.Symbol.Info
+        MarkdownAlertKind.Tip -> MiuixIcons.Symbol.QuickNotes
+        MarkdownAlertKind.Important -> MiuixIcons.Symbol.Feedback2
+        MarkdownAlertKind.Warning -> MiuixIcons.Symbol.Error2
+        MarkdownAlertKind.Caution -> MiuixIcons.Symbol.Report
     }
 
 private val MarkdownAlertKind.label: Int
@@ -584,12 +584,29 @@ private fun RowScope.ListMarker(
                     .height(lineHeight),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    imageVector = if (item.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp),
-                    tint = if (item.checked) MiuixTheme.colorScheme.primary else style.markerColor,
-                )
+                val checkboxShape = RoundedCornerShape(4.dp)
+                if (item.checked) {
+                    Box(
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clip(checkboxShape)
+                            .background(MiuixTheme.colorScheme.primary, checkboxShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                            contentDescription = null,
+                            modifier = Modifier.size(11.dp),
+                            tint = MiuixTheme.colorScheme.onPrimary,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(15.dp)
+                            .border(1.4.dp, style.markerColor, checkboxShape),
+                    )
+                }
             }
         }
         ordered -> Text(

@@ -30,10 +30,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,7 +86,9 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Router
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
@@ -328,7 +326,7 @@ internal fun AgentTopBarChatHeader(
                     if (enabled) {
                         Spacer(modifier = Modifier.width(2.dp))
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = chevronColor,
@@ -436,7 +434,7 @@ internal fun AgentTopBarChatHeader(
                                 if (enabled) {
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                         tint = chevronColor,
@@ -599,7 +597,7 @@ private fun ModelSubtitleRow(
         )
         if (showChevron) {
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                 contentDescription = null,
                 modifier = Modifier.size(13.dp),
                 tint = chevronColor,
@@ -931,7 +929,7 @@ internal fun ModelBrandMark(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Dns,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.56f),
                 tint = MiuixTheme.colorScheme.primary,

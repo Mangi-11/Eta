@@ -71,10 +71,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -84,6 +80,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiWriting
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import androidx.compose.runtime.getValue
@@ -351,7 +353,7 @@ private fun ChatImageViewerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ViewerActionPill(
-                    icon = Icons.Rounded.Download,
+                    icon = MiuixIcons.Symbol.Download,
                     label = stringResource(if (saving) R.string.ui_misc_saving else R.string.action_save),
                     enabled = !saving,
                     onClick = {
@@ -380,7 +382,7 @@ private fun ChatImageViewerOverlay(
                     },
                 )
                 ViewerActionPill(
-                    icon = Icons.Rounded.Share,
+                    icon = MiuixIcons.Symbol.Share,
                     label = stringResource(R.string.ui_misc_share),
                     onClick = {
                         viewerScope.launch {
@@ -399,7 +401,7 @@ private fun ChatImageViewerOverlay(
                 )
                 request.onEditImage?.let { onEdit ->
                     ViewerActionPill(
-                        icon = Icons.Rounded.AutoFixHigh,
+                        icon = MiuixIcons.Symbol.AiWriting,
                         label = stringResource(R.string.ui_misc_continue_editing),
                         onClick = {
                             viewerHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -415,7 +417,7 @@ private fun ChatImageViewerOverlay(
 
 @Composable
 private fun ViewerActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: VariableSymbol,
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -429,7 +431,7 @@ private fun ViewerActionPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 0.94f else 0.45f),
             modifier = Modifier.size(16.dp),

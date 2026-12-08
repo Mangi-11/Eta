@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
@@ -30,6 +27,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -158,12 +158,12 @@ private fun SessionRow(
             }
         }
         RowIconAction(
-            icon = Icons.Rounded.RestartAlt,
+            icon = MiuixIcons.Symbol.Refresh,
             contentDescription = stringResource(R.string.terminal_restart_session),
             onClick = onRestart,
         )
         RowIconAction(
-            icon = Icons.Rounded.Close,
+            icon = MiuixIcons.Symbol.Close1,
             contentDescription = stringResource(R.string.terminal_close_session),
             onClick = onClose,
         )

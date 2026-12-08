@@ -1,11 +1,11 @@
 package io.github.mangi.eta.ui.state
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.TravelExplore
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.Maintenance
+import top.yukonga.miuix.kmp.icon.symbol.MoreConnections
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.RootRequirement
@@ -47,18 +47,18 @@ class ToolCatalogUiTest {
         val cardIds = buildToolsState(RuntimeEnvironment.getApplication()).groups
             .flatMap { it.tools }.map { it.id }
         (runtimeNames + cardIds).distinct().forEach { name ->
-            assertNotEquals(name, Icons.Rounded.Build, iconForTool(name))
+            assertNotEquals(name, MiuixIcons.Symbol.Maintenance, iconForTool(name))
         }
     }
 
     @Test
     fun hostedSearchNamesAndDynamicMcpNamesUseTheirToolIcons() {
-        assertEquals(Icons.Rounded.TravelExplore, iconForTool("网页搜索"))
+        assertEquals(MiuixIcons.Symbol.Search, iconForTool("网页搜索"))
         assertEquals(iconForTool("网页搜索"), iconForTool("web_search"))
-        assertEquals(Icons.Rounded.Language, iconForTool("browser_use"))
-        assertEquals(Icons.AutoMirrored.Rounded.Article, iconForTool("fetch_url"))
-        assertEquals(Icons.Rounded.Extension, iconForTool("mcp_server_search_012345"))
-        assertEquals(Icons.Rounded.Build, iconForTool("unknown_tool"))
+        assertEquals(MiuixIcons.Symbol.GlobalVpn, iconForTool("browser_use"))
+        assertEquals(MiuixIcons.Symbol.Document, iconForTool("fetch_url"))
+        assertEquals(MiuixIcons.Symbol.MoreConnections, iconForTool("mcp_server_search_012345"))
+        assertEquals(MiuixIcons.Symbol.Maintenance, iconForTool("unknown_tool"))
     }
 
     @Test

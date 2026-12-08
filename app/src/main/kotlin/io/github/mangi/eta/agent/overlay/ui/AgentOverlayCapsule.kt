@@ -38,11 +38,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +53,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -75,6 +69,13 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Pause
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
@@ -298,28 +299,28 @@ internal fun AgentOverlayCapsule(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                             ) {
                                 CapsuleAction(
-                                    icon = Icons.Rounded.Edit,
+                                    icon = MiuixIcons.Symbol.Edit,
                                     label = stringResource(R.string.overlay_supplement),
                                     tint = MiuixTheme.colorScheme.onSurface,
                                     onClick = { setSupplementMode(true) },
                                 )
                                 if (state.phase == AgentOverlayPhase.RUNNING) {
                                     CapsuleAction(
-                                        icon = Icons.Rounded.Pause,
+                                        icon = MiuixIcons.Symbol.Pause,
                                         label = stringResource(R.string.overlay_pause),
                                         tint = MiuixTheme.colorScheme.onSurface,
                                         onClick = onPause,
                                     )
                                 } else if (state.phase == AgentOverlayPhase.PAUSED) {
                                     CapsuleAction(
-                                        icon = Icons.Rounded.PlayArrow,
+                                        icon = MiuixIcons.Symbol.Play,
                                         label = stringResource(R.string.overlay_resume),
                                         tint = MiuixTheme.colorScheme.primary,
                                         onClick = onResume,
                                     )
                                 }
                                 CapsuleAction(
-                                    icon = Icons.Rounded.Stop,
+                                    icon = MiuixIcons.Symbol.Close1,
                                     label = stringResource(R.string.action_stop),
                                     tint = MiuixTheme.colorScheme.error,
                                     onClick = onStop,
@@ -410,7 +411,7 @@ private fun ThoughtLine(thought: String) {
 }
 
 @Composable
-private fun CapsuleAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+private fun CapsuleAction(icon: VariableSymbol, label: String, tint: Color, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
         backgroundColor = MiuixTheme.colorScheme.surfaceContainerHigh,
@@ -418,7 +419,12 @@ private fun CapsuleAction(icon: ImageVector, label: String, tint: Color, onClick
         minHeight = 34.dp,
         cornerRadius = 17.dp,
     ) {
-        Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(17.dp), tint = tint)
+        Icon(
+            painter = rememberSymbolPainter(icon),
+            contentDescription = label,
+            modifier = Modifier.size(17.dp),
+            tint = tint,
+        )
     }
 }
 

@@ -19,6 +19,7 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 
 @Composable
 internal fun LanguagePreference(
+    summary: String? = null,
     startAction: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -63,6 +64,7 @@ internal fun LanguagePreference(
 
     GlassDropdownPreference(
         title = stringResource(R.string.settings_language),
+        summary = summary,
         items = labels,
         selectedIndex = selectedIndex,
         backdrop = currentGlassOverlayBackdrop(),

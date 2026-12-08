@@ -22,14 +22,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +52,17 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.NextForward
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -93,13 +94,13 @@ internal fun BrowserAddressBar(
         ) {
             Row {
                 BrowserControlButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    icon = MiuixIcons.Symbol.Back,
                     description = stringResource(if (snapshot.canGoBack) R.string.browser_back else R.string.action_back),
                     enabled = !snapshot.canGoBack || !actionPending,
                     onClick = if (snapshot.canGoBack) onBack else onExit,
                 )
                 BrowserControlButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                    icon = MiuixIcons.Symbol.NextForward,
                     description = stringResource(R.string.browser_forward),
                     enabled = snapshot.canGoForward && !actionPending,
                     onClick = onForward,
@@ -116,7 +117,9 @@ internal fun BrowserAddressBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = if (snapshot.url.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Language,
+                painter = rememberSymbolPainter(
+                    if (snapshot.url.startsWith("https://")) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.GlobalVpn,
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = colors.onSurfaceVariantSummary,
@@ -209,7 +212,9 @@ private fun BrowserRefreshButton(
             label = "browser_refresh_icon",
         ) { isLoading ->
             Icon(
-                imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                painter = rememberSymbolPainter(
+                    if (isLoading) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh,
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = tint,
@@ -232,7 +237,7 @@ private fun BrowserSubmitAction(
             exit = fadeOut() + slideOutHorizontally { it / 2 },
         ) {
             BrowserControlButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                icon = MiuixIcons.Symbol.NextForward,
                 description = stringResource(R.string.browser_search_or_address),
                 enabled = focused && canSubmit,
                 onClick = onGo,
@@ -249,7 +254,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
     val overlayBackdrop = currentGlassOverlayBackdrop()
     Box {
         BrowserControlButton(
-            icon = Icons.Rounded.MoreVert,
+            icon = MiuixIcons.Symbol.More,
             description = stringResource(R.string.action_more),
             onClick = { expanded = true },
             modifier = Modifier.glassPopupAnchor(
@@ -266,7 +271,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
                 backdrop = overlayBackdrop,
                 anchorContent = {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MiuixTheme.colorScheme.onSurface,
@@ -290,7 +295,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
 
 @Composable
 private fun BrowserControlButton(
-    icon: ImageVector,
+    icon: VariableSymbol,
     description: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -300,7 +305,7 @@ private fun BrowserControlButton(
 ) {
     IconButton(onClick = onClick, enabled = enabled, minWidth = size, minHeight = size, modifier = modifier) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = description,
             modifier = iconModifier.size(20.dp),
             tint = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,

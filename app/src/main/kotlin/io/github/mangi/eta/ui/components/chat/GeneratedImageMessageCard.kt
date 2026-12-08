@@ -26,15 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,7 +42,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -76,8 +66,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ai
+import top.yukonga.miuix.kmp.icon.symbol.AiWriting
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.ChatImagePreviewer
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -218,7 +219,7 @@ private fun GeneratingPlaceholderCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ai),
                         contentDescription = null,
                         tint = accent.copy(alpha = pulse),
                         modifier = Modifier.size(22.dp),
@@ -367,7 +368,7 @@ private fun GeneratedImagesGalleryCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ImageCardChipButton(
-                    icon = Icons.Rounded.Download,
+                    icon = MiuixIcons.Symbol.Download,
                     label = when {
                         saving -> stringResource(R.string.imagegen_card_saving)
                         payload.images.size > 1 -> stringResource(R.string.imagegen_card_save_all)
@@ -405,7 +406,7 @@ private fun GeneratedImagesGalleryCard(
                     },
                 )
                 ImageCardChipButton(
-                    icon = Icons.Rounded.Share,
+                    icon = MiuixIcons.Symbol.Share,
                     label = stringResource(R.string.imagegen_card_action_share),
                     surfaceBg = surfaceBg,
                     contentColor = titleColor,
@@ -426,7 +427,7 @@ private fun GeneratedImagesGalleryCard(
                 )
                 if (onEditImage != null) {
                     ImageCardChipButton(
-                        icon = Icons.Rounded.AutoFixHigh,
+                        icon = MiuixIcons.Symbol.AiWriting,
                         label = stringResource(R.string.imagegen_card_action_edit),
                         surfaceBg = surfaceBg,
                         contentColor = titleColor,
@@ -457,7 +458,9 @@ private fun GeneratedImagesGalleryCard(
                             color = summaryColor,
                         )
                         Icon(
-                            imageVector = if (promptExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            painter = rememberSymbolPainter(
+                                if (promptExpanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
+                            ),
                             contentDescription = null,
                             tint = summaryColor,
                             modifier = Modifier.size(14.dp),
@@ -545,7 +548,7 @@ private fun GeneratedImageTile(
                     modifier = Modifier.padding(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Image),
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(22.dp),
@@ -570,7 +573,7 @@ private fun GeneratedImageTile(
 
 @Composable
 private fun ImageCardChipButton(
-    icon: ImageVector,
+    icon: VariableSymbol,
     label: String,
     surfaceBg: Color,
     contentColor: Color,
@@ -587,7 +590,7 @@ private fun ImageCardChipButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = label,
             tint = contentColor.copy(alpha = if (enabled) 0.85f else 0.4f),
             modifier = Modifier.size(14.dp),
@@ -628,7 +631,7 @@ private fun GeneratedImageStatusNotice(
         verticalAlignment = Alignment.Top,
     ) {
         Icon(
-            imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.AutoAwesome,
+            painter = rememberSymbolPainter(if (isError) MiuixIcons.Symbol.Error2 else MiuixIcons.Symbol.Ai),
             contentDescription = null,
             tint = tint,
             modifier = Modifier
