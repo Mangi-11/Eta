@@ -76,18 +76,21 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.BookOutline
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
-import top.yukonga.miuix.kmp.icon.glass.ClockOutline
-import top.yukonga.miuix.kmp.icon.glass.Contacts
-import top.yukonga.miuix.kmp.icon.glass.Delete
-import top.yukonga.miuix.kmp.icon.glass.Download
-import top.yukonga.miuix.kmp.icon.glass.Edit
-import top.yukonga.miuix.kmp.icon.glass.GridView
-import top.yukonga.miuix.kmp.icon.glass.More
-import top.yukonga.miuix.kmp.icon.glass.Pin
-import top.yukonga.miuix.kmp.icon.glass.Processor
-import top.yukonga.miuix.kmp.icon.glass.Search
+import top.yukonga.miuix.kmp.icon.symbol.Book
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.GridView
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Pin
+import top.yukonga.miuix.kmp.icon.symbol.Processor
+import top.yukonga.miuix.kmp.icon.symbol.Schedule
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -278,7 +281,7 @@ internal fun ConversationPanePanel(
 }
 
 private data class WorkbenchEntry(
-    val icon: ImageVector,
+    val icon: VariableSymbol,
     val title: String,
     val trailingValue: String? = null,
     val onClick: () -> Unit,
@@ -297,28 +300,28 @@ private fun PaneWorkbenchSection(
         ?: stringResource(R.string.conversation_model_unconfigured)
     val entries = listOf(
         WorkbenchEntry(
-            icon = MiuixIcons.Glass.Processor,
+            icon = MiuixIcons.Symbol.Processor,
             title = stringResource(R.string.conversation_dock_models),
             trailingValue = modelSummary,
             onClick = onOpenModelProviders,
         ),
         WorkbenchEntry(
-            icon = MiuixIcons.Glass.Contacts,
+            icon = MiuixIcons.Symbol.Contacts,
             title = stringResource(R.string.conversation_dock_characters),
             onClick = onOpenCharacters,
         ),
         WorkbenchEntry(
-            icon = MiuixIcons.Glass.GridView,
+            icon = MiuixIcons.Symbol.GridView,
             title = stringResource(R.string.route_tools),
             onClick = onOpenTools,
         ),
         WorkbenchEntry(
-            icon = MiuixIcons.Glass.BookOutline,
+            icon = MiuixIcons.Symbol.Book,
             title = stringResource(R.string.route_skills),
             onClick = onOpenSkills,
         ),
         WorkbenchEntry(
-            icon = MiuixIcons.Glass.ClockOutline,
+            icon = MiuixIcons.Symbol.Schedule,
             title = stringResource(R.string.route_scheduled_tasks),
             onClick = onOpenScheduledTasks,
         ),
@@ -367,7 +370,7 @@ private fun WorkbenchRow(entry: WorkbenchEntry) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = entry.icon,
+            painter = rememberSymbolPainter(entry.icon),
             contentDescription = null,
             modifier = Modifier.size(ConversationPanelMetrics.WorkbenchIconSize),
             tint = colors.onSurface.copy(alpha = 0.85f),
@@ -394,7 +397,7 @@ private fun WorkbenchRow(entry: WorkbenchEntry) {
             )
         }
         Icon(
-            imageVector = MiuixIcons.Glass.ChevronForward,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = 4.dp)
@@ -555,7 +558,7 @@ private fun ConversationHistoryRow(
                 )
             } else if (conversation.isPinned) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Pin,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Pin),
                     contentDescription = null,
                     modifier = Modifier
                         .padding(start = 6.dp)
@@ -584,7 +587,7 @@ private fun ConversationHistoryRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Glass.More,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                         contentDescription = moreLabel,
                         modifier = Modifier
                             .size(20.dp)
@@ -622,7 +625,7 @@ private fun ConversationHistoryRow(
         val menuContent: @Composable ColumnScope.() -> Unit = {
             GlassPopupItem(
                 text = pinText,
-                icon = MiuixIcons.Glass.Pin,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Pin),
                 onClick = {
                     showActionMenu = false
                     onTogglePin()
@@ -630,7 +633,7 @@ private fun ConversationHistoryRow(
             )
             GlassPopupItem(
                 text = renameText,
-                icon = MiuixIcons.Glass.Edit,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Edit),
                 onClick = {
                     showActionMenu = false
                     onRename()
@@ -638,7 +641,7 @@ private fun ConversationHistoryRow(
             )
             GlassPopupItem(
                 text = exportText,
-                icon = MiuixIcons.Glass.Download,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Download),
                 onClick = {
                     showActionMenu = false
                     onExport()
@@ -653,7 +656,7 @@ private fun ConversationHistoryRow(
             )
             GlassPopupItem(
                 text = deleteText,
-                icon = MiuixIcons.Glass.Delete,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
                 contentColor = MiuixTheme.colorScheme.error,
                 onClick = {
                     showActionMenu = false
@@ -670,7 +673,7 @@ private fun ConversationHistoryRow(
                     backdrop = overlayBackdrop,
                     anchorContent = {
                         Icon(
-                            imageVector = MiuixIcons.Glass.More,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
                             tint = summaryColor,
@@ -711,12 +714,21 @@ private fun EmptyConversations(isSearching: Boolean) {
                 .squircleSurface(color = badgeBg, cornerRadius = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = if (isSearching) MiuixIcons.Glass.Search else ConversationPaneIcons.BrandEta,
-                contentDescription = null,
-                modifier = Modifier.size(if (isSearching) 24.dp else 20.dp),
-                tint = primaryTextColor.copy(alpha = 0.72f),
-            )
+            if (isSearching) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = primaryTextColor.copy(alpha = 0.72f),
+                )
+            } else {
+                Icon(
+                    imageVector = ConversationPaneIcons.BrandEta,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = primaryTextColor.copy(alpha = 0.72f),
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         Text(

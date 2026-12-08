@@ -49,7 +49,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxLocation
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
@@ -82,7 +82,7 @@ internal fun CommunityCatalogScreen(
         onBack = onBack,
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Refresh,
+                icon = MiuixIcons.Symbol.Refresh,
                 contentDescription = stringResource(R.string.catalog_i18n_refresh),
                 enabled = !store.loading && !store.refreshing,
                 onClick = store::refresh,

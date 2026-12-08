@@ -61,7 +61,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -139,7 +139,7 @@ internal fun ImageGenGalleryScreen(
         actions = {
             if (records.isNotEmpty()) {
                 TopBarActionButton(
-                    icon = MiuixIcons.Glass.Delete,
+                    icon = MiuixIcons.Symbol.Delete,
                     contentDescription = stringResource(R.string.imagegen_gallery_clear_all_desc),
                     onClick = { confirmClearAll = true },
                 )

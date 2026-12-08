@@ -80,9 +80,10 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Copy
-import top.yukonga.miuix.kmp.icon.glass.Reply
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Reply
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -361,9 +362,10 @@ private fun BlockMenu(
             anchorBounds = anchorBounds,
             backdrop = overlayBackdrop,
         ) {
+            val copyIcon = rememberSymbolVector(MiuixIcons.Symbol.Copy)
             GlassPopupItem(
                 text = copyCommandText,
-                icon = MiuixIcons.Glass.Copy,
+                icon = copyIcon,
                 onClick = {
                     onDismiss()
                     onCopyCommand()
@@ -371,7 +373,7 @@ private fun BlockMenu(
             )
             GlassPopupItem(
                 text = copyOutputText,
-                icon = MiuixIcons.Glass.Copy,
+                icon = copyIcon,
                 enabled = hasOutput,
                 onClick = {
                     onDismiss()
@@ -380,7 +382,7 @@ private fun BlockMenu(
             )
             GlassPopupItem(
                 text = reinputText,
-                icon = MiuixIcons.Glass.Reply,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Reply),
                 onClick = {
                     onDismiss()
                     onReinput()

@@ -68,14 +68,16 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Computer
-import top.yukonga.miuix.kmp.icon.glass.GlobalVpn
-import top.yukonga.miuix.kmp.icon.glass.More
-import top.yukonga.miuix.kmp.icon.glass.NewMessage
-import top.yukonga.miuix.kmp.icon.glass.Sidebar
-import top.yukonga.miuix.kmp.icon.glass.VolumeOff
-import top.yukonga.miuix.kmp.icon.glass.VolumeUp
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.NewMessage
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
+import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
+import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -320,7 +322,7 @@ private fun HomeTopBar(
                 backdrop = buttonBackdrop,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Sidebar,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Sidebar),
                     modifier = Modifier.size(28.dp),
                     tint = MiuixTheme.colorScheme.onSurface,
                     contentDescription = stringResource(R.string.action_conversation_history),
@@ -380,7 +382,7 @@ private fun TopBarOverflowMenu(
         ),
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.More,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
             modifier = Modifier
                 .size(28.dp)
                 .glassPopupAnchorContent(moreAnchor),
@@ -398,7 +400,7 @@ private fun TopBarOverflowMenu(
                 backdrop = overlayBackdrop,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Glass.More,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
                         tint = MiuixTheme.colorScheme.onSurface,
@@ -407,7 +409,7 @@ private fun TopBarOverflowMenu(
             ) {
                 GlassPopupItem(
                     text = newConversationText,
-                    icon = MiuixIcons.Glass.NewMessage,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.NewMessage),
                     onClick = {
                         showMenu = false
                         onNewConversation()
@@ -415,7 +417,7 @@ private fun TopBarOverflowMenu(
                 )
                 GlassPopupItem(
                     text = openTerminalText,
-                    icon = MiuixIcons.Glass.Computer,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Computer),
                     onClick = {
                         showMenu = false
                         onOpenTerminal()
@@ -423,7 +425,7 @@ private fun TopBarOverflowMenu(
                 )
                 GlassPopupItem(
                     text = openBrowserText,
-                    icon = MiuixIcons.Glass.GlobalVpn,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.GlobalVpn),
                     onClick = {
                         showMenu = false
                         onOpenBrowser()
@@ -432,7 +434,9 @@ private fun TopBarOverflowMenu(
                 if (hasSpeechPlayback) {
                     GlassPopupItem(
                         text = autoReadText,
-                        icon = if (autoReadEnabled) MiuixIcons.Glass.VolumeUp else MiuixIcons.Glass.VolumeOff,
+                        icon = rememberSymbolVector(
+                            if (autoReadEnabled) MiuixIcons.Symbol.VolumeUp else MiuixIcons.Symbol.VolumeOff,
+                        ),
                         onClick = {
                             showMenu = false
                             speechSettings?.let { current ->

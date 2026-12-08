@@ -90,8 +90,9 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.glass.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterials
@@ -557,7 +558,7 @@ private fun GlassModelPopupItem(
             }
         }
         Icon(
-            imageVector = MiuixIcons.Basic.Check,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok, weight = SymbolWeights.Max),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = GlassPopupDefaults.ItemIconGap)
@@ -852,7 +853,7 @@ private fun ModelPickerOptionRow(
         Color.Transparent
     }
     val contentColor = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-    val checkIcon = MiuixIcons.Glass.Ok
+    val checkPainter = rememberSymbolPainter(MiuixIcons.Symbol.Ok)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -897,7 +898,7 @@ private fun ModelPickerOptionRow(
         if (selected) {
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
-                imageVector = checkIcon,
+                painter = checkPainter,
                 contentDescription = stringResource(R.string.ui_current_model_a0af8f),
                 modifier = Modifier.size(18.dp),
                 tint = contentColor,

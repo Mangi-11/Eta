@@ -83,7 +83,7 @@ import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -349,7 +349,7 @@ internal fun ScheduledTaskEditorScreen(
         modifier = Modifier.imePadding(),
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Ok,
+                icon = MiuixIcons.Symbol.Ok,
                 contentDescription = stringResource(R.string.action_save),
                 enabled = canSave,
                 onClick = onSaveClick,

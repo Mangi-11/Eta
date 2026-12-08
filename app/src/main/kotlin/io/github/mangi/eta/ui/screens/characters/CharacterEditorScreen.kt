@@ -53,8 +53,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
-import top.yukonga.miuix.kmp.icon.glass.Ok
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -78,7 +79,7 @@ internal fun CharacterEditorScreen(
         modifier = Modifier.imePadding(),
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Ok,
+                icon = MiuixIcons.Symbol.Ok,
                 contentDescription = saveActionDesc,
                 enabled = canSave,
                 onClick = { store.saveEditor(onSaved) },
@@ -282,7 +283,7 @@ internal fun ExpandableSectionCard(
             }
             Spacer(Modifier.width(8.dp))
             Image(
-                imageVector = MiuixIcons.Glass.ChevronForward,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                 contentDescription = null,
                 modifier = Modifier
                     .size(15.dp)

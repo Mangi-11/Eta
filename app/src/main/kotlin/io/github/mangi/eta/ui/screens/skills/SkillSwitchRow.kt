@@ -36,10 +36,12 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Delete
-import top.yukonga.miuix.kmp.icon.glass.Info
-import top.yukonga.miuix.kmp.icon.glass.More
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -72,7 +74,7 @@ internal fun SkillSwitchRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.More,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                     contentDescription = stringResource(R.string.skills_more_named, skill.name),
                     modifier = Modifier
                         .size(20.dp)
@@ -112,7 +114,7 @@ internal fun SkillSwitchRow(
             backdrop = overlayBackdrop,
             anchorContent = {
                 Icon(
-                    imageVector = MiuixIcons.Glass.More,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -121,7 +123,7 @@ internal fun SkillSwitchRow(
         ) {
             GlassPopupItem(
                 text = stringResource(R.string.ui_view_description),
-                icon = MiuixIcons.Glass.Info,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Info),
                 onClick = {
                     showMenu = false
                     showDescription = true
@@ -137,7 +139,7 @@ internal fun SkillSwitchRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.ui_delete_3755f5),
-                    icon = MiuixIcons.Glass.Delete,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
                     enabled = enabled,
                     contentColor = MiuixTheme.colorScheme.error,
                     onClick = {

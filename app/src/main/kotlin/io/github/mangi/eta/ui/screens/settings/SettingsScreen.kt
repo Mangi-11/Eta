@@ -92,7 +92,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
+import top.yukonga.miuix.kmp.icon.symbol.SecurityStatus
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -116,6 +118,25 @@ private fun SettingsIcon(
 ) {
     Icon(
         imageVector = icon,
+        contentDescription = null,
+        modifier = Modifier
+            .padding(end = 8.dp)
+            .size(24.dp),
+        tint = if (enabled) {
+            MiuixTheme.colorScheme.onBackground
+        } else {
+            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+        },
+    )
+}
+
+@Composable
+private fun SettingsIcon(
+    icon: VariableSymbol,
+    enabled: Boolean = true,
+) {
+    Icon(
+        painter = rememberSymbolPainter(icon),
         contentDescription = null,
         modifier = Modifier
             .padding(end = 8.dp)
@@ -713,7 +734,7 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.ui_permission_health_3048bb),
-                    startAction = { SettingsIcon(MiuixIcons.Glass.SecurityStatus) },
+                    startAction = { SettingsIcon(MiuixIcons.Symbol.SecurityStatus) },
                     onClick = { onNavigate(AppRoute.Permissions) },
                 )
                 ArrowPreference(

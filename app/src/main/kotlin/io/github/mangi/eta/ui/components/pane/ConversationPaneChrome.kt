@@ -76,12 +76,14 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.SearchCleanup
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.NewMessage
-import top.yukonga.miuix.kmp.icon.glass.Search
-import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.NewMessage
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
+import top.yukonga.miuix.kmp.icon.symbol.SecurityStatus
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -109,7 +111,7 @@ internal object ConversationPanelMetrics {
 
     val WorkbenchCornerRadius = 22.dp
     val WorkbenchRowMinHeight = 46.dp
-    // MiuixIcons.Glass 视口四周带安全边距，24.dp 渲染对应约 18.dp 光学主体，匹配 15.sp 标题。
+    // MiuixIcons.Symbol 视口四周带安全边距，24.dp 渲染对应约 18.dp 光学主体，匹配 15.sp 标题。
     val WorkbenchIconSize = 24.dp
     val WorkbenchRowHorizontalPadding = 16.dp
     val WorkbenchIconGap = 12.dp
@@ -249,7 +251,7 @@ private fun PaneNewChatButton(
         size = GlassTopAppBarDefaults.ButtonSize,
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.NewMessage,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.NewMessage),
             contentDescription = description,
             modifier = Modifier.size(28.dp),
             tint = colors.onSurface,
@@ -406,7 +408,7 @@ internal fun ConversationPaneBottomDock(
                                     ),
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = MiuixIcons.Glass.Search,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                                         contentDescription = null,
                                         modifier = Modifier
                                             .padding(start = 14.dp, end = 8.dp)
@@ -430,7 +432,7 @@ internal fun ConversationPaneBottomDock(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = MiuixIcons.Basic.SearchCleanup,
+                                                painter = rememberSymbolPainter(MiuixIcons.Symbol.SearchBoxClear),
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp),
                                                 tint = colors.onSurfaceVariantActions,
@@ -454,7 +456,7 @@ internal fun ConversationPaneBottomDock(
                                     size = ConversationPanelMetrics.DockButtonSize,
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Glass.Close,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                                         contentDescription = cancelText,
                                         modifier = Modifier.size(24.dp),
                                         tint = colors.onSurface,
@@ -564,7 +566,7 @@ private fun PaneDockActionButtons(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         PaneDockCircleButton(
-            icon = MiuixIcons.Glass.SecurityStatus,
+            icon = MiuixIcons.Symbol.SecurityStatus,
             contentDescription = permissionsDesc,
             showBadge = hasPermissionAttention,
             enabled = enabled,
@@ -573,7 +575,7 @@ private fun PaneDockActionButtons(
         )
         Spacer(Modifier.width(ConversationPanelMetrics.BottomDockGap))
         PaneDockCircleButton(
-            icon = MiuixIcons.Glass.SettingsFill,
+            icon = MiuixIcons.Symbol.Settings,
             contentDescription = settingsDesc,
             showBadge = false,
             enabled = enabled,
@@ -585,7 +587,7 @@ private fun PaneDockActionButtons(
 
 @Composable
 private fun PaneDockCircleButton(
-    icon: ImageVector,
+    icon: VariableSymbol,
     contentDescription: String,
     showBadge: Boolean,
     enabled: Boolean,
@@ -604,7 +606,7 @@ private fun PaneDockCircleButton(
             modifier = Modifier.fillMaxSize(),
         ) {
             Icon(
-                imageVector = icon,
+                painter = rememberSymbolPainter(icon),
                 contentDescription = contentDescription,
                 modifier = Modifier.size(28.dp),
                 tint = iconTint,

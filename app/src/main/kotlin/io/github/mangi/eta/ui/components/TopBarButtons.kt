@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -14,7 +13,9 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -32,7 +33,7 @@ fun TopBarBackButton(
         modifier = modifier,
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.ChevronBackward,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward),
             contentDescription = stringResource(R.string.action_back),
             modifier = Modifier.size(28.dp),
             tint = MiuixTheme.colorScheme.onSurface,
@@ -41,11 +42,11 @@ fun TopBarBackButton(
 }
 
 /**
- * 玻璃顶栏内的动作按钮：统一 28.dp Glass 图标尺寸，并在禁用态阻断点击与补齐无障碍语义。
+ * 玻璃顶栏内的动作按钮：统一 28.dp Symbol 图标尺寸，并在禁用态阻断点击与补齐无障碍语义。
  */
 @Composable
 internal fun TopBarActionButton(
-    icon: ImageVector,
+    icon: VariableSymbol,
     contentDescription: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -60,7 +61,7 @@ internal fun TopBarActionButton(
         modifier = modifier.then(if (!enabled) Modifier.semantics { disabled() } else Modifier),
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = contentDescription,
             modifier = Modifier.size(28.dp),
             tint = resolvedTint,

@@ -73,7 +73,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -109,7 +109,7 @@ internal fun AgentMemoryScreen(
         onBack = { onAction(AgentMemoryAction.NavigateBack) },
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Delete,
+                icon = MiuixIcons.Symbol.Delete,
                 contentDescription = stringResource(R.string.ui_clear_all_memory_a43bd3),
                 enabled = canClear,
                 onClick = { showClearDialog = true },
