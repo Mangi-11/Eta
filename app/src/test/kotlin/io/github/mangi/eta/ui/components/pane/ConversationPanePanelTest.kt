@@ -121,9 +121,7 @@ class ConversationPanePanelTest {
         var newChatCount = 0
         var selectedConversation: String? = null
         var modelsClicks = 0
-        var charactersClicks = 0
-        var toolsClicks = 0
-        var skillsClicks = 0
+        var scheduledTasksClicks = 0
         var permissionsClicks = 0
         var settingsClicks = 0
 
@@ -149,9 +147,10 @@ class ConversationPanePanelTest {
                         onConversationDelete = {},
                         onOpenSettings = { settingsClicks++ },
                         onOpenModelProviders = { modelsClicks++ },
-                        onOpenTools = { toolsClicks++ },
-                        onOpenSkills = { skillsClicks++ },
-                        onOpenCharacters = { charactersClicks++ },
+                        onOpenTools = {},
+                        onOpenSkills = {},
+                        onOpenScheduledTasks = { scheduledTasksClicks++ },
+                        onOpenCharacters = {},
                         onOpenPermissions = { permissionsClicks++ },
                         activeModelLabel = "claude-sonnet-4",
                         hasPermissionAttention = hasPermissionAttention,
@@ -161,14 +160,20 @@ class ConversationPanePanelTest {
                 }
             }
 
+            val modelsLabel = activity.getString(R.string.conversation_dock_models)
+            val scheduledLabel = activity.getString(R.string.route_scheduled_tasks)
             for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
                 appearance = AppearanceSettings(themeMode = theme)
                 pumpFrames(activity, frameClock)
 
                 val allTexts = collectAllTexts(activity)
                 assertTrue(
-                    "Expected workbench models entry for $theme",
-                    allTexts.any { it.contains("claude-sonnet-4") },
+                    "Expected shortcuts models entry for $theme",
+                    allTexts.any { it == modelsLabel },
+                )
+                assertTrue(
+                    "Expected shortcuts scheduled tasks entry for $theme",
+                    allTexts.any { it == scheduledLabel },
                 )
                 assertTrue(
                     "Expected conversation title for $theme",
@@ -176,29 +181,25 @@ class ConversationPanePanelTest {
                 )
             }
 
-            // 切回浅色验证工作台、底栏与新建按钮交互
+            // 切回浅色验证快捷入口、底栏与新建按钮交互
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)
             pumpFrames(activity, frameClock)
 
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
-            clickByLabel(activity, activity.getString(R.string.route_skills))
+            clickByLabel(activity, modelsLabel)
+            clickByLabel(activity, scheduledLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_permission_attention))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             clickByLabel(activity, "置顶系统调试")
 
             assertEquals(1, newChatCount)
             assertEquals(1, modelsClicks)
-            assertEquals(1, charactersClicks)
-            assertEquals(1, toolsClicks)
-            assertEquals(1, skillsClicks)
+            assertEquals(1, scheduledTasksClicks)
             assertEquals(1, permissionsClicks)
             assertEquals(1, settingsClicks)
             assertEquals("conv-pinned", selectedConversation)
 
-            // 权限全部就绪后描述切换为正常“权限”，搜索时工作台收起以聚焦结果
+            // 权限全部就绪后描述切换为正常“权限”，搜索时快捷入口收起以聚焦结果
             hasPermissionAttention = false
             paneState = paneState.copy(searchQuery = "咖啡")
             pumpFrames(activity, frameClock)
@@ -208,39 +209,35 @@ class ConversationPanePanelTest {
 
             val searchTexts = collectAllTexts(activity)
             assertFalse(
-                "Workbench should hide while searching: $searchTexts",
-                searchTexts.any { it == "claude-sonnet-4" },
+                "Shortcuts should hide while searching: $searchTexts",
+                searchTexts.any { it == scheduledLabel },
             )
             assertTrue(
                 "Healthy permission button should use default label",
                 searchTexts.any { it == activity.getString(R.string.route_permissions) },
             )
 
-            // 点击清空按钮恢复工作台展示
+            // 点击清空按钮恢复快捷入口展示
             clickByLabel(activity, activity.getString(R.string.page_clear_84fcd7))
             pumpFrames(activity, frameClock)
             assertEquals("", paneState.searchQuery)
             val restoredTexts = collectAllTexts(activity)
             assertTrue(
-                "Workbench should reappear after clearing search",
-                restoredTexts.any { it == "claude-sonnet-4" },
+                "Shortcuts should reappear after clearing search",
+                restoredTexts.any { it == scheduledLabel },
             )
 
-            // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
+            // 深色模式下同样验证新建对话、快捷入口与底栏圆形按钮点击
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.DARK)
             pumpFrames(activity, frameClock)
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
-            clickByLabel(activity, activity.getString(R.string.route_skills))
+            clickByLabel(activity, modelsLabel)
+            clickByLabel(activity, scheduledLabel)
             clickByLabel(activity, activity.getString(R.string.route_permissions))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             assertEquals(2, newChatCount)
             assertEquals(2, modelsClicks)
-            assertEquals(2, charactersClicks)
-            assertEquals(2, toolsClicks)
-            assertEquals(2, skillsClicks)
+            assertEquals(2, scheduledTasksClicks)
             assertEquals(2, permissionsClicks)
             assertEquals(2, settingsClicks)
         } finally {
@@ -529,6 +526,131 @@ class ConversationPanePanelTest {
 
             assertEquals(0, permissionsClicks)
             assertEquals(0, settingsClicks)
+        } finally {
+            recomposer.cancel()
+            recomposeScope.cancel()
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            controller.pause().stop().destroy()
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
+    fun sidePaneMultiSelectAllowsBatchDeleteAndBackExitsSelection() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val frameClock = BroadcastFrameClock()
+        val recomposeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + frameClock)
+        val recomposer = Recomposer(recomposeScope.coroutineContext)
+
+        val conversations = listOf(
+            ConversationSummaryUi(
+                id = "conv-1",
+                title = "第一条对话",
+                preview = "内容一",
+                timeLabel = "今天",
+                updatedAtMillis = System.currentTimeMillis(),
+                mode = ConversationModeUi.Chat,
+            ),
+            ConversationSummaryUi(
+                id = "conv-2",
+                title = "第二条对话",
+                preview = "内容二",
+                timeLabel = "今天",
+                updatedAtMillis = System.currentTimeMillis() - 1_000L,
+                mode = ConversationModeUi.Chat,
+            ),
+        )
+        var paneState by mutableStateOf(
+            ConversationPaneUiState(
+                conversations = conversations,
+                selectedConversationId = "conv-1",
+                searchQuery = "",
+            ),
+        )
+        var paneDismissCount = 0
+        var deletedIds: List<String> = emptyList()
+
+        try {
+            mountWithDeterministicRecomposer(activity, recomposeScope, recomposer) {
+                AgentAppTheme(appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)) {
+                    ConversationSidePaneScaffold(
+                        state = paneState,
+                        visible = true,
+                        backHandlerEnabled = true,
+                        onOpen = {},
+                        onDismiss = { paneDismissCount++ },
+                        onSearchChange = {},
+                        onNewConversation = {},
+                        onConversationSelected = {},
+                        onConversationTogglePin = {},
+                        onConversationRename = {},
+                        onConversationExport = {},
+                        onConversationDelete = {},
+                        onConversationsDelete = { targets, onConfirmed ->
+                            deletedIds = targets.map { it.id }
+                            paneState = paneState.copy(
+                                conversations = paneState.conversations.filterNot { it.id in deletedIds },
+                            )
+                            onConfirmed()
+                        },
+                        onOpenSettings = {},
+                        onOpenModelProviders = {},
+                        onOpenTools = {},
+                        onOpenSkills = {},
+                        onOpenCharacters = {},
+                        onOpenPermissions = {},
+                    ) {
+                        Box(Modifier.fillMaxSize())
+                    }
+                }
+            }
+            repeat(6) { pumpFrames(activity, frameClock) }
+
+            fun rowTopY(title: String): Float =
+                collectSemanticsNodes(activity.window.decorView)
+                    .first { node ->
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == title }
+                    }
+                    .boundsInWindow.top
+
+            val beforeFirstY = rowTopY("第一条对话")
+            val beforeSecondY = rowTopY("第二条对话")
+
+            // 通过选中行的「更多」菜单进入多选模式
+            clickByLabel(activity, activity.getString(R.string.action_more))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            clickByLabel(activity, activity.getString(R.string.action_multi_select))
+            repeat(10) { pumpFrames(activity, frameClock) }
+
+            val selectAllLabel = activity.getString(R.string.conversation_select_all)
+            assertTrue("Expected select all action in multi-select mode", collectAllTexts(activity).any { it == selectAllLabel })
+            assertEquals("Row 1 Y must stay invariant entering selection", beforeFirstY, rowTopY("第一条对话"), 0.01f)
+            assertEquals("Row 2 Y must stay invariant entering selection", beforeSecondY, rowTopY("第二条对话"), 0.01f)
+
+            // 取消退出多选：每一帧及最终静止态纵向坐标均不跳动
+            clickByLabel(activity, activity.getString(R.string.action_cancel))
+            repeat(12) {
+                pumpFrames(activity, frameClock)
+                assertEquals("Row 1 Y must not jitter during exit", beforeFirstY, rowTopY("第一条对话"), 0.01f)
+                assertEquals("Row 2 Y must not jitter during exit", beforeSecondY, rowTopY("第二条对话"), 0.01f)
+            }
+            assertFalse("Should exit selection mode after cancel", collectAllTexts(activity).any { it == selectAllLabel })
+
+            // 再次进入多选，点击全选并触发批量删除
+            clickByLabel(activity, activity.getString(R.string.action_more))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            clickByLabel(activity, activity.getString(R.string.action_multi_select))
+            repeat(8) { pumpFrames(activity, frameClock) }
+            clickByLabel(activity, selectAllLabel)
+            repeat(4) { pumpFrames(activity, frameClock) }
+            val deleteTwoLabel = activity.resources.getQuantityString(R.plurals.conversation_batch_delete_action, 2, 2)
+            clickByLabel(activity, deleteTwoLabel)
+            repeat(6) { pumpFrames(activity, frameClock) }
+
+            assertEquals(listOf("conv-1", "conv-2"), deletedIds)
+            assertEquals(0, paneDismissCount)
+            assertFalse("Should exit selection mode after confirm", collectAllTexts(activity).any { it == selectAllLabel })
         } finally {
             recomposer.cancel()
             recomposeScope.cancel()

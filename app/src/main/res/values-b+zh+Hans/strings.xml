@@ -206,6 +206,25 @@
   <string name="conversation_rename_hint">对话名称</string>
   <string name="conversation_delete_title">删除对话？</string>
   <string name="conversation_delete_message">该对话及其中的消息将被永久删除。</string>
+  <string name="action_multi_select">多选</string>
+  <string name="conversation_select_title">选择对话</string>
+  <string name="conversation_select_all">全选</string>
+  <string name="conversation_deselect_all">取消全选</string>
+  <plurals name="conversation_selected_count">
+    <item quantity="other">已选 %d 项</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_action">
+    <item quantity="other">删除（%d）</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_title">
+    <item quantity="other">删除 %d 条对话？</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_body">
+    <item quantity="other">选中的 %d 条对话及其中的消息将被永久删除。</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_active_body">
+    <item quantity="other">选中的 %d 条对话中包含正在运行的任务，删除将先停止任务并永久清空消息。</item>
+  </plurals>
   <string name="conversation_delete_message_title">删除消息？</string>
   <string name="conversation_delete_message_body">这条消息将被删除。</string>
   <plurals name="conversation_delete_later_turns">
@@ -296,6 +315,7 @@
   <string name="conversation_regenerate_current_turn">当前轮次将由新生成的回复替换。</string>
   <string name="time_now">现在</string>
   <string name="conversation_section_pinned">置顶</string>
+  <string name="conversation_section_history">历史对话</string>
   <string name="conversation_section_today">今天</string>
   <string name="conversation_dock_models">模型</string>
   <string name="conversation_preview_reasoning">Eta 正在思考</string>

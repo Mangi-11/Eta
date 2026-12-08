@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
+import io.github.mangi.eta.ui.layout.BottomBarBackdropLayout
 import io.github.mangi.eta.ui.layout.TopBarBackdropLayout
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
@@ -18,6 +19,8 @@ import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+
+internal val BarBackdropOverhang = 20.dp
 
 @Composable
 internal fun progressiveTopBarBackdrop(backdrop: Backdrop?): Backdrop? =
@@ -62,7 +65,54 @@ internal fun TopBarBackdrop(
     TopBarBackdropLayout(
         modifier = modifier,
         backgroundHeight = { height ->
-            if (progressiveBackdrop != null) height + 20.dp.roundToPx()
+            if (progressiveBackdrop != null) height + BarBackdropOverhang.roundToPx()
+            else height + GlassTopAppBarDefaults.BandOverhang.roundToPx()
+        },
+        backgroundModifier = background,
+        content = content,
+    )
+}
+
+@Composable
+internal fun BottomBarBackdrop(
+    progressiveBackdrop: Backdrop?,
+    backgroundColor: Color,
+    fallbackBrush: Brush,
+    modifier: Modifier = Modifier,
+    captureModifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val background = if (progressiveBackdrop != null) {
+        val tint = remember(backgroundColor) { listOf(BlendColorEntry(backgroundColor.copy(alpha = 0.2f))) }
+        val scrimBrush = remember(backgroundColor) {
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.1f to backgroundColor.copy(alpha = 0.05f),
+                0.25f to backgroundColor.copy(alpha = 0.16f),
+                0.5f to backgroundColor.copy(alpha = 0.32f),
+                0.75f to backgroundColor.copy(alpha = 0.44f),
+                1f to backgroundColor.copy(alpha = 0.50f),
+            )
+        }
+        captureModifier
+            .progressiveTextureBlur(
+                backdrop = progressiveBackdrop,
+                shape = RectangleShape,
+                gradient = ProgressiveBlur.Bottom.copy(curve = 0.25f),
+                blurRadius = GlassTopAppBarDefaults.ProgressiveBlurRadius.value,
+                colors = BlurDefaults.blurColors(blendColors = tint),
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = scrimBrush)
+            }
+    } else {
+        Modifier.background(fallbackBrush)
+    }
+    BottomBarBackdropLayout(
+        modifier = modifier,
+        backgroundHeight = { height ->
+            if (progressiveBackdrop != null) height + BarBackdropOverhang.roundToPx()
             else height + GlassTopAppBarDefaults.BandOverhang.roundToPx()
         },
         backgroundModifier = background,

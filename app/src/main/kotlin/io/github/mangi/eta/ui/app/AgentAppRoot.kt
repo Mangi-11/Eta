@@ -199,6 +199,7 @@ fun AgentAppRoot(
     var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    var conversationBatchDeleteTarget by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
     var conversationExportTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var messageDeleteTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     var messageRegenerateTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
@@ -363,6 +364,14 @@ fun AgentAppRoot(
             },
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
+            },
+            onConversationsDelete = { conversations, onConfirmed ->
+                if (conversations.isNotEmpty()) {
+                    conversationBatchDeleteTarget = BatchConversationDeleteRequest(
+                        conversations = conversations,
+                        onConfirmed = onConfirmed,
+                    )
+                }
             },
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
@@ -992,6 +1001,59 @@ fun AgentAppRoot(
         )
     }
 
+    var retainedBatchDelete by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
+    conversationBatchDeleteTarget?.let { retainedBatchDelete = it }
+    val batchDeleteCount = retainedBatchDelete?.conversations?.size ?: 0
+    val batchHasActiveRun = retainedBatchDelete?.conversations?.any { it.isActiveRun } == true
+    val batchDeleteSummary = if (batchDeleteCount > 0) {
+        pluralStringResource(
+            if (batchHasActiveRun) {
+                R.plurals.conversation_batch_delete_active_body
+            } else {
+                R.plurals.conversation_batch_delete_body
+            },
+            batchDeleteCount,
+            batchDeleteCount,
+        )
+    } else {
+        ""
+    }
+    GlassDialog(
+        show = conversationBatchDeleteTarget != null,
+        backdrop = sceneBackdrop,
+        title = pluralStringResource(
+            R.plurals.conversation_batch_delete_title,
+            batchDeleteCount.coerceAtLeast(1),
+            batchDeleteCount,
+        ),
+        summary = batchDeleteSummary,
+        onDismissRequest = { conversationBatchDeleteTarget = null },
+        onDismissFinished = { if (conversationBatchDeleteTarget == null) retainedBatchDelete = null },
+    ) {
+        DialogActions(
+            confirmText = stringResource(
+                if (batchHasActiveRun) {
+                    R.string.conversation_stop_and_delete
+                } else {
+                    R.string.action_delete
+                },
+            ),
+            destructive = true,
+            onCancel = { conversationBatchDeleteTarget = null },
+            onConfirm = {
+                retainedBatchDelete?.let { request ->
+                    val ids = request.conversations.mapTo(linkedSetOf()) { it.id }
+                    if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey in ids) {
+                        navigator.popToHome()
+                    }
+                    agentState.deleteConversations(ids)
+                    request.onConfirmed()
+                }
+                conversationBatchDeleteTarget = null
+            },
+        )
+    }
+
     var retainedDeleteMessage by remember { mutableStateOf<MessageMutationTarget?>(null) }
     messageDeleteTarget?.let { retainedDeleteMessage = it }
     val deleteMessageSummary = retainedDeleteMessage?.let { target ->
@@ -1066,6 +1128,11 @@ private val CorePermissionAttentionIds = setOf(
     "overlay",
     "accessibility",
     "notifications",
+)
+
+private data class BatchConversationDeleteRequest(
+    val conversations: List<ConversationSummaryUi>,
+    val onConfirmed: () -> Unit,
 )
 
 private data class MessageMutationTarget(

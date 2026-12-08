@@ -205,6 +205,30 @@
   <string name="conversation_rename_hint">Conversation name</string>
   <string name="conversation_delete_title">Delete conversation?</string>
   <string name="conversation_delete_message">This conversation and its messages will be permanently deleted.</string>
+  <string name="action_multi_select">Select</string>
+  <string name="conversation_select_title">Select conversations</string>
+  <string name="conversation_select_all">Select all</string>
+  <string name="conversation_deselect_all">Deselect all</string>
+  <plurals name="conversation_selected_count">
+    <item quantity="one">%d selected</item>
+    <item quantity="other">%d selected</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_action">
+    <item quantity="one">Delete (%d)</item>
+    <item quantity="other">Delete (%d)</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_title">
+    <item quantity="one">Delete %d conversation?</item>
+    <item quantity="other">Delete %d conversations?</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_body">
+    <item quantity="one">The selected conversation and its messages will be permanently deleted.</item>
+    <item quantity="other">The %d selected conversations and their messages will be permanently deleted.</item>
+  </plurals>
+  <plurals name="conversation_batch_delete_active_body">
+    <item quantity="one">The selected conversation is still running. Deleting it will stop the task and remove its messages.</item>
+    <item quantity="other">Some of the %d selected conversations are still running. Deleting them will stop active tasks and remove their messages.</item>
+  </plurals>
   <string name="conversation_delete_message_title">Delete message?</string>
   <string name="conversation_delete_message_body">This message will be deleted.</string>
   <plurals name="conversation_delete_later_turns">
@@ -232,6 +256,7 @@
   <string name="time_recent">Recent</string>
   <string name="time_now">Now</string>
   <string name="conversation_section_pinned">Pinned</string>
+  <string name="conversation_section_history">History</string>
   <string name="conversation_section_today">Today</string>
   <string name="conversation_dock_models">Models</string>
   <string name="conversation_preview_reasoning">Eta is reasoning</string>
