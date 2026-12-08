@@ -183,9 +183,7 @@ private fun SettingsPageContent(
         }
     }
     val effortOptions = remember(effectiveCapabilities) {
-        effectiveCapabilities?.selectableEfforts
-            ?.filter { it != ReasoningEffort.OFF }
-            .orEmpty()
+        effectiveCapabilities?.selectableEfforts.orEmpty()
     }
     val providerDefaultLabel = stringResource(R.string.conversation_title_settings_reasoning_provider_default)
     val effortLabels = remember(effortOptions, providerDefaultLabel) {
@@ -196,27 +194,14 @@ private fun SettingsPageContent(
             }
         }
     }
-    val defaultThinkingKey = Prefs.Keys.AGENT_THINKING_ENABLED
-    val defaultThinkingFallback = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(defaultThinkingKey)
-    var defaultThinkingEnabled by remember(agentPrefs) {
-        mutableStateOf(
-            agentPrefs?.getBoolean(defaultThinkingKey, defaultThinkingFallback)
-                ?: enhancementHistory.checked(defaultThinkingKey, defaultThinkingFallback),
-        )
-    }
     var savedDefaultEffort by remember(agentPrefs) {
         mutableStateOf(Prefs.defaultReasoningEffort(agentPrefs))
     }
     DisposableEffect(agentPrefs) {
         val targetPrefs = agentPrefs ?: return@DisposableEffect onDispose {}
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
-            when (key) {
-                defaultThinkingKey -> {
-                    defaultThinkingEnabled = changedPrefs.getBoolean(defaultThinkingKey, defaultThinkingFallback)
-                }
-                Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT -> {
-                    savedDefaultEffort = Prefs.defaultReasoningEffort(changedPrefs)
-                }
+            if (key == Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT) {
+                savedDefaultEffort = Prefs.defaultReasoningEffort(changedPrefs)
             }
         }
         targetPrefs.registerOnSharedPreferenceChangeListener(listener)
@@ -234,6 +219,7 @@ private fun SettingsPageContent(
         if (chosen != null && targetPrefs != null) {
             if (putStringSync(targetPrefs, Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, chosen.wireValue)) {
                 savedDefaultEffort = chosen
+                Prefs.reconcileAgentPreferences(EtaApp.serviceInstance)
             } else {
                 Toast.makeText(
                     context.applicationContext,
@@ -245,7 +231,7 @@ private fun SettingsPageContent(
     }
     val defaultEffortTitle = stringResource(R.string.settings_default_reasoning_effort)
     val defaultEffortUnsupported = stringResource(R.string.conversation_title_settings_reasoning_unsupported)
-    val defaultEffortEnabled = agentPrefs != null && defaultThinkingEnabled && effortOptions.size > 1
+    val defaultEffortEnabled = agentPrefs != null && effortOptions.size > 1
     var powerAssistantTarget by remember(prefs) {
         mutableStateOf(prefs?.let(Prefs::powerAssistantTarget) ?: enhancementHistory.powerTarget())
     }
@@ -412,13 +398,6 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.ui_model_provider_e8c7f5),
                     summary = providerSummary,
                     onClick = { onNavigate(AppRoute.ModelProviders) },
-                )
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = stringResource(R.string.ui_deep_thinking_enabled_by_default_c032d6),
-                    key = Prefs.Keys.AGENT_THINKING_ENABLED,
-                    history = enhancementHistory,
                 )
                 if (effortOptions.size > 1) {
                     GlassDropdownPreference(

@@ -108,10 +108,8 @@ class AgentRuntimePolicyTest {
     }
 
     @Test
-    fun explicitReasoningInRequestIsNotSuppressedWhenDefaultThinkingPreferenceIsOff() {
-        val preferences = booleanPreferences { key, default ->
-            if (key == Prefs.Keys.AGENT_THINKING_ENABLED) false else default
-        }
+    fun explicitReasoningInRequestIsNotSuppressedByRuntimePermissions() {
+        val preferences = booleanPreferences { _, default -> default }
         val permissions = AgentRuntimePolicy.permissions(preferences)
         val constrained = AgentRuntimePolicy.constrain(
             config = modelConfig(

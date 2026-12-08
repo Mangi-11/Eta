@@ -43,7 +43,6 @@ internal object Prefs {
         const val AGENT_DEVICE_DIRECT_TOOLS = "agent_device_direct_tools"
         const val AGENT_DEVICE_SENSITIVE_READ_TOOLS = "agent_device_sensitive_read_tools"
         const val AGENT_DEVICE_SENSITIVE_ACTION_TOOLS = "agent_device_sensitive_action_tools"
-        const val AGENT_THINKING_ENABLED = "agent_thinking_enabled"
         const val AGENT_DEFAULT_REASONING_EFFORT = "agent_default_reasoning_effort"
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
@@ -63,7 +62,6 @@ internal object Prefs {
             AGENT_DEVICE_DIRECT_TOOLS to true,
             AGENT_DEVICE_SENSITIVE_READ_TOOLS to true,
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS to true,
-            AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPACTION_ENABLED to true,
             AGENT_SUBAGENT_ENABLED to true,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
@@ -77,7 +75,6 @@ internal object Prefs {
             AGENT_DEVICE_DIRECT_TOOLS,
             AGENT_DEVICE_SENSITIVE_READ_TOOLS,
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
-            AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPACTION_ENABLED,
             AGENT_SUBAGENT_ENABLED,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
@@ -100,7 +97,10 @@ internal object Prefs {
                     localAgent = context.applicationContext.getSharedPreferences(
                         LOCAL_AGENT_GROUP,
                         Context.MODE_PRIVATE,
-                    ).also(::migrateLegacyGroupSwitchesIfNeeded)
+                    ).also {
+                        migrateLegacyGroupSwitchesIfNeeded(it)
+                        migrateLegacyThinkingSwitchIfNeeded(it)
+                    }
                 }
             }
         }
@@ -138,8 +138,7 @@ internal object Prefs {
         val raw = runCatching {
             preferences?.getString(Keys.AGENT_DEFAULT_REASONING_EFFORT, null)
         }.getOrNull()
-        val parsed = ReasoningEffort.fromWireValue(raw)
-        return if (parsed != null && parsed != ReasoningEffort.OFF) parsed else ReasoningEffort.DEFAULT
+        return ReasoningEffort.fromWireValue(raw) ?: ReasoningEffort.DEFAULT
     }
 
     fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
@@ -217,6 +216,36 @@ internal object Prefs {
                     updateLocal = true
                 }
             }
+        }
+        when {
+            local.contains(Keys.AGENT_DEFAULT_REASONING_EFFORT) -> {
+                remoteEditor.putString(
+                    Keys.AGENT_DEFAULT_REASONING_EFFORT,
+                    local.getString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.DEFAULT.wireValue),
+                )
+                updateRemote = true
+            }
+            remotePreferences.contains(Keys.AGENT_DEFAULT_REASONING_EFFORT) -> {
+                localEditor.putString(
+                    Keys.AGENT_DEFAULT_REASONING_EFFORT,
+                    remotePreferences.getString(
+                        Keys.AGENT_DEFAULT_REASONING_EFFORT,
+                        ReasoningEffort.DEFAULT.wireValue,
+                    ),
+                )
+                updateLocal = true
+            }
+            remotePreferences.contains(LEGACY_AGENT_THINKING_ENABLED) &&
+                !remotePreferences.getBoolean(LEGACY_AGENT_THINKING_ENABLED, true) -> {
+                localEditor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
+                remoteEditor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
+                updateLocal = true
+                updateRemote = true
+            }
+        }
+        if (remotePreferences.contains(LEGACY_AGENT_THINKING_ENABLED)) {
+            remoteEditor.remove(LEGACY_AGENT_THINKING_ENABLED)
+            updateRemote = true
         }
         when {
             local.contains(Keys.AGENT_DISABLED_TOOLS_JSON) -> {
@@ -360,8 +389,20 @@ internal object Prefs {
         val editor = local.edit()
             .putString(Keys.AGENT_DISABLED_TOOLS_JSON, JSONArray(migratedDisabled.sorted()).toString())
         disabledLegacyGroups.forEach { key -> editor.putBoolean(key, true) }
-        runCatching { editor.commit() }
+        editor.commit()
     }
+
+    /** 旧版「默认启用思考」开关关闭时一次性迁为默认思考强度 Off，避免升级后静默重新开启。 */
+    private fun migrateLegacyThinkingSwitchIfNeeded(local: SharedPreferences) {
+        if (!local.contains(LEGACY_AGENT_THINKING_ENABLED)) return
+        val editor = local.edit().remove(LEGACY_AGENT_THINKING_ENABLED)
+        if (!local.getBoolean(LEGACY_AGENT_THINKING_ENABLED, true)) {
+            editor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
+        }
+        editor.commit()
+    }
+
+    private const val LEGACY_AGENT_THINKING_ENABLED = "agent_thinking_enabled"
 
     private val LEGACY_TOOL_GROUP_KEYS = listOf(
         Keys.AGENT_TERMINAL_TOOLS,

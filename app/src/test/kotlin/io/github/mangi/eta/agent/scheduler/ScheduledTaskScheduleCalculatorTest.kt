@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.scheduler
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ScheduledTask
 import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
 import io.github.mangi.eta.data.model.ScheduledTaskMisfirePolicy
@@ -143,7 +144,7 @@ class ScheduledTaskScheduleCalculatorTest {
         val resolved = ScheduledTaskRunner.applyTaskPolicyToModelConfig(
             base = base,
             task = task,
-            globalThinkingEnabled = true,
+            defaultReasoningEffort = ReasoningEffort.DEFAULT,
             globalBrowserTools = true,
             globalTerminalTools = true,
             globalDeviceDirectTools = true,

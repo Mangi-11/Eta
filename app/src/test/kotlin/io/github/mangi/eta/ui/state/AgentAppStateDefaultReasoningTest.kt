@@ -65,7 +65,6 @@ class AgentAppStateDefaultReasoningTest {
     fun unboundDraftFollowsDefaultReasoningSettingsAndNormalizesAcrossModels() {
         val prefs = checkNotNull(Prefs.localAgentPreferences())
         prefs.edit()
-            .putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true)
             .putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.HIGH.wireValue)
             .commit()
 
@@ -89,17 +88,16 @@ class AgentAppStateDefaultReasoningTest {
                 !state.modelPickerState.isChanging
         }
 
-        prefs.edit().putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, false).commit()
+        prefs.edit().putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue).commit()
         awaitCondition { state.homeState.reasoningEffort == ReasoningEffort.OFF }
         assertFalse(state.homeState.thinkingEnabled)
     }
 
     @Test
-    fun manualReasoningOverrideIsPreservedWhenDefaultThinkingIsOff() {
+    fun manualReasoningOverrideIsPreservedWhenDefaultEffortIsOff() {
         val prefs = checkNotNull(Prefs.localAgentPreferences())
         prefs.edit()
-            .putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, false)
-            .putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.LOW.wireValue)
+            .putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
             .commit()
 
         val state = AgentAppState(context, scope)
@@ -117,12 +115,12 @@ class AgentAppStateDefaultReasoningTest {
         assertEquals(ReasoningEffort.HIGH, state.homeState.reasoningEffort)
 
         state.createConversation()
-        assertEquals(ReasoningEffort.OFF, state.homeState.reasoningEffort)
-        assertFalse(state.homeState.thinkingEnabled)
-
-        prefs.edit().putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true).commit()
-        awaitCondition { state.homeState.reasoningEffort == ReasoningEffort.MAX }
+        assertEquals(ReasoningEffort.MAX, state.homeState.reasoningEffort)
         assertTrue(state.homeState.thinkingEnabled)
+
+        prefs.edit().putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue).commit()
+        awaitCondition { state.homeState.reasoningEffort == ReasoningEffort.OFF }
+        assertFalse(state.homeState.thinkingEnabled)
     }
 
     @Test
@@ -151,8 +149,7 @@ class AgentAppStateDefaultReasoningTest {
 
         val prefs = checkNotNull(Prefs.localAgentPreferences())
         prefs.edit()
-            .putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, false)
-            .putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.MAX.wireValue)
+            .putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
             .commit()
 
         val state = AgentAppState(context, scope)
@@ -160,7 +157,7 @@ class AgentAppStateDefaultReasoningTest {
         assertEquals(ReasoningEffort.LOW, state.homeState.reasoningEffort)
         assertTrue(state.homeState.thinkingEnabled)
 
-        prefs.edit().putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true).commit()
+        prefs.edit().putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.MAX.wireValue).commit()
         ShadowLooper.idleMainLooper()
         assertEquals(ReasoningEffort.LOW, state.homeState.reasoningEffort)
     }

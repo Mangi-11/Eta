@@ -84,17 +84,13 @@ internal object RuntimeConfigRepository {
     internal fun applyAssistantOverlaySettings(
         base: AgentModelClient.ModelConfig,
         settings: AssistantOverlaySettings,
-        defaultThinkingEnabled: Boolean = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
+        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
     ): AgentModelClient.ModelConfig {
-        val explicitEffort = settings.resolvedReasoningEffort
+        val requestedEffort = settings.resolvedReasoningEffort ?: defaultReasoningEffort
         val capabilities = base.reasoningCapabilities
         val effort = when {
-            explicitEffort != null -> when {
-                capabilities != null -> capabilities.normalize(explicitEffort)
-                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
-                else -> base.effectiveReasoningEffort
-            }
-            !defaultThinkingEnabled -> capabilities?.normalize(ReasoningEffort.OFF) ?: ReasoningEffort.OFF
+            capabilities != null -> capabilities.normalize(requestedEffort)
+            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
             else -> base.effectiveReasoningEffort
         }
         return base.copy(

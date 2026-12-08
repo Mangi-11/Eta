@@ -514,7 +514,7 @@ internal object ScheduledTaskRunner {
         return applyTaskPolicyToModelConfig(
             base = base,
             task = task,
-            globalThinkingEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
+            defaultReasoningEffort = Prefs.defaultReasoningEffort(),
             globalBrowserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
             globalTerminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
             globalDeviceDirectTools = Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -533,7 +533,7 @@ internal object ScheduledTaskRunner {
     internal fun applyTaskPolicyToModelConfig(
         base: AgentModelClient.ModelConfig,
         task: ScheduledTask,
-        globalThinkingEnabled: Boolean,
+        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
         globalBrowserTools: Boolean,
         globalTerminalTools: Boolean,
         globalDeviceDirectTools: Boolean,
@@ -541,15 +541,11 @@ internal object ScheduledTaskRunner {
         globalDeviceSensitiveActionTools: Boolean,
         globalSubagentTools: Boolean,
     ): AgentModelClient.ModelConfig {
-        val explicitEffort = task.resolvedReasoningEffort
+        val requestedEffort = task.resolvedReasoningEffort ?: defaultReasoningEffort
         val capabilities = base.reasoningCapabilities
         val effort = when {
-            explicitEffort != null -> when {
-                capabilities != null -> capabilities.normalize(explicitEffort)
-                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
-                else -> base.effectiveReasoningEffort
-            }
-            !globalThinkingEnabled -> capabilities?.normalize(ReasoningEffort.OFF) ?: ReasoningEffort.OFF
+            capabilities != null -> capabilities.normalize(requestedEffort)
+            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
             else -> base.effectiveReasoningEffort
         }
         return base.copy(

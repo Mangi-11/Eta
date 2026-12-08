@@ -422,7 +422,6 @@
   <string name="ui_regenerate_2e1905">重新生成</string>
   <string name="ui_regenerate_reply_84a7d9">重新生成回复</string>
   <string name="ui_reset_built_in_configuration_35b6ec">重置内置配置</string>
-  <string name="ui_deep_thinking_enabled_by_default_c032d6">默认启用思考</string>
   <string name="settings_default_reasoning_effort">默认思考强度</string>
   <string name="tool_tap_area">点击区域</string>
   <string name="tool_current_context">时间与位置</string>

@@ -194,15 +194,15 @@ class RuntimeConfigRepositoryTest {
         val followDefaultThinkingOn = RuntimeConfigRepository.applyAssistantOverlaySettings(
             base = base,
             settings = AssistantOverlaySettings(modelId = null, reasoningEffort = null),
-            defaultThinkingEnabled = true,
+            defaultReasoningEffort = ReasoningEffort.HIGH,
         )
-        assertEquals(ReasoningEffort.DEFAULT, followDefaultThinkingOn.reasoningEffort)
+        assertEquals(ReasoningEffort.HIGH, followDefaultThinkingOn.reasoningEffort)
         assertEquals(true, followDefaultThinkingOn.thinkingEnabled)
 
         val followDefaultThinkingOff = RuntimeConfigRepository.applyAssistantOverlaySettings(
             base = base,
             settings = AssistantOverlaySettings(modelId = null, reasoningEffort = null),
-            defaultThinkingEnabled = false,
+            defaultReasoningEffort = ReasoningEffort.OFF,
         )
         assertEquals(ReasoningEffort.OFF, followDefaultThinkingOff.reasoningEffort)
         assertFalse(followDefaultThinkingOff.thinkingEnabled)
@@ -210,7 +210,7 @@ class RuntimeConfigRepositoryTest {
         val explicitOff = RuntimeConfigRepository.applyAssistantOverlaySettings(
             base = base,
             settings = AssistantOverlaySettings(modelId = "m1", reasoningEffort = ReasoningEffort.OFF.wireValue),
-            defaultThinkingEnabled = true,
+            defaultReasoningEffort = ReasoningEffort.HIGH,
         )
         assertEquals(ReasoningEffort.OFF, explicitOff.reasoningEffort)
         assertFalse(explicitOff.thinkingEnabled)
@@ -218,7 +218,7 @@ class RuntimeConfigRepositoryTest {
         val explicitLow = RuntimeConfigRepository.applyAssistantOverlaySettings(
             base = base,
             settings = AssistantOverlaySettings(modelId = "m1", reasoningEffort = ReasoningEffort.LOW.wireValue),
-            defaultThinkingEnabled = false,
+            defaultReasoningEffort = ReasoningEffort.OFF,
         )
         assertEquals(ReasoningEffort.LOW, explicitLow.reasoningEffort)
         assertEquals(true, explicitLow.thinkingEnabled)
