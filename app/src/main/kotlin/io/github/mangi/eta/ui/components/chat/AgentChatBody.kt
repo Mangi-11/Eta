@@ -2,12 +2,12 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -58,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -115,10 +117,12 @@ import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.Scan
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -866,14 +870,33 @@ internal fun AgentConversationMessages(
                 }
             }
 
-            AnimatedVisibility(
-                visible = !keepBottomAnchored && !isAtBottom,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomInset + 8.dp),
-                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.82f),
-                exit = fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.86f),
-            ) {
+            val showScrollToBottom = !keepBottomAnchored && !isAtBottom
+            val scrollButtonTransition = updateTransition(
+                targetState = showScrollToBottom,
+                label = "scrollToBottomButton",
+            )
+            val scrollButtonAlpha = scrollButtonTransition.animateFloat(
+                transitionSpec = { if (targetState) tween(160) else tween(100) },
+                label = "scrollToBottomAlpha",
+            ) { visible -> if (visible) 1f else 0f }
+            val scrollButtonScale = scrollButtonTransition.animateFloat(
+                transitionSpec = { if (targetState) tween(180) else tween(120) },
+                label = "scrollToBottomScale",
+            ) { visible -> if (visible) 1f else 0.84f }
+
+            if (scrollButtonTransition.currentState || scrollButtonTransition.targetState) {
+                val shadow = GlassShadows.Regular
+                val shadowOutsets = remember(shadow) {
+                    val reach = (shadow.radius / GlassDefaults.SourceDensity).dp
+                    val offsetX = (shadow.offsetX / GlassDefaults.SourceDensity).dp
+                    val offsetY = (shadow.offsetY / GlassDefaults.SourceDensity).dp
+                    LayerOutsets(
+                        left = (reach - offsetX).coerceAtLeast(0.dp),
+                        top = (reach - offsetY).coerceAtLeast(0.dp),
+                        right = (reach + offsetX).coerceAtLeast(0.dp),
+                        bottom = (reach + offsetY).coerceAtLeast(0.dp),
+                    )
+                }
                 val scrollToBottom: () -> Unit = {
                     suppressAutoReanchor = false
                     onBottomAnchorChanged(true)
@@ -881,10 +904,21 @@ internal fun AgentConversationMessages(
                         scrollState.animateScrollToItem(bottomItemIndex)
                     }
                 }
+                // 淡入淡出期间离屏层需通过 outsets 扩出阴影边界，避免 GlassShadows.Regular 被裁出方形四边。
                 GlassIconButton(
                     onClick = scrollToBottom,
                     backdrop = messagesBackdrop,
+                    shadow = shadow,
                     size = 40.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomInset + 8.dp)
+                        .graphicsLayer {
+                            alpha = scrollButtonAlpha.value
+                            scaleX = scrollButtonScale.value
+                            scaleY = scrollButtonScale.value
+                            outsets = shadowOutsets
+                        },
                 ) {
                     Icon(
                         painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
