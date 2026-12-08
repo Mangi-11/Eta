@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.app
 import android.app.Application
 import android.view.View
 import androidx.activity.ComponentActivity
+import java.time.Duration
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,5 +58,44 @@ class StartupSplashTest {
 
         assertFalse(observer.dispatchOnPreDraw())
         assertEquals(1, checks)
+    }
+
+    @Test
+    fun `计算图标动画剩余时长时正确处理已播进度与异常边界`() {
+        val start = Instant.ofEpochMilli(10_000L)
+        val duration = Duration.ofMillis(600L)
+
+        assertEquals(
+            250L,
+            computeRemainingIconAnimationMs(
+                animationStart = start,
+                animationDuration = duration,
+                now = start.plusMillis(350L),
+            ),
+        )
+        assertEquals(
+            0L,
+            computeRemainingIconAnimationMs(
+                animationStart = start,
+                animationDuration = duration,
+                now = start.plusMillis(750L),
+            ),
+        )
+        assertEquals(
+            0L,
+            computeRemainingIconAnimationMs(
+                animationStart = null,
+                animationDuration = duration,
+                now = start,
+            ),
+        )
+        assertEquals(
+            SPLASH_MAX_REMAINING_WAIT_MS,
+            computeRemainingIconAnimationMs(
+                animationStart = start,
+                animationDuration = Duration.ofMillis(2_000L),
+                now = start.minusMillis(500L),
+            ),
+        )
     }
 }

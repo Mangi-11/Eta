@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    左眼（近端大眼）先快后慢双眨眼，总时长 600ms：
+    90ms 起手稳定 -> 125ms 快眨 -> 95ms 间隔 -> 240ms 慢眨（含 20ms 闭眼停顿）-> 50ms 睁眼定格。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:ordering="together">
+
+    <set android:ordering="sequentially">
+        <objectAnimator
+            android:duration="90"
+            android:propertyName="scaleY"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+
+        <!-- 第一次：快眨 -->
+        <objectAnimator
+            android:duration="55"
+            android:interpolator="@android:interpolator/fast_out_linear_in"
+            android:propertyName="scaleY"
+            android:valueFrom="1.0"
+            android:valueTo="0.11"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="70"
+            android:interpolator="@android:interpolator/linear_out_slow_in"
+            android:propertyName="scaleY"
+            android:valueFrom="0.11"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+
+        <!-- 呼吸停顿 -->
+        <objectAnimator
+            android:duration="95"
+            android:propertyName="scaleY"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+
+        <!-- 第二次：慢眨 -->
+        <objectAnimator
+            android:duration="95"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleY"
+            android:valueFrom="1.0"
+            android:valueTo="0.10"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="20"
+            android:propertyName="scaleY"
+            android:valueFrom="0.10"
+            android:valueTo="0.10"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="125"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleY"
+            android:valueFrom="0.10"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+
+        <!-- 睁眼定格 -->
+        <objectAnimator
+            android:duration="50"
+            android:propertyName="scaleY"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+    </set>
+
+    <!-- 闭眼时极轻微横向延展，避免单轴压扁显生硬 -->
+    <set android:ordering="sequentially">
+        <objectAnimator
+            android:duration="90"
+            android:propertyName="scaleX"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="55"
+            android:interpolator="@android:interpolator/fast_out_linear_in"
+            android:propertyName="scaleX"
+            android:valueFrom="1.0"
+            android:valueTo="1.07"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="70"
+            android:interpolator="@android:interpolator/linear_out_slow_in"
+            android:propertyName="scaleX"
+            android:valueFrom="1.07"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="95"
+            android:propertyName="scaleX"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="95"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleX"
+            android:valueFrom="1.0"
+            android:valueTo="1.08"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="20"
+            android:propertyName="scaleX"
+            android:valueFrom="1.08"
+            android:valueTo="1.08"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="125"
+            android:interpolator="@android:interpolator/fast_out_slow_in"
+            android:propertyName="scaleX"
+            android:valueFrom="1.08"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+        <objectAnimator
+            android:duration="50"
+            android:propertyName="scaleX"
+            android:valueFrom="1.0"
+            android:valueTo="1.0"
+            android:valueType="floatType" />
+    </set>
+</set>
