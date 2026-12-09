@@ -221,7 +221,7 @@ internal object VirtualDisplayController {
             val component = launchIntent.component?.flattenToShortString()
             if (!component.isNullOrBlank()) {
                 val cmd = "am start --user $userId --display $displayId -n ${DeviceToolContract.quote(component)}"
-                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
                 try {
                     launchedByRoot = exec.execute(cmd, timeoutMillis = 6_000L).exitCode == 0
                 } finally {
@@ -286,7 +286,7 @@ internal object VirtualDisplayController {
             checkCancellation()
             val uriString = intent.dataString ?: return null
             val userId = DeviceToolContract.appUserId(appContext)
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
             val ok = try {
                 exec.execute(
                     "am start --user $userId --display $displayId -a android.intent.action.VIEW -d ${DeviceToolContract.quote(uriString)}",
@@ -457,7 +457,7 @@ internal object VirtualDisplayController {
                 ?.gestureTap(x.toFloat(), y.toFloat(), durationMs = duration, displayId = snapshot.displayId)
                 ?.ok == true
             if (!dispatched && rootAvailable()) {
-                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
                 try {
                     val cmd = if (longPress) {
                         "input -d ${snapshot.displayId} swipe $x $y $x $y 650"
@@ -499,7 +499,7 @@ internal object VirtualDisplayController {
                     displayId = snapshot.displayId,
                 )?.ok == true
             if (!dispatched && rootAvailable()) {
-                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
                 try {
                     exec.execute(
                         "input -d ${snapshot.displayId} swipe $x1 $y1 $x2 $y2 $safeDuration",
@@ -768,7 +768,7 @@ internal object VirtualDisplayController {
         if (!added) return
         val userId = DeviceToolContract.appUserId(context)
         thread(name = "eta-vd-audio-shield", isDaemon = true) {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
             try {
                 exec.execute(
                     "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} TAKE_AUDIO_FOCUS ignore",
@@ -794,7 +794,7 @@ internal object VirtualDisplayController {
         if (toRestore.isEmpty() || !rootAvailable()) return
         val userId = DeviceToolContract.appUserId(context)
         thread(name = "eta-vd-audio-restore", isDaemon = true) {
-            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable, shellAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() }, deviceOwnerAvailable = { io.github.mangi.eta.agent.device.PrivilegePolicy.useDeviceOwner() })
             try {
                 for (pkg in toRestore) {
                     if (!DeviceToolContract.validPackageName(pkg)) continue

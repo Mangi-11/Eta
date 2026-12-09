@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.model
 
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+
 import io.github.mangi.eta.data.model.ReasoningEffort
 
 sealed interface AgentHomeAction {
@@ -61,10 +63,13 @@ sealed interface AgentSkillsAction {
     data class ReinstallBuiltin(val skillId: String) : AgentSkillsAction
 }
 
-sealed interface AgentSystemEnhanceAction {
+internal sealed interface AgentSystemEnhanceAction {
     data object NavigateBack : AgentSystemEnhanceAction
     data object RequestRoot : AgentSystemEnhanceAction
     data object RefreshRoot : AgentSystemEnhanceAction
+    data class SelectPrivilege(val method: PrivilegeMethod) : AgentSystemEnhanceAction
+    data object ShowShellLimitation : AgentSystemEnhanceAction
+    data object DismissShellLimitation : AgentSystemEnhanceAction
 }
 
 sealed interface AgentMemoryAction {

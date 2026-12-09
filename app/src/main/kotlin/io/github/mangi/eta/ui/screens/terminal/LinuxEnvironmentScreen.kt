@@ -7,6 +7,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
+import io.github.mangi.eta.agent.device.PrivilegedApiProvider
+import io.github.mangi.eta.ui.app.ShellLimitationDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +111,18 @@ internal fun LinuxEnvironmentScreen(
 ) {
     val appContext = context.applicationContext
     val capabilities = rememberDeviceCapabilities()
+    val method by PrivilegePolicy.method.collectAsStateWithLifecycle()
+    val api by PrivilegedApiAccess.state.collectAsStateWithLifecycle()
+    val uid0 = method == PrivilegeMethod.ROOT && capabilities.root.isGranted
+    val shellActive = when (method) {
+        PrivilegeMethod.SHIZUKU -> api.provider == PrivilegedApiProvider.SHIZUKU
+        PrivilegeMethod.DHIZUKU -> api.provider == PrivilegedApiProvider.DHIZUKU
+        PrivilegeMethod.ROOT -> false
+    }
+    var showShellLimit by remember(shellActive) {
+        mutableStateOf(shellActive && PrivilegePolicy.shouldShowShellLimitation())
+    }
+    ShellLimitationDialog(showShellLimit) { showShellLimit = it }
     val requestExecutionNotifications = rememberExecutionNotificationRequest()
     val coroutineScope = rememberCoroutineScope()
     val selectionFlow = remember(appContext) {
@@ -113,12 +130,12 @@ internal fun LinuxEnvironmentScreen(
     }
     val selectedDistribution by selectionFlow.collectAsStateWithLifecycle(initialValue = LinuxEnvironmentSettingsRepository.current(appContext),
     )
-    val backendFlow = remember(appContext, selectedDistribution, capabilities.root.isGranted) {
+    val backendFlow = remember(appContext, selectedDistribution, uid0) {
         LinuxEnvironmentSettingsRepository.backendFlow(appContext, selectedDistribution)
     }
     val backend by backendFlow.collectAsStateWithLifecycle(initialValue = LinuxEnvironmentSettingsRepository.backend(appContext, selectedDistribution),
     )
-    val requiresRoot = backend == LinuxExecutionBackend.CHROOT && !capabilities.root.isGranted
+    val requiresRoot = backend == LinuxExecutionBackend.CHROOT && !uid0
     val installer = remember(appContext, backend) { AlpineEnvironmentInstaller(appContext) }
     val debianInstaller = remember(appContext, backend) { DebianEnvironmentInstaller(appContext) }
     val apkAnalysisInstaller = remember(appContext, selectedDistribution, backend) {
@@ -233,6 +250,19 @@ internal fun LinuxEnvironmentScreen(
         title = stringResource(R.string.ui_linux_tool_environment_314d22),
         onBack = onBack,
     ) {
+        if (shellActive) {
+            item(key = "shell-limit") {
+                Card(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    BasicComponent(
+                        title = stringResource(R.string.capability_shell_limit_title),
+                        summary = stringResource(R.string.capability_shell_unavailable),
+                        onClick = { showShellLimit = true },
+                    )
+                }
+            }
+        }
         item(key = "status-card") {
             val version = when (selectedDistribution) {
                 LinuxDistribution.ALPINE -> status.version
@@ -286,7 +316,7 @@ internal fun LinuxEnvironmentScreen(
             LinuxEnvironmentConfiguration(
                 distribution = selectedDistribution,
                 backend = backend,
-                rootGranted = capabilities.root.isGranted,
+                rootGranted = uid0,
                 enabled = busyTarget == null,
                 onDistributionSelected = { distribution ->
                     if (busyTarget == null && distribution != selectedDistribution) {
@@ -296,7 +326,7 @@ internal fun LinuxEnvironmentScreen(
                 },
                 onBackendSelected = { selectedBackend ->
                     if (busyTarget == null && selectedBackend != backend &&
-                        (selectedBackend == LinuxExecutionBackend.PROOT || capabilities.root.isGranted)
+                        (selectedBackend == LinuxExecutionBackend.PROOT || uid0)
                     ) {
                         resultMessage = null
                         coroutineScope.launch {

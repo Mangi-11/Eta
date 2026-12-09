@@ -296,7 +296,9 @@ internal class RootShellTerminalController(
             ?: return errorJson("DAEMON_UNAVAILABLE", "守护任务宿主不可用")
         if (taskId.isBlank()) return errorJson("INVALID_ARGUMENT", "task_id 不能为空")
         val task = supervisor.findTask(taskId) ?: return errorJson("TASK_NOT_FOUND", "未找到守护任务：$taskId")
-        if (task.identity == "root" && !rootAvailable()) return errorJson("ROOT_REQUIRED", "Root 授权不可用")
+        if (!TerminalRuntime.identityAvailable(task.environment, task.identity)) {
+            return errorJson("ROOT_REQUIRED", "Root 授权不可用")
+        }
         if (!supervisor.stop(taskId)) {
             return errorJson("DAEMON_STOP_FAILED", "守护任务停止失败，请重试")
         }
@@ -589,7 +591,9 @@ internal class RootShellTerminalController(
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             fun checkActive() {
                 if (processSupervisor.isClosing) throw FileToolException("CANCELLED", "文件操作已取消")
-                if (identity == "root" && !rootAvailable()) throw FileToolException("ROOT_REQUIRED", "Root 授权已不可用")
+                if (!TerminalRuntime.identityAvailable(environment, identity)) {
+                    throw FileToolException("ROOT_REQUIRED", "Root 授权已不可用")
+                }
                 if (System.nanoTime() >= deadline) throw FileToolException("FILE_TIMEOUT", "文件操作达到时间预算，请缩小范围")
             }
             val cwd = normalizeCwd(args.optString("cwd").takeIf(String::isNotEmpty), environment, identity)
@@ -664,14 +668,23 @@ internal class RootShellTerminalController(
                 "LINUX_ENVIRONMENT_NOT_READY",
                 "Linux 工具环境尚未安装，请先在设置中完成环境配置",
             )
-        identity == "root" && !rootAvailable() -> errorJson("ROOT_REQUIRED", "Root 授权不可用")
+        identity == "root" && environment.isLinux && !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() ->
+            errorJson("ROOT_REQUIRED", "Root 授权不可用")
+        identity == "root" && !environment.isLinux &&
+            !io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() &&
+            !io.github.mangi.eta.agent.device.PrivilegePolicy.useShell() ->
+            errorJson("ROOT_REQUIRED", "Root 授权不可用")
         environment.isLinux && LinuxEnvironmentPaths.backendOf(rootfsPath) == LinuxExecutionBackend.PROOT && identity == "root" ->
             errorJson("INVALID_IDENTITY", "免 Root Linux 使用普通应用身份，请使用 identity=user")
         else -> null
     }
 
     private fun defaultIdentity(environment: TerminalEnvironment): String =
-        executionContext.identityFor(environment, rootAvailable())
+        executionContext.identityFor(
+            environment,
+            io.github.mangi.eta.agent.device.PrivilegePolicy.useSu() ||
+                (!environment.isLinux && io.github.mangi.eta.agent.device.PrivilegePolicy.useShell()),
+        )
 
     private fun androidWorkspace(): String =
         executionContext.androidWorkspacePath

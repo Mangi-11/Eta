@@ -40,7 +40,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.EtaApp
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
+import io.github.mangi.eta.agent.device.PrivilegedApiProvider
+import io.github.mangi.eta.agent.tool.RootRequirement
+import io.github.mangi.eta.ui.app.ShellLimitationDialog
 import io.github.mangi.eta.R
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
@@ -52,6 +59,7 @@ import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.AgentToolsUiState
 import io.github.mangi.eta.ui.model.ToolGroupUi
 import io.github.mangi.eta.ui.model.projectToolGroups
+import io.github.mangi.eta.ui.model.toolCardRequirement
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -110,9 +118,29 @@ fun AgentToolsScreen(
         Prefs.setToolEnabled(toolId, enabled, EtaApp.serviceInstance)
     }
 
+    val method by PrivilegePolicy.method.collectAsStateWithLifecycle()
+    val api by PrivilegedApiAccess.state.collectAsStateWithLifecycle()
+    val shizukuGranted = method == PrivilegeMethod.SHIZUKU && api.provider == PrivilegedApiProvider.SHIZUKU
+    val dhizukuGranted = method == PrivilegeMethod.DHIZUKU && api.provider == PrivilegedApiProvider.DHIZUKU
+    val shellActive = shizukuGranted || dhizukuGranted
+    var showShellLimit by remember(shellActive) {
+        mutableStateOf(shellActive && PrivilegePolicy.shouldShowShellLimitation())
+    }
+    ShellLimitationDialog(showShellLimit) { showShellLimit = it }
+
     val setGroupEnabled: (Collection<String>, Boolean) -> Unit = { toolIds, enabled ->
+        val requested = if (enabled && shizukuGranted) {
+            toolIds.filter { id ->
+                val requirement = toolCardRequirement(id)
+                requirement.rootRequirement != RootRequirement.REQUIRED || requirement.shellCapable
+            }
+        } else if (enabled && dhizukuGranted) {
+            toolIds.filter { toolCardRequirement(it).rootRequirement != RootRequirement.REQUIRED }
+        } else {
+            toolIds.toList()
+        }
         val next = disabledTools.toMutableSet().apply {
-            toolIds.forEach { id ->
+            requested.forEach { id ->
                 val canonical = Prefs.canonicalToolSwitchId(id)
                 if (enabled) {
                     remove(id)
@@ -122,8 +150,10 @@ fun AgentToolsScreen(
                 }
             }
         }
-        disabledTools = next
-        Prefs.setToolsEnabled(toolIds, enabled, EtaApp.serviceInstance)
+        if (requested.isNotEmpty()) {
+            disabledTools = next
+            Prefs.setToolsEnabled(requested, enabled, EtaApp.serviceInstance)
+        }
     }
 
     val capabilities = rememberDeviceCapabilities()
@@ -190,6 +220,7 @@ fun AgentToolsScreen(
                 pageShowAll,
                 capabilities.root.isGranted,
                 capabilities.tools.colorOs,
+                shizukuGranted,
             )
             val pageFilterId = if (selectedGroupId == ALL_GROUP_FILTER || pageVisibleGroups.any { it.id == selectedGroupId }) {
                 selectedGroupId
@@ -223,6 +254,21 @@ fun AgentToolsScreen(
                     end = sidePadding,
                 ),
             ) {
+                if (shellActive) {
+                    item(key = "shell-limit") {
+                        Card(
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .padding(top = 8.dp, bottom = 8.dp),
+                        ) {
+                            ArrowPreference(
+                                title = stringResource(R.string.capability_shell_limit_title),
+                                summary = stringResource(R.string.capability_shell_unavailable),
+                                onClick = { showShellLimit = true },
+                            )
+                        }
+                    }
+                }
                 item(key = "category-filter") {
                     ToolCategoryFilterStrip(
                         groups = pageVisibleGroups,

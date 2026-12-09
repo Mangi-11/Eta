@@ -70,3 +70,16 @@
 -keep class io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain {
     public static void main(java.lang.String[]);
 }
+
+# Shizuku 按类名跨进程加载 UserService；入口与 AIDL 接口不能改名。
+-keep class io.github.mangi.eta.agent.device.PrivilegedShellUserService {
+    public <init>();
+    public static void main(java.lang.String[]);
+}
+-keep class io.github.mangi.eta.agent.device.IPrivilegedShellService { *; }
+-keep class io.github.mangi.eta.agent.device.IPrivilegedShellService$* { *; }
+
+# Shizuku.newProcess 是 private，交互式 shell 通过反射调用。
+-keepclassmembers class rikka.shizuku.Shizuku {
+    private static rikka.shizuku.ShizukuRemoteProcess newProcess(java.lang.String[], java.lang.String[], java.lang.String);
+}

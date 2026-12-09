@@ -31,6 +31,17 @@
     <string name="capability_hook_accessibility">無障礙保護</string>
     <string name="capability_hook_accessibility_summary">防止系統自動關閉無障礙服務（需 LSPosed）</string>
     <string name="capability_optional_root">可選的增強權限</string>
+    <string name="capability_privileged_api">Shizuku / Dhizuku</string>
+    <string name="capability_privileged_api_shizuku">已透過 Shizuku 取得系統 API 的 shell 權限</string>
+    <string name="capability_privileged_api_dhizuku">已透過 Dhizuku 取得系統 API 的 shell 權限</string>
+    <string name="capability_privileged_api_unavailable">未安裝 Shizuku 或 Dhizuku</string>
+    <string name="capability_privileged_api_denied">系統 API 授權已被拒絕</string>
+    <string name="capability_privileged_api_not_granted">授權 Shizuku 或 Dhizuku 後，可使用 shell 級系統 API</string>
+    <string name="capability_privilege_method">授權方式</string>
+    <string name="capability_shell_available">Shizuku 提供 shell：系統設定、應用程式管理、輸入、截圖、介面匯出和 logcat。Dhizuku 只以自己的裝置擁有者應用程式身份執行，不提供這個 shell。</string>
+    <string name="capability_shell_unavailable">沒有 Root 不可用：其他應用程式私有資料、chroot、建立虛擬螢幕、一方應用程式橋接、行動資料和護眼模式。Dhizuku 也不能執行 shell 系統命令。</string>
+    <string name="capability_shell_limit_title">shell 權限有限制</string>
+    <string name="capability_shell_limit_dismiss">不再提醒</string>
     <string name="capability_import_denied">沒有權限讀取此路徑，請選擇檔案匯入或授權共用目錄</string>
     <string name="capability_import_failed">檔案匯入失敗，請重試</string>
     <string name="capability_import_insufficient_storage">裝置可用儲存空間不足，無法匯入該檔案</string>

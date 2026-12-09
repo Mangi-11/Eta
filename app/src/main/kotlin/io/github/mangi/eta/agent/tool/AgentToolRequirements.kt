@@ -20,6 +20,7 @@ internal data class LocalToolRequirement(
     val colorOs: Boolean = false,
     val gui: Boolean = false,
     val freshObservation: Boolean = false,
+    val shellCapable: Boolean = false,
 )
 
 /** 展示、模型目录与执行边界共同使用的本地工具能力合同。未登记的工具不能发布。 */
@@ -71,6 +72,10 @@ internal object AgentToolRequirements {
         }
         put("search_calendar_events", LocalToolRequirement(RootRequirement.PARTIAL, systemAccess = ToolSystemAccess.CALENDAR_READ))
         listOf(
+            "top_memory_apps", "top_storage_apps", "get_logcat",
+            "set_setting", "set_device_state", "app_state_control",
+        ).forEach { name -> put(name, getValue(name).copy(shellCapable = true)) }
+        listOf(
             "observe_screen", "tap", "tap_area", "tap_element", "long_press",
             "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
             "replace_text", "clear_text", "paste_text", "press_key", "open_system_panel",
@@ -118,9 +123,17 @@ internal object AgentToolRequirements {
 
     fun hasForegroundIntentFallback(name: String?): Boolean = name == "set_alarm" || name == "set_timer"
 
-    fun rootDenied(name: String, arguments: JSONObject, rootAvailable: Boolean): Boolean {
+    fun rootDenied(
+        name: String,
+        arguments: JSONObject,
+        rootAvailable: Boolean,
+        shellAvailable: Boolean = false,
+    ): Boolean {
         if (rootAvailable) return false
-        if (rootRequirement(name) == RootRequirement.REQUIRED) return true
+        val requirement = find(name)
+        if (requirement?.rootRequirement == RootRequirement.REQUIRED &&
+            !(shellAvailable && requirement.shellCapable)
+        ) return true
         return when (name) {
             "press_key" -> arguments.optString("button").equals("PASTE", ignoreCase = true)
             else -> false
@@ -128,21 +141,24 @@ internal object AgentToolRequirements {
     }
 
     /** 复制后收窄，不能修改下一轮或另一个 run 共用的原始 Schema。 */
-    fun project(tools: JSONArray, rootAvailable: Boolean): JSONArray = JSONArray().also { result ->
+    fun project(tools: JSONArray, rootAvailable: Boolean, shellAvailable: Boolean = false): JSONArray = JSONArray().also { result ->
         for (index in 0 until tools.length()) {
             val original = tools.getJSONObject(index)
             val name = original.getJSONObject("function").getString("name")
             val requirement = rootRequirement(name)
-            if (!rootAvailable && requirement == RootRequirement.REQUIRED) continue
+            val shellCapable = find(name)?.shellCapable == true
+            if (!rootAvailable && requirement == RootRequirement.REQUIRED &&
+                !(shellAvailable && shellCapable)
+            ) continue
             val tool = JSONObject(original.toString())
-            if (!rootAvailable) projectUnprivileged(tool.getJSONObject("function"))
+            if (!rootAvailable) projectUnprivileged(tool.getJSONObject("function"), keepShellIdentity = shellAvailable)
             result.put(tool)
         }
     }
 
-    private fun projectUnprivileged(function: JSONObject) {
+    private fun projectUnprivileged(function: JSONObject, keepShellIdentity: Boolean) {
         val properties = function.getJSONObject("parameters").optJSONObject("properties")
-        if (function.getString("name") in AgentFileToolCatalog.names + AgentTerminalToolCatalog.names) {
+        if (!keepShellIdentity && function.getString("name") in AgentFileToolCatalog.names + AgentTerminalToolCatalog.names) {
             properties?.optJSONObject("identity")?.put("enum", JSONArray().put("user"))
                 ?.put("description", "显式选择宿主身份；当前可用 user（Eta App UID）。省略时沿用本次运行的默认身份。")
         }

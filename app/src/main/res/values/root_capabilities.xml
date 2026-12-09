@@ -31,6 +31,17 @@
     <string name="capability_hook_accessibility">Accessibility protection</string>
     <string name="capability_hook_accessibility_summary">Keeps accessibility service enabled automatically (LSPosed)</string>
     <string name="capability_optional_root">Optional enhancement permissions</string>
+    <string name="capability_privileged_api">Shizuku / Dhizuku</string>
+    <string name="capability_privileged_api_shizuku">Shizuku shell access granted for system APIs</string>
+    <string name="capability_privileged_api_dhizuku">Dhizuku shell access granted for system APIs</string>
+    <string name="capability_privileged_api_unavailable">Shizuku or Dhizuku is not installed</string>
+    <string name="capability_privileged_api_denied">System API authorization was denied</string>
+    <string name="capability_privileged_api_not_granted">Authorize Shizuku or Dhizuku to use shell-level system APIs</string>
+    <string name="capability_privilege_method">Authorization method</string>
+    <string name="capability_shell_available">Shizuku provides shell access for system settings, app management, input, screenshots, UI dumps, and logcat. Dhizuku runs as its own device-owner app and does not provide that shell.</string>
+    <string name="capability_shell_unavailable">Unavailable without Root: private app data, chroot, virtual-display creation, first-party app bridges, mobile data, and night light. Dhizuku also cannot run shell system commands.</string>
+    <string name="capability_shell_limit_title">Shell access is limited</string>
+    <string name="capability_shell_limit_dismiss">Don’t remind me again</string>
     <string name="capability_import_denied">Cannot read this path. Import the file or authorize a shared directory.</string>
     <string name="capability_import_failed">File import failed. Try again.</string>
     <string name="capability_import_insufficient_storage">Not enough available storage space to import this file</string>

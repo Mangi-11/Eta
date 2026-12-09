@@ -61,6 +61,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.EtaApp
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+import io.github.mangi.eta.agent.device.PrivilegePolicy
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
@@ -159,7 +161,9 @@ private fun SettingsPageContent(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val enhancementHistory = remember(context.applicationContext) { EnhancementSettingsHistory(context) }
+    val privilegeMethod by PrivilegePolicy.method.collectAsStateWithLifecycle()
     var hasConnectedFramework by remember { mutableStateOf(enhancementHistory.hasConnected) }
+    val virtualDisplayConfigurable = hasConnectedFramework || privilegeMethod == PrivilegeMethod.ROOT
 
     // 无障碍状态走异步查询，避免首帧进入设置页时在主线程触发同步 Binder IPC。
     var systemStatus by remember {
@@ -596,6 +600,7 @@ private fun SettingsPageContent(
                     prefs = agentPrefs,
                     title = stringResource(R.string.settings_virtual_display_title),
                     key = Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED,
+                    controlEnabled = virtualDisplayConfigurable,
                     icon = Icons.Rounded.PictureInPictureAlt,
                     history = enhancementHistory,
                 )
@@ -816,8 +821,9 @@ private fun SwitchPref(
     history: EnhancementSettingsHistory = remember(context.applicationContext) {
         EnhancementSettingsHistory(context)
     },
+    controlEnabled: Boolean = true,
 ) {
-    val enabled = prefs != null
+    val enabled = prefs != null && controlEnabled
     val default = Prefs.Keys.BOOLEAN_DEFAULTS[key] ?: true
     var checked by remember(prefs, key) {
         mutableStateOf(prefs?.getBoolean(key, default) ?: history.checked(key, default))

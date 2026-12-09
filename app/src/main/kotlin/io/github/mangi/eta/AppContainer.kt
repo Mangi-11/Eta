@@ -1,6 +1,8 @@
 package io.github.mangi.eta
 
 import android.content.Context
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
@@ -47,6 +49,8 @@ internal class AppContainer(
     fun initialize() {
         TerminalRuntime.initialize(appContext)
         RootAccess.initialize(appContext)
+        PrivilegedApiAccess.initialize(appContext)
+        PrivilegePolicy.initialize(appContext)
         SettingsDataStore.init(appContext)
 
         val predictiveBackEnabled = runBlocking(Dispatchers.IO) {

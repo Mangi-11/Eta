@@ -40,6 +40,13 @@ class ToolCapabilityProjectionTest {
         assertFalse(visibleOnCurrentDevice("search_coloros_memories", true, false))
     }
 
+    @Test fun shellAccessShowsSystemCommandsButNotPrivateData() {
+        assertTrue(visibleOnCurrentDevice("set_setting", false, false, shellGranted = true))
+        assertTrue(visibleOnCurrentDevice("get_logcat", false, false, shellGranted = true))
+        assertFalse(visibleOnCurrentDevice("wifi_credentials", false, false, shellGranted = true))
+        assertFalse(visibleOnCurrentDevice("set_setting", false, false))
+    }
+
     @Test fun missingOrdinaryPermissionOpensPermissionsBeforePartialRootBenefits() {
         val capabilities = AgentToolCapabilities(rootAvailable = false, notificationsAllowed = false)
         assertEquals(AgentToolsAction.OpenPermissions, toolCardAction("recent_notifications", capabilities))

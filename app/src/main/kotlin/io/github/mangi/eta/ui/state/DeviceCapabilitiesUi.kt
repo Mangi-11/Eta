@@ -14,6 +14,9 @@ import io.github.libxposed.service.XposedService
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.PrivilegeMethod
+import io.github.mangi.eta.agent.device.PrivilegePolicy
+import io.github.mangi.eta.agent.device.PrivilegedApiAccess
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccessStatus
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
@@ -33,6 +36,7 @@ internal data class DeviceCapabilitiesUi(
 internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
     val context = LocalContext.current.applicationContext
     val root by RootAccess.state.collectAsStateWithLifecycle()
+    val method by PrivilegePolicy.method.collectAsStateWithLifecycle()
     var xposedConnected by remember { mutableStateOf(EtaApp.serviceInstance != null) }
     var tools by remember { mutableStateOf(AgentToolCapabilities.capture(context)) }
     val owner = LocalLifecycleOwner.current
@@ -45,6 +49,7 @@ internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 RootAccess.refresh(context)
+                PrivilegedApiAccess.refresh(context)
                 tools = AgentToolCapabilities.capture(context)
             }
         }
@@ -55,7 +60,11 @@ internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
             owner.lifecycle.removeObserver(observer)
         }
     }
-    return DeviceCapabilitiesUi(root, xposedConnected, tools.copy(rootAvailable = root.isGranted))
+    return DeviceCapabilitiesUi(
+        root,
+        xposedConnected,
+        tools.copy(rootAvailable = method == PrivilegeMethod.ROOT && root.isGranted),
+    )
 }
 
 internal fun RootAccessState.description(context: Context): String = context.getString(

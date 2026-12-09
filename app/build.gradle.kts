@@ -91,6 +91,7 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+        aidl = true
     }
 
     androidResources {
@@ -182,6 +183,9 @@ dependencies {
     implementation(libs.intellij.markdown)
     implementation(libs.ratex.android)
     implementation(libs.hidden.api.bypass)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+    implementation(libs.dhizuku.api)
 
     // DataStore：Provider / Model 结构化 JSON 与当前选中 ID 等键值
     implementation(libs.datastore.preferences)

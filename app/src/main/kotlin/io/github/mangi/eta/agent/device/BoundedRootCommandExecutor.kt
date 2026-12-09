@@ -16,7 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class BoundedRootCommandExecutor(
     private val logger: AgentLogger,
-    private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    private val rootAvailable: () -> Boolean = { PrivilegePolicy.useSu() },
+    private val shellAvailable: () -> Boolean = { PrivilegePolicy.useShell() },
+    private val deviceOwnerAvailable: () -> Boolean = { PrivilegePolicy.useDeviceOwner() },
+    private val executeShell: (String, ByteArray?, Long, Int) -> PrivilegedApiAccess.Result = { command, input, timeout, limit ->
+        PrivilegedApiAccess.execute(command, input, timeout, limit)
+    },
 ) : AutoCloseable {
     private val activeProcesses = ConcurrentHashMap.newKeySet<Process>()
     private val closed = AtomicBoolean(false)
@@ -29,8 +34,14 @@ internal class BoundedRootCommandExecutor(
     ): Result {
         if (input != null && input.size > 128 * 1024) return Result.failed("ROOT_INPUT_LIMIT")
         if (closed.get()) return Result.failed("ROOT_EXECUTOR_CLOSED")
-        if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
-        val envelope = RootCommandEnvelope(command)
+        val useRoot = rootAvailable()
+        val shell = shellAvailable()
+        val deviceOwner = deviceOwnerAvailable()
+        if (!useRoot && !privilegedCommandAllowed(command, shell, deviceOwner)) {
+            return Result.failed("ROOT_REQUIRED")
+        }
+        val envelope = RootCommandEnvelope(command, requireUidZero = useRoot)
+        if (!useRoot) return executePrivileged(envelope, timeoutMillis, maxOutputBytes, input)
         val process = runCatching {
             ProcessBuilder("su", "-c", envelope.script)
                 .redirectErrorStream(false)
@@ -97,6 +108,38 @@ internal class BoundedRootCommandExecutor(
                     "exit=${result.exitCode} timeout=${result.timedOut} " +
                     "output_chars=${result.stdout.length + result.stderr.length} " +
                     "truncated=${result.truncated}"
+            }
+        }
+    }
+
+    private fun executePrivileged(
+        envelope: RootCommandEnvelope,
+        timeoutMillis: Long,
+        maxOutputBytes: Int,
+        input: ByteArray?,
+    ): Result {
+        val result = executeShell(
+            envelope.script,
+            input,
+            timeoutMillis,
+            maxOutputBytes + envelope.markerBytes,
+        )
+        if (result.errorCode.isNotBlank()) return Result.failed(result.errorCode)
+        val inspected = envelope.inspect(result.stderr)
+        if (inspected.denied(result.exitCode != -2)) {
+            return if (result.truncated) Result.failed("PRIVILEGED_API_OUTPUT_FAILED")
+            else Result.failed("PRIVILEGED_API_REQUIRED")
+        }
+        return Result(
+            exitCode = result.exitCode,
+            stdout = result.stdout,
+            stderr = inspected.stderr,
+            timedOut = result.timedOut,
+            truncated = result.truncated,
+        ).also { completed ->
+            logger.debug {
+                "Agent privileged command outcome=${if (completed.ok) "completed" else "failed"} " +
+                    "exit=${completed.exitCode} timeout=${completed.timedOut}"
             }
         }
     }
