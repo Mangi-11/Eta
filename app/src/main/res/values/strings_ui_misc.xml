@@ -59,6 +59,9 @@
 
   <!-- Providers -->
   <string name="provider_i18n_builtin_bailian">Alibaba Bailian</string>
+  <string name="provider_i18n_builtin_volcengine">Volcengine Ark</string>
+  <string name="provider_i18n_builtin_zhipu">Zhipu AI</string>
+  <string name="provider_i18n_builtin_hunyuan">Tencent Hunyuan</string>
   <string name="provider_i18n_builtin_siliconflow">SiliconFlow</string>
   <string name="provider_i18n_add_gemini">Add Gemini</string>
   <string name="provider_i18n_add_gemini_summary">Supports Google AI Studio and Vertex AI</string>

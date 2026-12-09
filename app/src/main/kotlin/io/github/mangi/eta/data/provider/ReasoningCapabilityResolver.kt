@@ -126,6 +126,43 @@ internal object ReasoningCapabilityResolver {
                 else -> null
             }
 
+            ProviderSourceTypes.VOLCENGINE -> when {
+                model.startsWith("doubao-seed-") -> capabilities(
+                    supported = listOf(
+                        ReasoningEffort.MINIMAL,
+                        ReasoningEffort.LOW,
+                        ReasoningEffort.MEDIUM,
+                        ReasoningEffort.HIGH,
+                    ),
+                    canDisable = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                else -> null
+            }
+
+            ProviderSourceTypes.ZHIPU -> when {
+                model == "glm-5.4" -> capabilities(
+                    supported = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    mandatory = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                model.startsWith("glm-5.2") || model.startsWith("glm-5.3") -> capabilities(
+                    supported = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    canDisable = true,
+                    defaultEffort = ReasoningEffort.HIGH,
+                )
+                model.startsWith("glm-5") ||
+                    model.startsWith("glm-4.7") ||
+                    model.startsWith("glm-4.6") ||
+                    model.startsWith("glm-4.5") -> capabilities(emptyList(), canDisable = true)
+                else -> null
+            }
+
+            ProviderSourceTypes.HUNYUAN -> when {
+                model == "hy4" || model.startsWith("hy4-") -> capabilities(emptyList(), canDisable = true)
+                else -> null
+            }
+
             ProviderSourceTypes.DEEPSEEK -> when {
                 model == "deepseek-flash" ->
                     capabilities(

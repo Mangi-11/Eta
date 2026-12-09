@@ -15,6 +15,9 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.GEMINI,
         ProviderSourceTypes.BAILIAN,
         ProviderSourceTypes.DEEPSEEK,
+        ProviderSourceTypes.VOLCENGINE,
+        ProviderSourceTypes.ZHIPU,
+        ProviderSourceTypes.HUNYUAN,
         ProviderSourceTypes.MOONSHOT,
         ProviderSourceTypes.MIMO,
         ProviderSourceTypes.MINIMAX,
@@ -63,6 +66,9 @@ internal object ProviderSourceRegistry {
             BuiltinProviders.ANTHROPIC_ID -> ProviderSourceTypes.ANTHROPIC
             BuiltinProviders.BAILIAN_ID -> ProviderSourceTypes.BAILIAN
             BuiltinProviders.DEEPSEEK_ID -> ProviderSourceTypes.DEEPSEEK
+            BuiltinProviders.VOLCENGINE_ID -> ProviderSourceTypes.VOLCENGINE
+            BuiltinProviders.ZHIPU_ID -> ProviderSourceTypes.ZHIPU
+            BuiltinProviders.HUNYUAN_ID -> ProviderSourceTypes.HUNYUAN
             BuiltinProviders.KIMI_ID -> ProviderSourceTypes.MOONSHOT
             BuiltinProviders.MIMO_ID -> ProviderSourceTypes.MIMO
             BuiltinProviders.MINIMAX_ID -> ProviderSourceTypes.MINIMAX
@@ -79,11 +85,16 @@ internal object ProviderSourceRegistry {
             httpUrl.host == "api.x.ai" || httpUrl.host == "cli-chat-proxy.grok.com" -> ProviderSourceTypes.XAI
             httpUrl.host == "api.anthropic.com" -> ProviderSourceTypes.ANTHROPIC
             httpUrl.host == "api.deepseek.com" -> ProviderSourceTypes.DEEPSEEK
-            httpUrl.host == "api.moonshot.cn" -> ProviderSourceTypes.MOONSHOT
-            httpUrl.host == "api.moonshot.ai" -> ProviderSourceTypes.MOONSHOT
+            httpUrl.host.startsWith("ark.") && httpUrl.host.endsWith(".volces.com") -> ProviderSourceTypes.VOLCENGINE
+            httpUrl.host == "open.bigmodel.cn" || httpUrl.host == "api.z.ai" -> ProviderSourceTypes.ZHIPU
+            httpUrl.host == "tokenhub.tencentmaas.com" ||
+                httpUrl.host == "tokenhub-intl.tencentmaas.com" ||
+                httpUrl.host == "api.hunyuan.cloud.tencent.com" -> ProviderSourceTypes.HUNYUAN
+            httpUrl.host == "api.moonshot.cn" || httpUrl.host == "api.moonshot.ai" ||
+                httpUrl.host == "api.kimi.com" || httpUrl.host == "api.kimi.ai" -> ProviderSourceTypes.MOONSHOT
             httpUrl.host == "api.xiaomimimo.com" -> ProviderSourceTypes.MIMO
-            httpUrl.host == "api.minimax.io" -> ProviderSourceTypes.MINIMAX
-            httpUrl.host == "api.minimaxi.com" -> ProviderSourceTypes.MINIMAX
+            httpUrl.host == "api.minimax.io" || httpUrl.host == "api.minimax.cn" ||
+                httpUrl.host == "api.minimaxi.com" -> ProviderSourceTypes.MINIMAX
             httpUrl.host == "api.stepfun.com" -> ProviderSourceTypes.STEPFUN
             httpUrl.host == "dashscope.aliyuncs.com" -> ProviderSourceTypes.BAILIAN
             httpUrl.host.endsWith(".maas.aliyuncs.com") -> ProviderSourceTypes.BAILIAN

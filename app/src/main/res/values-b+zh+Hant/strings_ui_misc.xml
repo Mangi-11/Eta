@@ -57,6 +57,9 @@
 
   <!-- Providers -->
   <string name="provider_i18n_builtin_bailian">阿里百煉</string>
+  <string name="provider_i18n_builtin_volcengine">火山方舟</string>
+  <string name="provider_i18n_builtin_zhipu">智譜 AI</string>
+  <string name="provider_i18n_builtin_hunyuan">騰訊混元</string>
   <string name="provider_i18n_builtin_siliconflow">矽基流動</string>
   <string name="provider_i18n_add_gemini">新增 Gemini</string>
   <string name="provider_i18n_add_gemini_summary">支援 Google AI Studio 與 Vertex AI</string>

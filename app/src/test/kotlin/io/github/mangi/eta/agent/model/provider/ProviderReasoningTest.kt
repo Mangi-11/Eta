@@ -402,6 +402,67 @@ class ProviderReasoningTest {
         }
     }
 
+    @Test
+    fun domesticResponsesProvidersLeaveDefaultCleanAndMapExplicitEfforts() {
+        listOf(
+            ProviderSourceTypes.VOLCENGINE,
+            ProviderSourceTypes.ZHIPU,
+            ProviderSourceTypes.HUNYUAN,
+        ).forEach { source ->
+            val defaultReq = JSONObject()
+            ProviderReasoning.applyResponsesRequest(defaultReq, config(source = source, effort = ReasoningEffort.DEFAULT))
+            assertEquals(0, defaultReq.length())
+
+            val offReq = JSONObject()
+            ProviderReasoning.applyResponsesRequest(offReq, config(source = source, effort = ReasoningEffort.OFF))
+            assertEquals("disabled", offReq.getJSONObject("thinking").getString("type"))
+            assertFalse(offReq.has("reasoning"))
+        }
+
+        val arkMedium = JSONObject()
+        ProviderReasoning.applyResponsesRequest(
+            arkMedium,
+            config(source = ProviderSourceTypes.VOLCENGINE, model = "doubao-seed-evolving", effort = ReasoningEffort.MEDIUM),
+        )
+        assertEquals("enabled", arkMedium.getJSONObject("thinking").getString("type"))
+        assertEquals("medium", arkMedium.getJSONObject("reasoning").getString("effort"))
+
+        val zhipuHigh = JSONObject()
+        ProviderReasoning.applyResponsesRequest(
+            zhipuHigh,
+            config(source = ProviderSourceTypes.ZHIPU, model = "glm-5.4", effort = ReasoningEffort.HIGH),
+        )
+        assertEquals("high", zhipuHigh.getJSONObject("reasoning").getString("effort"))
+        assertFalse(zhipuHigh.getJSONObject("reasoning").has("summary"))
+    }
+
+    @Test
+    fun domesticChatReasoningMatchesProviderConventions() {
+        val arkLow = JSONObject()
+        ProviderReasoning.applyOpenAiCompatibleRequest(
+            arkLow,
+            config(source = ProviderSourceTypes.VOLCENGINE, model = "doubao-seed-evolving", effort = ReasoningEffort.LOW),
+        )
+        assertEquals("enabled", arkLow.getJSONObject("thinking").getString("type"))
+        assertEquals("low", arkLow.getString("reasoning_effort"))
+
+        val zhipuMax = JSONObject()
+        ProviderReasoning.applyOpenAiCompatibleRequest(
+            zhipuMax,
+            config(source = ProviderSourceTypes.ZHIPU, model = "glm-5.4", effort = ReasoningEffort.MAX),
+        )
+        assertEquals("enabled", zhipuMax.getJSONObject("thinking").getString("type"))
+        assertFalse(zhipuMax.getJSONObject("thinking").getBoolean("clear_thinking"))
+        assertEquals("max", zhipuMax.getString("reasoning_effort"))
+
+        val hunyuanOff = JSONObject()
+        ProviderReasoning.applyOpenAiCompatibleRequest(
+            hunyuanOff,
+            config(source = ProviderSourceTypes.HUNYUAN, model = "hy4-flash", effort = ReasoningEffort.OFF),
+        )
+        assertEquals("disabled", hunyuanOff.getJSONObject("thinking").getString("type"))
+    }
+
     private fun config(
         source: String,
         effort: ReasoningEffort,

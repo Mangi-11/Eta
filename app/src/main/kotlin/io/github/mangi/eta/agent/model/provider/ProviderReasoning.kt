@@ -29,6 +29,9 @@ internal object ProviderReasoning {
             ProviderSourceTypes.BAILIAN -> applyBailian(request, config, effort)
             ProviderSourceTypes.SILICONFLOW -> applySiliconFlow(request, config, effort)
             ProviderSourceTypes.DEEPSEEK -> applyDeepSeek(request, effort)
+            ProviderSourceTypes.VOLCENGINE -> applyVolcengineChat(request, effort)
+            ProviderSourceTypes.ZHIPU -> applyZhipuChat(request, effort)
+            ProviderSourceTypes.HUNYUAN -> applyToggleOnlyProvider(request, "腾讯混元", effort)
             ProviderSourceTypes.MOONSHOT -> applyMoonshot(request, config, effort)
             ProviderSourceTypes.MIMO -> applyToggleOnlyProvider(request, "MiMo", effort)
             ProviderSourceTypes.MINIMAX -> unsupportedEffort("MiniMax", effort)
@@ -46,17 +49,22 @@ internal object ProviderReasoning {
     ) {
         if (config.reasoningCapabilities == null) return
         val effort = validatedEffort(config)
-        request.put(
-            "reasoning",
-            JSONObject().apply {
-                if (effort == ReasoningEffort.OFF) {
-                    put("effort", "none")
-                } else {
-                    put("summary", "auto")
-                    if (effort != ReasoningEffort.DEFAULT) put("effort", effort.wireValue)
-                }
-            },
-        )
+        when (sourceType(config)) {
+            ProviderSourceTypes.VOLCENGINE -> applyVolcengineResponses(request, effort)
+            ProviderSourceTypes.ZHIPU -> applyZhipuResponses(request, effort)
+            ProviderSourceTypes.HUNYUAN -> applyHunyuanResponses(request, effort)
+            else -> request.put(
+                "reasoning",
+                JSONObject().apply {
+                    if (effort == ReasoningEffort.OFF) {
+                        put("effort", "none")
+                    } else {
+                        put("summary", "auto")
+                        if (effort != ReasoningEffort.DEFAULT) put("effort", effort.wireValue)
+                    }
+                },
+            )
+        }
     }
 
     private fun applyProviderDefault(
@@ -266,6 +274,72 @@ internal object ProviderReasoning {
         applyNamedReasoningEffort(request, effort)
     }
 
+    private fun applyVolcengineChat(request: JSONObject, effort: ReasoningEffort) {
+        when (effort) {
+            ReasoningEffort.OFF -> applyThinkingToggle(request, ReasoningEffort.OFF)
+            ReasoningEffort.MINIMAL,
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH -> {
+                applyThinkingToggle(request, effort)
+                applyNamedReasoningEffort(request, effort)
+            }
+            else -> unsupportedEffort("火山方舟", effort)
+        }
+    }
+
+    private fun applyVolcengineResponses(request: JSONObject, effort: ReasoningEffort) {
+        when (effort) {
+            ReasoningEffort.DEFAULT -> return
+            ReasoningEffort.OFF -> applyThinkingToggle(request, ReasoningEffort.OFF)
+            ReasoningEffort.MINIMAL,
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH -> {
+                applyThinkingToggle(request, effort)
+                request.put("reasoning", JSONObject().put("effort", effort.wireValue))
+            }
+            else -> unsupportedEffort("火山方舟", effort)
+        }
+    }
+
+    private fun applyZhipuChat(request: JSONObject, effort: ReasoningEffort) {
+        when (effort) {
+            ReasoningEffort.OFF -> applyThinkingToggle(request, ReasoningEffort.OFF)
+            ReasoningEffort.LOW,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.MAX -> {
+                request.put(
+                    "thinking",
+                    JSONObject()
+                        .put("type", "enabled")
+                        .put("clear_thinking", false),
+                )
+                applyNamedReasoningEffort(request, effort)
+            }
+            else -> unsupportedEffort("智谱 AI", effort)
+        }
+    }
+
+    private fun applyZhipuResponses(request: JSONObject, effort: ReasoningEffort) {
+        when (effort) {
+            ReasoningEffort.DEFAULT -> return
+            ReasoningEffort.OFF -> applyThinkingToggle(request, ReasoningEffort.OFF)
+            ReasoningEffort.LOW,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.MAX -> request.put("reasoning", JSONObject().put("effort", effort.wireValue))
+            else -> unsupportedEffort("智谱 AI", effort)
+        }
+    }
+
+    private fun applyHunyuanResponses(request: JSONObject, effort: ReasoningEffort) {
+        when (effort) {
+            ReasoningEffort.DEFAULT -> return
+            ReasoningEffort.OFF -> applyThinkingToggle(request, ReasoningEffort.OFF)
+            else -> unsupportedEffort("腾讯混元", effort)
+        }
+    }
+
     private fun applyThinkingToggle(
         request: JSONObject,
         effort: ReasoningEffort,
@@ -322,6 +396,13 @@ internal object ProviderReasoning {
                     model.startsWith("kimi-") ||
                     "deepseek" in model
             ProviderSourceTypes.DEEPSEEK -> true
+            ProviderSourceTypes.VOLCENGINE -> model.startsWith("doubao-seed-")
+            ProviderSourceTypes.ZHIPU ->
+                model.startsWith("glm-5") ||
+                    model.startsWith("glm-4.7") ||
+                    model.startsWith("glm-4.6") ||
+                    model.startsWith("glm-4.5")
+            ProviderSourceTypes.HUNYUAN -> model == "hy4" || model.startsWith("hy4-")
             ProviderSourceTypes.MOONSHOT -> model.startsWith("kimi-")
             ProviderSourceTypes.MIMO -> model.startsWith("mimo-v2.5") || model.startsWith("mimo-v2.6")
             ProviderSourceTypes.STEPFUN ->

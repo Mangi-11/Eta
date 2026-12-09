@@ -146,14 +146,14 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = ProviderRepository.allProviders()
         assertEquals(source, providers.first())
-        assertTrue(providers.last() is GeminiProviderSetting)
-        assertEquals(BuiltinProviders.GEMINI_ID, providers.last().id)
+        val gemini = providers.first { it.id == BuiltinProviders.GEMINI_ID }
+        assertTrue(gemini is GeminiProviderSetting)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
-        assertEquals(6, providers.last().models.size)
-        assertTrue(providers.last().models.any { it.modelId == "gemini-4-neon" })
-        assertTrue(providers.last().models.any { it.modelId == "gemini-4-hydrogen" })
-        assertTrue(providers.last().models.any { it.modelId == "gemini-4-carbon" })
+        assertEquals(6, gemini.models.size)
+        assertTrue(gemini.models.any { it.modelId == "gemini-4-neon" })
+        assertTrue(gemini.models.any { it.modelId == "gemini-4-hydrogen" })
+        assertTrue(gemini.models.any { it.modelId == "gemini-4-carbon" })
     }
 
     @Test

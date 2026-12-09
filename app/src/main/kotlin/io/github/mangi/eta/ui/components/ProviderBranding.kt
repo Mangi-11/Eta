@@ -19,6 +19,9 @@ internal fun providerBrandLogoRes(sourceType: String): Int? =
         ProviderSourceTypes.ANTHROPIC -> R.drawable.provider_logo_anthropic
         ProviderSourceTypes.BAILIAN -> R.drawable.provider_logo_bailian
         ProviderSourceTypes.DEEPSEEK -> R.drawable.provider_logo_deepseek
+        ProviderSourceTypes.VOLCENGINE -> R.drawable.model_logo_doubao
+        ProviderSourceTypes.ZHIPU -> R.drawable.model_logo_zai
+        ProviderSourceTypes.HUNYUAN -> R.drawable.model_logo_hunyuan
         ProviderSourceTypes.MOONSHOT -> R.drawable.provider_logo_kimi
         ProviderSourceTypes.MIMO -> R.drawable.provider_logo_mimo
         ProviderSourceTypes.MINIMAX -> R.drawable.provider_logo_minimax

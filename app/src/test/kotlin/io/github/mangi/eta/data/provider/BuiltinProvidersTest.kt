@@ -33,6 +33,26 @@ class BuiltinProvidersTest {
         assertEquals(ProviderSourceTypes.STEPFUN, providers.getValue(BuiltinProviders.STEPFUN_ID).sourceType)
         assertEquals("https://api.x.ai/v1", providers.getValue(BuiltinProviders.XAI_ID).baseUrl)
         assertEquals(ProviderSourceTypes.XAI, providers.getValue(BuiltinProviders.XAI_ID).sourceType)
+        assertEquals(
+            "https://ark.cn-beijing.volces.com/api/v3",
+            providers.getValue(BuiltinProviders.VOLCENGINE_ID).baseUrl,
+        )
+        assertEquals(
+            OpenAiEndpointMode.RESPONSES,
+            (providers.getValue(BuiltinProviders.VOLCENGINE_ID) as OpenAiCompatibleProviderSetting).endpointMode,
+        )
+        assertEquals("https://open.bigmodel.cn/api/v1", providers.getValue(BuiltinProviders.ZHIPU_ID).baseUrl)
+        assertEquals(
+            OpenAiEndpointMode.RESPONSES,
+            (providers.getValue(BuiltinProviders.ZHIPU_ID) as OpenAiCompatibleProviderSetting).endpointMode,
+        )
+        assertEquals("https://tokenhub.tencentmaas.com/v1", providers.getValue(BuiltinProviders.HUNYUAN_ID).baseUrl)
+        assertEquals(
+            OpenAiEndpointMode.RESPONSES,
+            (providers.getValue(BuiltinProviders.HUNYUAN_ID) as OpenAiCompatibleProviderSetting).endpointMode,
+        )
+        assertTrue(BuiltinProviders.SILICONFLOW_ID in providers)
+        assertEquals((0 until BuiltinProviders.PROVIDERS.size).toList(), BuiltinProviders.PROVIDERS.map { it.sortOrder })
     }
 
     @Test
