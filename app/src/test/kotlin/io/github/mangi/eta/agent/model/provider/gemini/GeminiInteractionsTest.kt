@@ -134,6 +134,17 @@ class GeminiInteractionsTest {
         assertEquals("opaque-fixture", GeminiEphemeralState.steps(result)!!.getJSONObject(0).getString("signature"))
         assertFalse(result.has("reasoning_content"))
         assertEquals(2, events.filterIsInstance<ProviderEvent.BlockStart>().count { it.kind == AssistantBlockKind.TOOL_CALL })
+        val messages = JSONArray().put(AgentConversationCodec.userTextMessage("start").also(GeminiEphemeralState::markRunStart))
+            .put(AgentConversationCodec.assistantHistoryMessage(result, calls))
+        for (call in calls) {
+            messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", "ok"))
+        }
+        messages.put(AgentConversationCodec.userTextMessage("parallel correction").put("_eta_steering", true))
+        val input = GeminiInteractionsRequest.build(config(), messages, JSONArray()).getJSONArray("input")
+        assertEquals(listOf("user_input", "thought", "function_call", "function_call", "function_result", "function_result", "user_input"),
+            (0 until input.length()).map { input.getJSONObject(it).getString("type") })
+        assertEquals(calls.map { it.id }, (4..5).map { input.getJSONObject(it).getString("call_id") })
+        assertEquals("parallel correction", input.getJSONObject(6).getJSONArray("content").getJSONObject(0).getString("text"))
     }
 
     @Test
@@ -144,16 +155,18 @@ class GeminiInteractionsTest {
         val user = AgentConversationCodec.userTextMessage("查看屏幕").also(GeminiEphemeralState::markRunStart)
         val messages = JSONArray().put(user).put(assistant)
             .put(JSONObject().put("role", "tool").put("tool_call_id", "call-a").put("content", "{\"ok\":false}"))
+            .put(AgentConversationCodec.userTextMessage("single correction").put("_eta_steering", true))
             .put(AgentConversationCodec.userMessage("工具截图", listOf(AgentModelClient.ModelImage("data:image/png;base64,AA==", "image/png", 1)))
                 .put("_eta_observation", true))
         assertTrue(GeminiEphemeralState.hasPendingToolResponse(messages))
         val input = GeminiInteractionsRequest.build(config(), messages, JSONArray()).getJSONArray("input")
-        assertEquals(listOf("user_input", "thought", "function_call", "function_result", "user_input"),
+        assertEquals(listOf("user_input", "thought", "function_call", "function_result", "user_input", "user_input"),
             (0 until input.length()).map { input.getJSONObject(it).getString("type") })
         assertEquals("test-signature", input.getJSONObject(1).getString("signature"))
         assertEquals("call-a", input.getJSONObject(3).getString("call_id"))
         assertTrue(input.getJSONObject(3).getBoolean("is_error"))
-        val image = input.getJSONObject(4).getJSONArray("content").getJSONObject(1)
+        assertEquals("single correction", input.getJSONObject(4).getJSONArray("content").getJSONObject(0).getString("text"))
+        val image = input.getJSONObject(5).getJSONArray("content").getJSONObject(1)
         assertEquals("image/png", image.getString("mime_type"))
         assertEquals("AA==", image.getString("data"))
         val durable = AgentConversationCodec.encodeTranscriptForStorage(listOf(AgentConversationCodec.durableMessage(assistant)))

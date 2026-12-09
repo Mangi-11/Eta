@@ -147,7 +147,9 @@ internal object VertexContentHistory {
             history.clear()
         }
 
-        for (index in 0 until messages.length()) {
+        var nextIndex = 0
+        while (nextIndex < messages.length()) {
+            val index = nextIndex++
             val message = messages.optJSONObject(index) ?: continue
             val role = message.optString("role")
             if (role == "system") continue
@@ -186,9 +188,19 @@ internal object VertexContentHistory {
                     val call = liveCalls.remove(callId) ?: continue
                     val raw = providerMessageText(message.opt("content"))
                     val responsePayload = parseResponseObject(raw)
+                    // Keep queued user corrections with the completed batch, outside the tool's own payload.
+                    val supplements = JSONArray()
+                    while (nextIndex < messages.length()) {
+                        val next = messages.optJSONObject(nextIndex) ?: break
+                        if (next.optString("role") != "user" || !next.optBoolean("_eta_steering")) break
+                        val text = next.opt("content") as? String ?: break
+                        supplements.put(text)
+                        nextIndex++
+                    }
                     val functionResponse = JSONObject()
                         .put("name", call.name)
-                        .put("response", responsePayload)
+                        .put("response", if (supplements.length() == 0) responsePayload else
+                            JSONObject().put("tool_result", responsePayload).put("user_supplements", supplements))
                     call.originalId?.let { functionResponse.put("id", it) }
                     toolResultImages[callId]?.takeIf { it.isNotEmpty() }?.let { images ->
                         val parts = JSONArray()
