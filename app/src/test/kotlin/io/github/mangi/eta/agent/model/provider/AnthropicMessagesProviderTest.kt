@@ -102,6 +102,65 @@ class AnthropicMessagesProviderTest {
         )
         assertEquals(64_000, explicitCatalogLimit.getInt("max_tokens"))
 
+        val oversizedCatalogLimit = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                providerSourceType = ProviderSourceTypes.CUSTOM,
+                baseUrl = "https://gateway.example.com/anthropic/v1",
+                apiKey = "key",
+                model = "kimi-k3.1-pro",
+                systemPrompt = "",
+                contextWindow = 1_048_576,
+                maxOutputTokens = 1_048_576,
+                thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.DEFAULT,
+                reasoningCapabilities = capabilities,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+            tools = emptyList(),
+        )
+        assertEquals(65_536, oversizedCatalogLimit.getInt("max_tokens"))
+
+        val maxCapabilities = capabilities.copy(
+            supportedEfforts = capabilities.supportedEfforts + ReasoningEffort.MAX,
+        )
+        val deepSeekCapped = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                providerSourceType = ProviderSourceTypes.DEEPSEEK,
+                baseUrl = "https://api.deepseek.com/anthropic",
+                apiKey = "key",
+                model = "deepseek-flash",
+                systemPrompt = "",
+                contextWindow = 1_048_576,
+                maxOutputTokens = 393_216,
+                thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.MAX,
+                reasoningCapabilities = maxCapabilities,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+            tools = emptyList(),
+        )
+        assertEquals(64_000, deepSeekCapped.getInt("max_tokens"))
+
+        val equalWindowSmallModel = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                providerSourceType = ProviderSourceTypes.CUSTOM,
+                baseUrl = "https://gateway.example.com/anthropic/v1",
+                apiKey = "key",
+                model = "compact-reasoner",
+                systemPrompt = "",
+                contextWindow = 32_768,
+                maxOutputTokens = 32_768,
+                thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.MAX,
+                reasoningCapabilities = maxCapabilities,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+            tools = emptyList(),
+        )
+        assertEquals(16_384, equalWindowSmallModel.getInt("max_tokens"))
     }
 
     @Test

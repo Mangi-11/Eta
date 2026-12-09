@@ -67,6 +67,7 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_30_31,
                 EtaDatabase.MIGRATION_31_32,
                 EtaDatabase.MIGRATION_32_33,
+                EtaDatabase.MIGRATION_33_34,
             )
             .build()
         try {
@@ -154,6 +155,7 @@ class EtaDatabaseMigrationTest {
             assertEquals("default", conversations.first { it.id == "conv-enabled" }.reasoningEffort)
             assertEquals(null, runBlocking(Dispatchers.IO) { database.conversationDao().state() })
             assertEquals(listOf("built-in", "manual"), provider.models.map { it.modelId })
+            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokens })
             assertEquals(false, provider.hostedWebSearchEnabled)
             assertEquals(ProviderAuthModes.API_KEY, provider.authMode)
             assertEquals("fixture-existing-api-key", provider.apiKey)

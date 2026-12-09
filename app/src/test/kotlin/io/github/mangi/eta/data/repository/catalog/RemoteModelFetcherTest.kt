@@ -598,6 +598,19 @@ class RemoteModelFetcherTest {
         }
     }
 
+    @Test
+    fun parsesRemoteMaxOutputTokensFromOpenAiAndAnthropicCatalogs() {
+        val openAi = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"m-openai","max_output_tokens":32768}]}""",
+        ).single()
+        val anthropic = RemoteModelFetcher.parseAnthropicModels(
+            """{"data":[{"id":"m-anthropic","display_name":"M","max_input_tokens":200000,"max_tokens":64000}]}""",
+        ).single()
+
+        assertEquals(32_768, openAi.maxOutputTokens)
+        assertEquals(200_000, anthropic.contextWindow)
+        assertEquals(64_000, anthropic.maxOutputTokens)
+    }
 
     private fun modelWithId(modelId: String): Model =
         Model(id = modelId, modelId = modelId, displayName = modelId)

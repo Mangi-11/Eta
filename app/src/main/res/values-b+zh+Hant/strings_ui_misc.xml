@@ -38,6 +38,12 @@
   <string name="catalog_i18n_models_selected">模型（已選 %1$d / %2$d）</string>
   <string name="catalog_i18n_no_matching_models">找不到相符的模型</string>
   <string name="catalog_i18n_context_tokens">%1$s tokens 上下文</string>
+  <string name="catalog_i18n_protocol_mixed">%1$s（部分模型依目錄使用 %2$s）</string>
+  <string name="catalog_i18n_filter_all">全部 (%1$d)</string>
+  <string name="catalog_i18n_reasoning_efforts">思考 %1$s</string>
+  <string name="catalog_i18n_reasoning_toggle">思考可開關</string>
+  <string name="catalog_i18n_reasoning_always_on">始終思考</string>
+  <string name="catalog_i18n_reasoning_supported">支援思考</string>
   <string name="catalog_i18n_source_snapshot">內建目錄快照</string>
   <string name="catalog_i18n_source_cache">本機快取目錄</string>
   <string name="catalog_i18n_source_online">線上目錄</string>

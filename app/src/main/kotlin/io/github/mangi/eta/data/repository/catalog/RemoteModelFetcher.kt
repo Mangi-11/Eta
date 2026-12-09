@@ -370,6 +370,14 @@ internal object RemoteModelFetcher {
                 "max_input_tokens",
                 "maxInputTokens",
             ),
+            maxOutputTokens = positiveInt(
+                "max_output_tokens",
+                "maxOutputTokens",
+                "max_completion_tokens",
+                "maxCompletionTokens",
+                "output_token_limit",
+                "outputTokenLimit",
+            ),
             inputModalities = inputModalities(architecture),
             outputModalities = stringList("output_modalities", "outputModalities")
                 ?: architecture?.stringList("output_modalities", "outputModalities")
@@ -416,6 +424,7 @@ internal object RemoteModelFetcher {
         val reasoningSupported = effortSupported || thinkingSupported
         return base.copy(
             contextWindow = positiveInt("max_input_tokens") ?: base.contextWindow,
+            maxOutputTokens = positiveInt("max_tokens") ?: base.maxOutputTokens,
             attachment = capabilities?.capabilitySupported("image_input") ?: base.attachment,
             reasoning = reasoningSupported.takeIf { capabilities != null } ?: base.reasoning,
             reasoningCapabilities = if (reasoningSupported) {

@@ -39,6 +39,12 @@
   <string name="catalog_i18n_models_selected">Models (%1$d / %2$d selected)</string>
   <string name="catalog_i18n_no_matching_models">No matching models found</string>
   <string name="catalog_i18n_context_tokens">%1$s tokens context</string>
+  <string name="catalog_i18n_protocol_mixed">%1$s (some models route via %2$s)</string>
+  <string name="catalog_i18n_filter_all">All (%1$d)</string>
+  <string name="catalog_i18n_reasoning_efforts">Reasoning %1$s</string>
+  <string name="catalog_i18n_reasoning_toggle">Toggleable reasoning</string>
+  <string name="catalog_i18n_reasoning_always_on">Always-on reasoning</string>
+  <string name="catalog_i18n_reasoning_supported">Reasoning</string>
   <string name="catalog_i18n_source_snapshot">Built-in catalog snapshot</string>
   <string name="catalog_i18n_source_cache">Local cached catalog</string>
   <string name="catalog_i18n_source_online">Online catalog</string>

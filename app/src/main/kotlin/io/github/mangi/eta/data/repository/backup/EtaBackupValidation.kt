@@ -186,7 +186,8 @@ internal object EtaBackupValidation {
                 )
             }
             if (provider.models.any { model ->
-                    (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
+                    (model.maxOutputTokens != null && model.maxOutputTokens <= 0) ||
+                        (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
                         (model.baseUrlOverride != null && (model.baseUrlOverride.isBlank() || !ProviderUrls.isValidHttpBaseUrl(model.baseUrlOverride)))
                 }
             ) {

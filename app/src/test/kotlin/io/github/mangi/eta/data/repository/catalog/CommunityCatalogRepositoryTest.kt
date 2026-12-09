@@ -5,6 +5,8 @@ import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.ModelSource
+import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.provider.CommunityCatalogModel
 import io.github.mangi.eta.data.provider.CommunityCatalogParser
 import io.github.mangi.eta.data.provider.CommunityCatalogProvider
@@ -159,6 +161,58 @@ class CommunityCatalogRepositoryTest {
         assertEquals(listOf("chat"), ProviderRepository.providerById(added.id)?.models?.map { it.modelId })
         assertEquals(before.selectedProviderId, SettingsDataStore.settings().selectedProviderId)
         assertEquals(before.selectedModelId, SettingsDataStore.settings().selectedModelId)
+    }
+
+    @Test
+    fun importedModelPreservesReasoningCapabilitiesAndMaxOutputTokensThroughRuntimeConfig() = runBlocking {
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
+        SettingsDataStore.init(context)
+        ProviderRepository.init(context)
+        val selection = CommunityCatalogParser.parse(
+            raw = """
+                {
+                  "gateway": {
+                    "name": "Gateway",
+                    "npm": "@ai-sdk/openai-compatible",
+                    "api": "https://gateway.example.com/openai/v1",
+                    "models": {
+                      "reasoner": {
+                        "name": "Reasoner",
+                        "tool_call": true,
+                        "reasoning": true,
+                        "reasoning_options": [
+                          {"type": "toggle"},
+                          {"type": "effort", "values": ["low", "high", "max"]}
+                        ],
+                        "provider": {
+                          "npm": "@ai-sdk/anthropic",
+                          "api": "https://gateway.example.com/anthropic/v1"
+                        },
+                        "modalities": {"input": ["text"], "output": ["text"]},
+                        "limit": {"context": 1000000, "output": 131072}
+                      }
+                    }
+                  }
+                }
+            """.trimIndent(),
+            source = CommunityCatalogSource.ONLINE,
+        ).providers.single()
+
+        val added = ProviderRepository.addProvider(
+            CommunityCatalogRepository.newProvider(selection, setOf("reasoner")),
+        )
+        val stored = ProviderRepository.providerById(added.id)!!
+        val model = stored.models.single()
+        val runtime = RuntimeConfigRepository.buildRuntimeConfig(stored, model)
+
+        assertEquals(131_072, model.maxOutputTokens)
+        assertEquals(131_072, runtime.maxOutputTokens)
+        assertEquals("https://gateway.example.com/anthropic/v1", runtime.baseUrl)
+        assertEquals(
+            listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            runtime.reasoningCapabilities?.selectableEfforts,
+        )
     }
 
     private fun candidate(id: String, input: List<String>) = CommunityCatalogModel(

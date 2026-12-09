@@ -67,14 +67,20 @@ internal object ProtocolCompat {
 
     fun anthropic(config: AgentModelClient.ModelConfig): AnthropicProtocolCompat {
         val resolvedSource = sourceType(config)
-        val ceiling = config.knownMaxOutputTokens ?: when (resolvedSource) {
+        val providerCeiling = when (resolvedSource) {
             ProviderSourceTypes.DEEPSEEK -> DEEPSEEK_MAX_OUTPUT_TOKENS
             else -> null
         }
+        val knownOutput = config.knownMaxOutputTokens
+        // 部分目录将 output 写成与 context 等值，若原样下发会因 input + max_tokens 超窗触发 400。
+        val contextSafeCap = config.knownContextWindow
+            ?.takeIf { window -> knownOutput != null && knownOutput >= window }
+            ?.let { (it / 2).coerceAtLeast(1) }
+        val ceiling = listOfNotNull(knownOutput, providerCeiling, contextSafeCap).minOrNull()
         val normalizedModel = config.model.trim().lowercase()
         val hasActiveReasoning = config.reasoningCapabilities != null &&
             config.effectiveReasoningEffort != ReasoningEffort.OFF
-        val rawDefaultMaxTokens = config.knownMaxOutputTokens ?: if (
+        val rawDefaultMaxTokens = knownOutput?.coerceAtMost(ANTHROPIC_LARGE_MAX_TOKENS) ?: if (
             hasActiveReasoning ||
             normalizedModel in setOf("claude-fable-5-1", "claude-opus-5-5") ||
             normalizedModel.startsWith("claude-mythos")

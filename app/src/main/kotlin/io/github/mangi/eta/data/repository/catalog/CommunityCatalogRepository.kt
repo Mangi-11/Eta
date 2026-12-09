@@ -32,7 +32,8 @@ internal object CommunityCatalogRepository {
     private const val CATALOG_URL = "https://models.dev/api.json"
     private const val SNAPSHOT_ASSET = "catalog/models-dev-api.json.gzip"
     private const val CACHE_FILE = "catalog/models-dev-api.json"
-    private const val MAX_JSON_BYTES = 8 * 1024 * 1024
+    // 线上目录 JSON 已超过 6.6 MB，预留余量避免近期刷新触发误拦截。
+    private const val MAX_JSON_BYTES = 16 * 1024 * 1024
 
     private val httpClient by lazy {
         AgentHttpClient.client.newBuilder()
@@ -159,9 +160,11 @@ internal object CommunityCatalogRepository {
                 sortOrder = index,
                 source = ModelSource.CATALOG,
                 contextWindow = model.contextWindow,
+                maxOutputTokens = model.maxOutputTokens,
                 inputModalities = model.inputModalities,
                 toolCall = true,
                 reasoning = model.reasoning,
+                reasoningCapabilities = model.reasoningCapabilities,
                 structuredOutput = model.structuredOutput,
                 supportsTemperature = model.supportsTemperature,
                 apiProtocolOverride = model.protocolOverride?.wireId,
