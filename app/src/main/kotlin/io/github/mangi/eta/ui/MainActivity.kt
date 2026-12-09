@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui
 import android.app.UiModeManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -17,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -26,8 +28,10 @@ import io.github.mangi.eta.ui.app.AgentAppRoot
 import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.app.PredictiveBackController
 import io.github.mangi.eta.ui.app.installStartupSplash
+import io.github.mangi.eta.ui.screens.mcp.McpHostTouchGuard
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -125,6 +129,10 @@ class MainActivity : ComponentActivity() {
         startedInstances.add(this)
         isInForeground = true
         AgentRuntimeService.onEtaUiVisibilityChanged()
+        // 已启用的 Eta MCP 服务在进程重建后于前台恢复；前台服务不能从后台启动
+        lifecycleScope.launch(Dispatchers.IO) {
+            EtaMcpServerHost.applySettings(applicationContext)
+        }
     }
 
     override fun onStop() {
@@ -134,6 +142,9 @@ class MainActivity : ComponentActivity() {
         AgentRuntimeService.onEtaUiVisibilityChanged()
         super.onStop()
     }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        McpHostTouchGuard.blocks(ev) || super.dispatchTouchEvent(ev)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
