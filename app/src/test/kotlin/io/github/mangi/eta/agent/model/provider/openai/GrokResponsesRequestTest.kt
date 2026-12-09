@@ -1,5 +1,14 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.data.model.CustomBody
@@ -16,12 +25,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.mangi.eta.agent.model.AgentConversationCodec
-import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
-import io.github.mangi.eta.agent.model.provider.ProviderRequest
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 
 class GrokResponsesRequestTest {
     @Test
@@ -36,7 +39,7 @@ class GrokResponsesRequestTest {
             customBody = listOf(CustomBody("model", JsonPrimitive("custom-fixture"))),
         )
         val http = OpenAiResponsesProvider.buildHttpRequest(
-            ProviderRequest(original, userMessages(), JSONArray()),
+            ProviderRequest(original, userMessages()),
         )
         val body = http.jsonBody()
 
@@ -73,7 +76,11 @@ class GrokResponsesRequestTest {
 
         for (hostedSearch in listOf(false, true)) {
             val body = OpenAiResponsesProvider.buildHttpRequest(
-                ProviderRequest(config().copy(hostedWebSearchEnabled = hostedSearch), userMessages(), catalog),
+                ProviderRequest(
+                    config().copy(hostedWebSearchEnabled = hostedSearch),
+                    userMessages(),
+                    AgentToolDefinition.fromJsonArray(catalog),
+                ),
             ).jsonBody()
             val tools = body.getJSONArray("tools").objects()
             val projectedFunctions = tools.filter { it.getString("type") == "function" }
@@ -121,7 +128,12 @@ class GrokResponsesRequestTest {
         )
         for (purpose in ProviderRequestPurpose.entries.filter { it != ProviderRequestPurpose.CHAT }) {
             val body = OpenAiResponsesProvider.buildHttpRequest(
-                ProviderRequest(configured, userMessages(), fullToolCatalog(), purpose = purpose),
+                ProviderRequest(
+                    configured,
+                    userMessages(),
+                    AgentToolDefinition.fromJsonArray(fullToolCatalog()),
+                    purpose = purpose,
+                ),
             ).jsonBody()
 
             if (purpose == ProviderRequestPurpose.COMPACTION) {
@@ -139,26 +151,30 @@ class GrokResponsesRequestTest {
 
     @Test
     fun streamedReasoningAndToolCallsReplayThroughRuntimeHistoryWithoutEnteringStorage() {
-        val output = JSONArray("""[
+        val output = JSONArray(
+            """[
           {"type":"reasoning","id":"rs_fixture","encrypted_content":"opaque-grok-fixture","summary":[]},
           {"type":"function_call","id":"fc_fixture","call_id":"call_fixture",
             "name":"fetch_url","arguments":"{\"url\":\"https://example.com\"}","status":"completed"}
-        ]""")
+        ]""",
+        )
         val terminal = JSONObject().put("type", "response.completed")
             .put("response", JSONObject().put("status", "completed").put("output", output))
         val assistant = OpenAiResponsesProvider.readStreamingResponse(
-            "data: $terminal\n\n".byteInputStream(), AgentRunController(), {},
+            "data: $terminal\n\n".byteInputStream(),
+            AgentRunController(),
+            {},
         )
-        val calls = AgentConversationCodec.parseToolCalls(assistant)
-        assertEquals("tool_calls", assistant.getString("finish_reason"))
+        val calls = assistant.toolCalls
+        assertEquals("tool_calls", assistant.rawStopReason)
         assertEquals("fetch_url", calls.single().name)
-        val history = AgentConversationCodec.assistantHistoryMessage(assistant, calls)
-        val result = AgentConversationCodec.toolResultMessage(
-            calls.single(), AgentModelClient.ToolResult("网页正文 fixture"),
+        val result = AgentMessage.toolResult(
+            calls.single(),
+            AgentModelClient.ToolResult("网页正文 fixture"),
         )
-        val messages = userMessages().put(history).put(result)
+        val messages = userMessages() + listOf(assistant, result)
         val input = OpenAiResponsesProvider.buildHttpRequest(
-            ProviderRequest(config(), messages, fullToolCatalog()),
+            ProviderRequest(config(), messages, AgentToolDefinition.fromJsonArray(fullToolCatalog())),
         ).jsonBody().getJSONArray("input")
 
         assertEquals(
@@ -170,7 +186,7 @@ class GrokResponsesRequestTest {
         assertEquals("call_fixture", input.getJSONObject(3).getString("call_id"))
         assertEquals("网页正文 fixture", input.getJSONObject(3).getString("output"))
         val stored = AgentConversationCodec.encodeTranscriptForStorage(
-            messages.objects().map(AgentConversationCodec::durableMessage),
+            messages.map { AgentConversationCodec.durableMessage(it) },
         )
         assertFalse(stored.contains("opaque-grok-fixture"))
         assertFalse(stored.contains("_eta_responses_output_items"))
@@ -179,9 +195,10 @@ class GrokResponsesRequestTest {
         assertEquals("fetch_url", restoredCall.getJSONObject("function").getString("name"))
         assertEquals("call_fixture", restored[2].toolCallId)
         assertEquals("网页正文 fixture", restored[2].content)
+        val replay = assistant.replayState as ProviderReplayState.OpenAiResponses
         assertEquals(
             "opaque-grok-fixture",
-            ResponsesEphemeralState.outputItems(history)!!.getJSONObject(0).getString("encrypted_content"),
+            JSONObject(replay.outputItemsJson[0]).getString("encrypted_content"),
         )
     }
 
@@ -195,7 +212,7 @@ class GrokResponsesRequestTest {
                 apiKey = "api-key-fixture",
                 extraBodyJson = """{"temperature":0.2,"max_output_tokens":128}""",
             )
-            val http = OpenAiResponsesProvider.buildHttpRequest(ProviderRequest(apiConfig, userMessages(), JSONArray()))
+            val http = OpenAiResponsesProvider.buildHttpRequest(ProviderRequest(apiConfig, userMessages()))
             val body = http.jsonBody()
 
             assertEquals("$baseUrl/responses", http.url.toString())
@@ -213,10 +230,13 @@ class GrokResponsesRequestTest {
     fun grokProjectionDoesNotChangeSharedToolsOrOtherResponsesConnections() {
         val catalog = fullToolCatalog()
         val original = catalog.toString()
-        fun request(mode: String) = OpenAiResponsesProvider.buildHttpRequest(ProviderRequest(
-            config().copy(authMode = mode, openAiEndpointMode = OpenAiEndpointMode.RESPONSES),
-            userMessages(), catalog,
-        )).jsonBody().getJSONArray("tools")
+        fun request(mode: String) = OpenAiResponsesProvider.buildHttpRequest(
+            ProviderRequest(
+                config().copy(authMode = mode, openAiEndpointMode = OpenAiEndpointMode.RESPONSES),
+                userMessages(),
+                AgentToolDefinition.fromJsonArray(catalog),
+            ),
+        ).jsonBody().getJSONArray("tools")
         val modes = listOf(ProviderAuthModes.API_KEY, ProviderAuthModes.OPENAI_CHATGPT)
         val before = modes.associateWith { request(it).toString() }
 
@@ -227,8 +247,10 @@ class GrokResponsesRequestTest {
             val after = request(mode)
             assertEquals(before.getValue(mode), after.toString())
             for ((source, tool) in catalog.objects().zip(after.objects())) {
-                assertEquals(source.getJSONObject("function").getJSONObject("parameters").toString(),
-                    tool.getJSONObject("parameters").toString())
+                assertEquals(
+                    source.getJSONObject("function").getJSONObject("parameters").toString(),
+                    tool.getJSONObject("parameters").toString(),
+                )
             }
         }
         val fetch = catalog.objects().map { it.getJSONObject("function") }
@@ -259,7 +281,7 @@ class GrokResponsesRequestTest {
         capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true),
     )
 
-    private fun userMessages(): JSONArray = JSONArray().put(AgentConversationCodec.userTextMessage("测试请求"))
+    private fun userMessages(): List<AgentMessage> = listOf(AgentMessage.userText("测试请求"))
 
     private fun Request.jsonBody(): JSONObject {
         val buffer = Buffer()

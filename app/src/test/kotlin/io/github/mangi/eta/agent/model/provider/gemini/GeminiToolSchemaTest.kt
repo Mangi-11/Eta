@@ -9,7 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
@@ -25,7 +26,7 @@ class GeminiToolSchemaTest {
                 providerType = ProviderTypes.GEMINI, systemPrompt = "",
                 reasoningEffort = ReasoningEffort.DEFAULT,
             ),
-            JSONArray().put(AgentConversationCodec.userTextMessage("测试")), catalog,
+            listOf(AgentMessage.userText("测试")), AgentToolDefinition.fromJsonArray(catalog),
         )
         val projected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
         assertEquals(original, catalog.toString())

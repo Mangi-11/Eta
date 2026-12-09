@@ -24,7 +24,7 @@ internal class AgentModelRetry(
         var retries = 0
         while (true) {
             controller.throwIfCancelled()
-            onEvent(AgentEvent.RoundStarted(round, request.messages.length()))
+            onEvent(AgentEvent.RoundStarted(round, request.messages.size))
             var hostedToolStarted = false
             var callbackFailed = false
             try {

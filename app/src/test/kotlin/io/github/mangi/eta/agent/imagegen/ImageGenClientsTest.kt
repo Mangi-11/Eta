@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.imagegen
 
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
@@ -445,36 +447,25 @@ class ImageGenClientsTest {
 
     @Test
     fun transcriptSanitizesInlineDataAndLocalPathInGenerateImageArgs() {
-        val messages = JSONArray().put(
-            JSONObject()
-                .put("role", "assistant")
-                .put("content", "")
-                .put(
-                    "tool_calls",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("id", "call_1")
-                            .put("type", "function")
+        val messages = listOf(
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(
+                        id = "call_1",
+                        name = "generate_image",
+                        argumentsJson = JSONObject()
+                            .put("prompt", "edit")
                             .put(
-                                "function",
-                                JSONObject()
-                                    .put("name", "generate_image")
-                                    .put(
-                                        "arguments",
-                                        JSONObject()
-                                            .put("prompt", "edit")
-                                            .put(
-                                                "reference_images",
-                                                JSONArray()
-                                                    .put("data:image/png;base64,iVBORw0KGgo=")
-                                                    .put("/data/user/0/io.github.mangi.eta/files/secret.png")
-                                                    .put("latest_generated_image"),
-                                            )
-                                            .toString(),
-                                    ),
-                            ),
+                                "reference_images",
+                                JSONArray()
+                                    .put("data:image/png;base64,iVBORw0KGgo=")
+                                    .put("/data/user/0/io.github.mangi.eta/files/secret.png")
+                                    .put("latest_generated_image"),
+                            )
+                            .toString(),
                     ),
                 ),
+            ),
         )
         val transcript = AgentConversationCodec.transcript(messages, startIndex = 0)
         assertEquals(1, transcript.size)

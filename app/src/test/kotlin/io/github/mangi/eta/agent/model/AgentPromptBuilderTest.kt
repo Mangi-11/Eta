@@ -1,28 +1,28 @@
 package io.github.mangi.eta.agent.model
 
-import io.github.mangi.eta.agent.terminal.TerminalEnvironment
-import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
-import io.github.mangi.eta.agent.memory.AgentMemoryContext
-import io.github.mangi.eta.agent.skill.SkillContext
-import io.github.mangi.eta.agent.skill.SkillIndexEntry
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccessStatus
-import org.json.JSONArray
+import io.github.mangi.eta.agent.memory.AgentMemoryContext
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.skill.SkillContext
+import io.github.mangi.eta.agent.skill.SkillIndexEntry
+import io.github.mangi.eta.agent.terminal.TerminalEnvironment
+import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
 class AgentPromptBuilderTest {
     @Test
     fun rootPromptOnlyDependsOnGrantSoTransientProbeStatesKeepThePrefixStable() {
         fun prompt(state: RootAccessState) = AgentPromptBuilder.buildSystemMessages(
             config = modelConfig("", terminalTools = true, browserTools = false),
-            skillContext = SkillContext.EMPTY, memoryContext = AgentMemoryContext.DISABLED,
+            skillContext = SkillContext.EMPTY,
+            memoryContext = AgentMemoryContext.DISABLED,
             rootAvailable = state.isGranted,
-        ).toString()
+        ).systemContents().joinToString("\n")
         val ungranted = listOf(
             RootAccessState(isChecking = true),
             RootAccessState(RootAccessStatus.UNKNOWN),
@@ -85,7 +85,7 @@ class AgentPromptBuilderTest {
                 assertFalse(identity.contains(config.modelDisplayName))
                 if (modelId != config.model) assertFalse(identity.contains(config.model))
                 if (providerPrompt.isNotBlank()) {
-                    assertEquals(providerPrompt, messages.getJSONObject(0).getString("content"))
+                    assertEquals(providerPrompt, messages.first().content)
                 }
             }
         }
@@ -118,7 +118,7 @@ class AgentPromptBuilderTest {
             listOf("system", "system", "system", "system", "user", "assistant", "user"),
             messages.roles(),
         )
-        assertEquals("自定义系统约束", messages.getJSONObject(0).getString("content"))
+        assertEquals("自定义系统约束", (messages[0] as AgentMessage.System).content)
         assertTrue(messages.systemContents().any { it.contains("只有系统保护后端可用时才会请求有限重绑") })
         assertTrue(messages.systemContents().any { it.contains("不要改用坐标或 Shell 重放") })
         assertTrue(messages.systemContents().any { it.contains("通用 GUI 工具完成输入和点击发送") })
@@ -146,20 +146,17 @@ class AgentPromptBuilderTest {
         assertTrue(messages.systemContents().any { it.contains("合法且克制的 GitHub Flavored Markdown") })
         assertTrue(messages.systemContents().any { it.contains("不用整句粗体冒充标题") })
         assertTrue(messages.systemContents().any { it.contains("表格前后留空行") })
-        assertTrue(messages.getJSONObject(2).getString("content").contains("只需 command"))
-        assertTrue(messages.getJSONObject(2).getString("content").contains("同一轮最多读取一张"))
-        assertTrue(messages.getJSONObject(2).getString("content").contains("观察返回内容后再读下一张"))
-        assertTrue(messages.getJSONObject(3).getString("content").contains("可调用 subagent 派发子智能体"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("只需 command"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("同一轮最多读取一张"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("观察返回内容后再读下一张"))
+        assertTrue((messages[3] as AgentMessage.System).content.contains("可调用 subagent 派发子智能体"))
         assertFalse(messages.systemContents().any { it.contains("网页浏览、读取") })
-        assertEquals("旧问题", messages.getJSONObject(4).getString("content"))
-        assertEquals("旧回答", messages.getJSONObject(5).getString("content"))
+        assertEquals("旧问题", (messages[4] as AgentMessage.User).plainText())
+        assertEquals("旧回答", (messages[5] as AgentMessage.Assistant).textContent)
 
-        val currentContent = messages.getJSONObject(6).getJSONArray("content")
-        assertEquals("当前问题", currentContent.getJSONObject(0).getString("text"))
-        assertEquals(
-            image.reference,
-            currentContent.getJSONObject(1).getJSONObject("image_url").getString("url"),
-        )
+        val currentParts = (messages[6] as AgentMessage.User).parts
+        assertEquals("当前问题", (currentParts[0] as AgentUserContentPart.Text).text)
+        assertEquals(image.reference, (currentParts[1] as AgentUserContentPart.Image).reference)
     }
 
     @Test
@@ -191,14 +188,14 @@ class AgentPromptBuilderTest {
         val systemContents = messages.systemContents()
         assertTrue(systemContents.any { it.contains("browser_use") })
         assertFalse(systemContents.any { it.contains("只需 command") })
-        assertTrue(messages.getJSONObject(2).getString("content").contains("可调用 subagent 派发子智能体"))
+        assertTrue((messages[2] as AgentMessage.System).content.contains("可调用 subagent 派发子智能体"))
         val skillMessage = systemContents.single { it.contains("id=screen-audit") }
-        assertEquals(skillMessage, messages.getJSONObject(3).getString("content"))
+        assertEquals(skillMessage, (messages[3] as AgentMessage.System).content)
         assertTrue(skillMessage.contains("path=/skills/screen-audit/SKILL.md"))
         assertTrue(skillMessage.contains("capabilities=scripts, assets"))
         assertTrue(skillMessage.contains("description=检查屏幕 并输出 结论"))
         assertTrue(skillMessage.contains("先调用 skills_read"))
-        assertEquals("读取网页", messages.getJSONObject(4).getString("content"))
+        assertEquals("读取网页", (messages[4] as AgentMessage.User).plainText())
     }
 
     @Test
@@ -262,7 +259,7 @@ class AgentPromptBuilderTest {
         assertTrue(memory.contains("当前用户消息和更高优先级指令始终优先"))
         assertTrue(memory.contains("revision=${"b".repeat(64)}"))
         assertTrue(memory.contains("用户以前偏好中文"))
-        assertEquals("现在改用英文回答", messages.getJSONObject(messages.length() - 1).getString("content"))
+        assertEquals("现在改用英文回答", (messages.last() as AgentMessage.User).plainText())
     }
 
     private fun modelConfig(
@@ -279,12 +276,15 @@ class AgentPromptBuilderTest {
             browserTools = browserTools,
         )
 
-    private fun JSONArray.roles(): List<String> =
-        (0 until length()).map { index -> getJSONObject(index).getString("role") }
+    private fun List<AgentMessage>.roles(): List<String> = map { message ->
+        when (message) {
+            is AgentMessage.System -> "system"
+            is AgentMessage.User -> "user"
+            is AgentMessage.Assistant -> "assistant"
+            is AgentMessage.ToolResult -> "tool"
+        }
+    }
 
-    private fun JSONArray.systemContents(): List<String> =
-        (0 until length())
-            .map(::getJSONObject)
-            .filter { message -> message.getString("role") == "system" }
-            .map { message -> message.getString("content") }
+    private fun List<AgentMessage>.systemContents(): List<String> =
+        filterIsInstance<AgentMessage.System>().map { it.content }
 }

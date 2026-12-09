@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.voice.asr
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
@@ -19,8 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
-import org.json.JSONArray
-import org.json.JSONObject
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 
@@ -46,13 +44,14 @@ internal class SpeechTranscriptRefiner(
 
     private suspend fun request(config: AgentModelClient.ModelConfig, input: String): String = coroutineScope {
         val controller = AgentRunController()
-        val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-            .put(AgentConversationCodec.userTextMessage(input))
+        val messages = listOf(
+            AgentMessage.system(SYSTEM_PROMPT),
+            AgentMessage.userText(input),
+        )
         // Provider 调用阻塞在 HTTP 上，不响应协程取消；等待方被取消或超时时由这里取消底层调用。
         val work = async(Dispatchers.IO) {
             val response = providerFor(config).complete(
-                ProviderRequest(config, messages, JSONArray(), purpose = ProviderRequestPurpose.TRANSCRIPT_REFINE),
+                ProviderRequest(config = config, messages = messages, purpose = ProviderRequestPurpose.TRANSCRIPT_REFINE),
                 controller,
             ) { event ->
                 if (event is ProviderEvent.HostedToolStarted ||
@@ -69,7 +68,7 @@ internal class SpeechTranscriptRefiner(
                     AppStrings.get(R.string.voice_i18n_refiner_incomplete_response, "纠错模型未完整返回"),
                 )
             }
-            response.assistantMessage.optString("content").trim()
+            response.assistantMessage.textContent.trim()
         }
         try {
             work.await()

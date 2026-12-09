@@ -1,57 +1,50 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.archive.AgentLegacyConversationProjection
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 
 class AgentConversationCodecTest {
     @Test
     fun toolRoundTripPreservesReasoningContentForCompatibleProviders() {
-        val assistant = JSONObject()
-            .put("role", "assistant")
-            .put("content", JSONObject.NULL)
-            .put("reasoning_content", "先分析工具参数")
-            .put(
-                "tool_calls",
-                JSONArray().put(
-                    JSONObject()
-                        .put("id", "call-1")
-                        .put("type", "function")
-                        .put(
-                            "function",
-                            JSONObject()
-                                .put("name", "device_info")
-                                .put("arguments", "{}")
-                        )
-                )
-            )
+        val assistant = AgentMessage.assistant(
+            content = "",
+            reasoningContent = "先分析工具参数",
+            toolCalls = listOf(
+                AgentModelClient.ToolCall(
+                    id = "call-1",
+                    name = "device_info",
+                    argumentsJson = "{}",
+                ),
+            ),
+        )
 
         val durable = AgentConversationCodec.durableMessage(assistant)
-        val replayed = AgentConversationCodec.toJsonObject(durable)
+        val replayed = AgentConversationCodec.toAgentMessage(durable) as AgentMessage.Assistant
 
-        assertEquals("先分析工具参数", replayed.getString("reasoning_content"))
-        assertEquals("call-1", replayed.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("先分析工具参数", replayed.reasoningContent)
+        assertEquals("call-1", replayed.toolCalls.single().id)
     }
 
     @Test
     fun durableImageObservationNeverPersistsBase64Payload() {
         val message = AgentConversationCodec.durableMessage(
-            AgentConversationCodec.userMessage(
+            AgentMessage.user(
                 text = "屏幕观察",
                 images = listOf(
                     AgentModelClient.ModelImage(
                         reference = "data:image/png;base64,${"A".repeat(20_000)}",
                         mimeType = "image/png",
                         bytes = 15_000,
-                    )
+                    ),
                 ),
-            )
+            ),
         )
 
         assertFalse(message.contentJson.contains("base64"))
@@ -66,14 +59,14 @@ class AgentConversationCodecTest {
                     AgentModelClient.ConversationMessage(
                         role = "assistant",
                         content = "回答-$index-${"x".repeat(20_000)}",
-                    )
+                    ),
                 )
                 add(
                     AgentModelClient.ConversationMessage(
                         role = "tool",
                         toolCallId = "call-$index",
                         content = "结果-${"y".repeat(20_000)}",
-                    )
+                    ),
                 )
             }
             add(AgentModelClient.ConversationMessage(role = "assistant", content = "最终答案"))
@@ -97,7 +90,7 @@ class AgentConversationCodecTest {
                     AgentModelClient.ConversationMessage(
                         role = "assistant",
                         content = "回答-$index-${"x".repeat(20_000)}",
-                    )
+                    ),
                 )
             }
             add(AgentModelClient.ConversationMessage(role = "user", content = "继续处理最新任务"))
@@ -113,21 +106,23 @@ class AgentConversationCodecTest {
 
     @Test
     fun responsesOutputItemsStayInMemoryAndNeverEnterStableTranscript() {
-        val source = JSONObject().put("role", "assistant").put("content", "完成")
-        ResponsesEphemeralState.attachOutputItems(
-            source,
-            JSONArray().put(
-                JSONObject()
-                    .put("type", "reasoning")
-                    .put("encrypted_content", "opaque-secret"),
+        val source = AgentMessage.assistant(
+            content = "完成",
+            replayState = ProviderReplayState.OpenAiResponses(
+                outputItemsJson = listOf(
+                    JSONObject()
+                        .put("type", "reasoning")
+                        .put("encrypted_content", "opaque-secret")
+                        .toString(),
+                ),
             ),
         )
-        val history = AgentConversationCodec.assistantHistoryMessage(source, emptyList())
-        assertTrue(ResponsesEphemeralState.outputItems(history) != null)
+        assertNotNull(source.replayState)
 
-        val stable = AgentConversationCodec.durableMessage(history)
+        val stable = AgentConversationCodec.durableMessage(source)
         val encoded = AgentConversationCodec.encodeTranscriptForStorage(listOf(stable))
         assertFalse(encoded.contains("opaque-secret"))
-        assertFalse(encoded.contains("_eta_responses_output_items"))
+        val replayed = AgentConversationCodec.toAgentMessage(stable) as AgentMessage.Assistant
+        assertNull(replayed.replayState)
     }
 }

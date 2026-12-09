@@ -182,6 +182,38 @@ class ProviderReasoningTest {
     }
 
     @Test
+    fun anthropicDeepSeekAndMoonshotUseEnabledThinkingAndRespectMaxOutputFloorAndCeiling() {
+        for (source in listOf(ProviderSourceTypes.DEEPSEEK, ProviderSourceTypes.MOONSHOT)) {
+            val request = JSONObject().put("max_tokens", 4096)
+            ProviderReasoning.applyAnthropicRequest(
+                request,
+                config(source = source, effort = ReasoningEffort.MEDIUM),
+            )
+            assertEquals("enabled", request.getJSONObject("thinking").getString("type"))
+            assertFalse(request.getJSONObject("thinking").has("display"))
+            assertEquals("medium", request.getJSONObject("output_config").getString("effort"))
+            assertEquals(16_384, request.getInt("max_tokens"))
+        }
+
+        val cappedRequest = JSONObject().put("max_tokens", 32_768)
+        ProviderReasoning.applyAnthropicRequest(
+            cappedRequest,
+            config(source = ProviderSourceTypes.MINIMAX, effort = ReasoningEffort.MAX)
+                .copy(maxOutputTokens = 32_768),
+        )
+        assertEquals("adaptive", cappedRequest.getJSONObject("thinking").getString("type"))
+        assertEquals(32_768, cappedRequest.getInt("max_tokens"))
+
+        val deepSeekMaxRequest = JSONObject().put("max_tokens", 4_096)
+        ProviderReasoning.applyAnthropicRequest(
+            deepSeekMaxRequest,
+            config(source = ProviderSourceTypes.DEEPSEEK, effort = ReasoningEffort.MAX),
+        )
+        assertEquals("enabled", deepSeekMaxRequest.getJSONObject("thinking").getString("type"))
+        assertEquals(64_000, deepSeekMaxRequest.getInt("max_tokens"))
+    }
+
+    @Test
     fun anthropicOffUsesDisabledThinkingAndRemovesOnlyEffortOverride() {
         val request = JSONObject()
             .put("thinking", JSONObject().put("type", "adaptive"))

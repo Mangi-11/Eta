@@ -1,59 +1,130 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.model.provider.EndpointKind
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.ChatToolCallHistory
-import io.github.mangi.eta.agent.model.provider.providerMessageText
 
-/** 将 Eta 会话消息投影为 OpenAI-compatible 请求所需的系统指令结构。 */
+/** 将强类型 `AgentMessage` 白名单投影为 OpenAI-compatible 请求所需的消息与系统指令结构。 */
 internal object OpenAiRequestMessages {
-    fun forChatCompletions(source: JSONArray): JSONArray {
-        val system = collectInstructions(source, SYSTEM_ROLES)
-        val copied = JSONArray().also { messages ->
-            for (index in 0 until source.length()) {
-                val item = source.opt(index)
-                messages.put(if (item is JSONObject) JSONObject(item.toString()) else item)
-            }
-        }
-        // system 合并前保留原始边界，不能把跨消息的工具结果误配为完整批次。
-        ChatToolCallHistory.repairCompleteBatches(copied)
-        return JSONArray().also { messages ->
+    fun forChatCompletions(
+        source: List<AgentMessage>,
+        targetOrigin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.CHAT_COMPLETIONS),
+        supportsImages: Boolean = true,
+    ): JSONArray {
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = source,
+            targetOrigin = targetOrigin,
+            supportsImages = supportsImages,
+        )
+        val system = collectInstructions(normalized)
+        return JSONArray().also { out ->
             if (system.isNotBlank()) {
-                messages.put(JSONObject().put("role", "system").put("content", system))
+                out.put(JSONObject().put("role", "system").put("content", system))
             }
-            for (index in 0 until copied.length()) {
-                val message = copied.optJSONObject(index) ?: continue
-                if (message.optString("role") !in SYSTEM_ROLES) messages.put(message.apply {
-                    remove("_eta_context_summary")
-                    remove("_eta_compacted_users")
-                    remove("_eta_summary_through_user")
-                    remove("_eta_compaction_archive_id")
-                    remove("_eta_compaction_prompt")
-                    remove("_eta_observation")
-                    remove("_eta_steering")
-                    remove("_eta_message_id")
-                    remove("_eta_character_profile")
-                    remove("_eta_assistant_screen_context")
-                })
+            for (message in normalized) {
+                when (message) {
+                    is AgentMessage.System -> Unit
+                    is AgentMessage.User -> out.put(serializeChatUser(message))
+                    is AgentMessage.Assistant -> out.put(serializeChatAssistant(message))
+                    is AgentMessage.ToolResult -> out.put(
+                        JSONObject()
+                            .put("role", "tool")
+                            .put("tool_call_id", message.toolCallId)
+                            .put("content", message.content),
+                    )
+                }
             }
         }
     }
 
-    fun responsesInstructions(source: JSONArray): String =
-        collectInstructions(source, RESPONSES_INSTRUCTION_ROLES)
+    fun responsesInstructions(source: List<AgentMessage>): String =
+        collectInstructions(source)
 
-    private fun collectInstructions(source: JSONArray, roles: Set<String>): String =
-        buildList {
-            for (index in 0 until source.length()) {
-                val message = source.optJSONObject(index) ?: continue
-                if (message.optString("role") !in roles) continue
-                providerMessageText(message.opt("content"))
-                    .trim()
-                    .takeIf(String::isNotEmpty)
-                    ?.let(::add)
+    fun referencedWireIds(messages: JSONArray?): Set<String> {
+        messages ?: return emptySet()
+        return buildSet {
+            for (index in 0 until messages.length()) {
+                val message = messages.optJSONObject(index) ?: continue
+                when (message.optString("role")) {
+                    "assistant" -> {
+                        val calls = message.optJSONArray("tool_calls") ?: continue
+                        for (callIndex in 0 until calls.length()) {
+                            calls.optJSONObject(callIndex)?.optString("id")
+                                ?.takeIf(String::isNotBlank)?.let(::add)
+                        }
+                    }
+                    "tool" -> message.optString("tool_call_id")
+                        .takeIf(String::isNotBlank)?.let(::add)
+                }
             }
-        }.joinToString("\n\n")
+        }
+    }
 
-    private val SYSTEM_ROLES = setOf("system")
-    private val RESPONSES_INSTRUCTION_ROLES = setOf("system", "developer")
+    private fun collectInstructions(source: List<AgentMessage>): String =
+        source.filterIsInstance<AgentMessage.System>()
+            .mapNotNull { it.content.trim().takeIf(String::isNotEmpty) }
+            .joinToString("\n\n")
+
+    private fun serializeChatUser(message: AgentMessage.User): JSONObject {
+        val content: Any = if (!message.usesStructuredWireContent) {
+            message.plainText()
+        } else {
+            JSONArray().also { parts ->
+                message.parts.forEach { part ->
+                    when (part) {
+                        is AgentUserContentPart.Text ->
+                            parts.put(JSONObject().put("type", "text").put("text", part.text))
+                        is AgentUserContentPart.Image ->
+                            parts.put(
+                                JSONObject()
+                                    .put("type", "image_url")
+                                    .put("image_url", JSONObject().put("url", part.reference)),
+                            )
+                    }
+                }
+            }
+        }
+        return JSONObject()
+            .put("role", "user")
+            .put("content", content)
+    }
+
+    private fun serializeChatAssistant(message: AgentMessage.Assistant): JSONObject {
+        val text = message.textContent
+        val calls = message.blocks.filterIsInstance<AgentAssistantBlock.ToolCall>()
+        return JSONObject()
+            .put("role", "assistant")
+            .put("content", text)
+            .also { target ->
+                val reasoning = message.reasoningContent
+                if (reasoning.isNotBlank()) {
+                    target.put("reasoning_content", reasoning)
+                }
+                if (calls.isNotEmpty()) {
+                    target.put(
+                        "tool_calls",
+                        JSONArray().also { array ->
+                            calls.forEachIndexed { index, call ->
+                                array.put(
+                                    JSONObject()
+                                        .put("id", call.id.ifBlank { "tool_call_$index" })
+                                        .put("type", "function")
+                                        .put(
+                                            "function",
+                                            JSONObject()
+                                                .put("name", call.name)
+                                                .put("arguments", call.argumentsJson.ifBlank { "{}" }),
+                                        ),
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+    }
 }

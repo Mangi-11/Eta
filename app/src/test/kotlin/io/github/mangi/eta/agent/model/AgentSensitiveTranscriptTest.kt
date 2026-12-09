@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.model
 
-import org.json.JSONArray
-import org.json.JSONObject
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,35 +22,21 @@ class AgentSensitiveTranscriptTest {
     @Test
     fun sensitiveToolArgumentsAndResultAreRemovedTogether() {
         val callId = "call_sensitive"
-        val messages = JSONArray()
-            .put(
-                JSONObject()
-                    .put("role", "assistant")
-                    .put("content", JSONObject.NULL)
-                    .put(
-                        "tool_calls",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("id", callId)
-                                .put("type", "function")
-                                .put(
-                                    "function",
-                                    JSONObject()
-                                        .put("name", "set_setting")
-                                        .put(
-                                            "arguments",
-                                            """{"namespace":"global","key":"demo","value":"敏感值"}""",
-                                        ),
-                                ),
-                        ),
+        val messages = listOf(
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(
+                        id = callId,
+                        name = "set_setting",
+                        argumentsJson = """{"namespace":"global","key":"demo","value":"敏感值"}""",
                     ),
-            )
-            .put(
-                JSONObject()
-                    .put("role", "tool")
-                    .put("tool_call_id", callId)
-                    .put("content", """{"ok":true,"password":"secret-value"}"""),
-            )
+                ),
+            ),
+            AgentMessage.ToolResult(
+                toolCallId = callId,
+                content = """{"ok":true,"password":"secret-value"}""",
+            ),
+        )
 
         val encoded = AgentConversationCodec.transcript(
             messages = messages,

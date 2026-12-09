@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import java.io.InputStream
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
@@ -8,17 +9,17 @@ import kotlinx.serialization.json.decodeFromStream
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AnthropicEphemeralState
-import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
-import io.github.mangi.eta.agent.model.provider.openai.ResponsesEphemeralState
 
-/** Provider JSON 与 Eta 稳定会话 DTO 之间的转换；脱敏不改变普通文本与工具批次。 */
+/**
+ * 运行时强类型 `AgentMessage` 与稳定持久化 `ConversationMessage` 之间的边界编解码器。
+ *
+ * 持久层保持既有序列化字段兼容，运行期回放载荷、签名、瞬态屏幕文本与内联图片绝不写入持久记录。
+ */
 internal object AgentConversationCodec {
-
-    private const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
-    private const val SENSITIVE_TOOL_OMITTED_TEXT =
+    const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
+    const val SENSITIVE_TOOL_OMITTED_TEXT =
         "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -41,17 +42,165 @@ internal object AgentConversationCodec {
     fun decodeTranscript(input: InputStream): List<AgentModelClient.ConversationMessage> =
         json.decodeFromStream(input)
 
-    fun toJsonObject(message: AgentModelClient.ConversationMessage): JSONObject =
+    fun encodedSize(messages: List<AgentModelClient.ConversationMessage>): Int =
+        json.encodeToString(messages).length
+
+    fun toAgentMessage(message: AgentModelClient.ConversationMessage): AgentMessage? =
+        when (message.role.trim()) {
+            "system", "developer" -> AgentMessage.System(
+                content = extractPlainText(message),
+                messageId = message.messageId,
+            )
+            "user" -> {
+                val parsedParts = parseUserContentParts(message)
+                AgentMessage.User(
+                    parts = parsedParts,
+                    messageId = message.messageId,
+                    structuredContent = message.contentJson.isNotBlank(),
+                )
+            }
+            "assistant" -> {
+                val blocks = buildList {
+                    if (message.reasoningContent.isNotBlank()) {
+                        add(AgentAssistantBlock.Thinking(thinking = message.reasoningContent))
+                    }
+                    val visibleText = extractPlainText(message)
+                    if (visibleText.isNotEmpty()) {
+                        add(AgentAssistantBlock.Text(text = visibleText))
+                    }
+                    parseToolCallsJson(message.toolCallsJson).forEach { call ->
+                        add(
+                            AgentAssistantBlock.ToolCall(
+                                id = call.id,
+                                name = call.name,
+                                argumentsJson = call.argumentsJson,
+                            ),
+                        )
+                    }
+                }
+                val summaryMeta = if (
+                    message.contextSummary ||
+                    message.compactedUserTurns > 0 ||
+                    message.summaryThroughUserTurn > 0 ||
+                    message.compactionArchiveId.isNotBlank()
+                ) {
+                    AgentCompactionSummaryMeta(
+                        archiveId = message.compactionArchiveId,
+                        compactedUserTurns = message.compactedUserTurns,
+                        summaryThroughUserTurn = message.summaryThroughUserTurn,
+                    )
+                } else {
+                    null
+                }
+                AgentMessage.Assistant(
+                    blocks = blocks,
+                    messageId = message.messageId,
+                    summaryMeta = summaryMeta,
+                )
+            }
+            "tool" -> AgentMessage.ToolResult(
+                toolCallId = message.toolCallId,
+                content = extractPlainText(message),
+                messageId = message.messageId,
+            )
+            else -> null
+        }
+
+    fun toConversationMessage(message: AgentMessage): AgentModelClient.ConversationMessage =
+        when (message) {
+            is AgentMessage.System -> AgentModelClient.ConversationMessage(
+                role = "system",
+                content = message.content,
+                messageId = message.messageId,
+            )
+            is AgentMessage.User -> {
+                if (!message.usesStructuredWireContent) {
+                    AgentModelClient.ConversationMessage(
+                        role = "user",
+                        content = message.plainText(),
+                        messageId = message.messageId,
+                    )
+                } else {
+                    val contentArray = JSONArray()
+                    var omittedImage = false
+                    message.parts.forEach { part ->
+                        when (part) {
+                            is AgentUserContentPart.Text -> contentArray.put(
+                                JSONObject().put("type", "text").put("text", part.text),
+                            )
+                            is AgentUserContentPart.Image -> omittedImage = true
+                        }
+                    }
+                    if (omittedImage) {
+                        contentArray.put(JSONObject().put("type", "text").put("text", IMAGE_OMITTED_TEXT))
+                    }
+                    AgentModelClient.ConversationMessage(
+                        role = "user",
+                        content = "",
+                        contentJson = contentArray.toString(),
+                        messageId = message.messageId,
+                    )
+                }
+            }
+            is AgentMessage.Assistant -> {
+                val calls = message.toolCalls
+                val toolCallsJson = if (calls.isEmpty()) {
+                    ""
+                } else {
+                    JSONArray().also { array ->
+                        calls.forEach { call -> array.put(call.toHistoryJson()) }
+                    }.toString()
+                }
+                val summary = message.summaryMeta
+                AgentModelClient.ConversationMessage(
+                    role = "assistant",
+                    content = message.textContent,
+                    reasoningContent = message.reasoningContent,
+                    toolCallsJson = sanitizeToolCallsJson(toolCallsJson),
+                    contextSummary = summary != null,
+                    compactedUserTurns = summary?.compactedUserTurns ?: 0,
+                    summaryThroughUserTurn = summary?.summaryThroughUserTurn ?: 0,
+                    compactionArchiveId = summary?.archiveId.orEmpty(),
+                    messageId = message.messageId,
+                )
+            }
+            is AgentMessage.ToolResult -> AgentModelClient.ConversationMessage(
+                role = "tool",
+                content = message.content,
+                toolCallId = message.toolCallId,
+                messageId = message.messageId,
+            )
+        }
+
+    fun durableMessage(message: AgentMessage): AgentModelClient.ConversationMessage =
+        sanitizeMessage(toConversationMessage(message))
+
+    fun transcript(
+        messages: List<AgentMessage>,
+        startIndex: Int = 0,
+        sensitiveToolCallIds: Set<String> = emptySet(),
+    ): List<AgentModelClient.ConversationMessage> {
+        if (startIndex >= messages.size) return emptyList()
+        val redactedIds = sensitiveToolCallIds.toMutableSet()
+        for (index in startIndex until messages.size) {
+            val assistant = messages[index] as? AgentMessage.Assistant ?: continue
+            assistant.toolCalls
+                .filter { AgentSensitiveToolPolicy.isSensitive(it.name) }
+                .forEach { redactedIds += it.id }
+        }
+        return buildList {
+            for (index in startIndex until messages.size) {
+                val redacted = redactSensitiveToolData(messages[index], redactedIds)
+                add(durableMessage(redacted))
+            }
+        }
+    }
+
+    /** 供 `read_history` 检索与隔离摘要展示的标准会话条目 JSON，不含内部私有键。 */
+    fun toHistoryEntryJson(message: AgentModelClient.ConversationMessage): JSONObject =
         JSONObject()
             .put("role", message.role)
             .also { target ->
-                if (message.messageId.isNotBlank()) target.put("_eta_message_id", message.messageId)
-                if (message.contextSummary) target.put("_eta_context_summary", true)
-                if (message.compactedUserTurns > 0) target.put("_eta_compacted_users", message.compactedUserTurns)
-                if (message.summaryThroughUserTurn > 0) target.put("_eta_summary_through_user", message.summaryThroughUserTurn)
-                if (message.compactionArchiveId.isNotBlank()) {
-                    target.put("_eta_compaction_archive_id", message.compactionArchiveId)
-                }
                 when {
                     message.contentJson.isNotBlank() ->
                         target.put("content", JSONTokener(message.contentJson).nextValue())
@@ -68,102 +217,9 @@ internal object AgentConversationCodec {
                 }
             }
 
-    fun fromJsonObject(message: JSONObject): AgentModelClient.ConversationMessage {
-        val contentValue = message.opt("content")
-        return AgentModelClient.ConversationMessage(
-            messageId = message.optString("_eta_message_id"),
-            role = message.optString("role"),
-            contextSummary = message.optBoolean("_eta_context_summary"),
-            compactedUserTurns = message.optInt("_eta_compacted_users"),
-            summaryThroughUserTurn = message.optInt("_eta_summary_through_user"),
-            compactionArchiveId = message.optString("_eta_compaction_archive_id"),
-            content = (contentValue as? String).orEmpty(),
-            contentJson = if (
-                contentValue == null ||
-                contentValue == JSONObject.NULL ||
-                contentValue is String
-            ) {
-                ""
-            } else {
-                contentValue.toString()
-            },
-            toolCallId = message.optString("tool_call_id"),
-            reasoningContent = message.optString("reasoning_content"),
-            toolCallsJson = message.optJSONArray("tool_calls")?.toString().orEmpty(),
-        )
-    }
-
-    fun userTextMessage(text: String): JSONObject =
-        JSONObject()
-            .put("role", "user")
-            .put("content", text)
-
-    fun userMessage(
-        text: String,
-        images: List<AgentModelClient.ModelImage>,
-    ): JSONObject {
-        if (images.isEmpty()) return userTextMessage(text)
-
-        val content = JSONArray().put(
-            JSONObject()
-                .put("type", "text")
-                .put("text", text)
-        )
-        images.forEach { image ->
-            require(image.reference.isProviderImageReference()) {
-                "模型图片尚未在 Agent Runtime 中物化"
-            }
-            content.put(
-                JSONObject()
-                    .put("type", "image_url")
-                    .put("image_url", JSONObject().put("url", image.reference))
-            )
-        }
-        return JSONObject()
-            .put("role", "user")
-            .put("content", content)
-    }
-
-    private fun String.isProviderImageReference(): Boolean =
-        startsWith("https://", ignoreCase = true) ||
-            startsWith("http://", ignoreCase = true) ||
-            startsWith("data:image/", ignoreCase = true)
-
-    fun assistantHistoryMessage(
-        source: JSONObject,
-        toolCalls: List<AgentModelClient.ToolCall>,
-    ): JSONObject =
-        JSONObject()
-            .put("role", "assistant")
-            .put("content", source.opt("content") ?: JSONObject.NULL)
-            .also { message ->
-                if (toolCalls.isNotEmpty()) {
-                    message.put(
-                        "tool_calls",
-                        JSONArray().also { array ->
-                            toolCalls.forEach { call -> array.put(call.toHistoryJson()) }
-                        },
-                    )
-                }
-                if (source.has("reasoning_content") && !source.isNull("reasoning_content")) {
-                    message.put("reasoning_content", source.optString("reasoning_content"))
-                }
-                ResponsesEphemeralState.copyOutputItems(source, message)
-                AnthropicEphemeralState.copyContentBlocks(source, message)
-                GeminiEphemeralState.copyAssistantState(source, message)
-            }
-
-    fun toolResultMessage(
-        toolCall: AgentModelClient.ToolCall,
-        result: AgentModelClient.ToolResult,
-    ): JSONObject =
-        JSONObject()
-            .put("role", "tool")
-            .put("tool_call_id", toolCall.id)
-            .put("content", result.content)
-
-    fun parseToolCalls(message: JSONObject): List<AgentModelClient.ToolCall> {
-        val rawCalls = message.optJSONArray("tool_calls") ?: return emptyList()
+    fun parseToolCallsJson(raw: String): List<AgentModelClient.ToolCall> {
+        if (raw.isBlank()) return emptyList()
+        val rawCalls = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val usedIds = mutableSetOf<String>()
         return buildList {
             for (index in 0 until rawCalls.length()) {
@@ -187,10 +243,87 @@ internal object AgentConversationCodec {
                             is String -> arguments.ifBlank { "{}" }
                             else -> "{}"
                         },
-                    )
+                    ),
                 )
             }
         }
+    }
+
+    private fun redactSensitiveToolData(
+        source: AgentMessage,
+        sensitiveToolCallIds: Set<String>,
+    ): AgentMessage {
+        if (sensitiveToolCallIds.isEmpty()) return source
+        return when (source) {
+            is AgentMessage.ToolResult ->
+                if (source.toolCallId in sensitiveToolCallIds) {
+                    source.copy(content = SENSITIVE_TOOL_OMITTED_TEXT, images = emptyList())
+                } else {
+                    source
+                }
+            is AgentMessage.Assistant -> {
+                var changed = false
+                val blocks = source.blocks.map { block ->
+                    if (block is AgentAssistantBlock.ToolCall && block.id in sensitiveToolCallIds) {
+                        changed = true
+                        block.copy(argumentsJson = JSONObject().put("redacted", true).toString())
+                    } else {
+                        block
+                    }
+                }
+                if (changed) source.copy(blocks = blocks) else source
+            }
+            is AgentMessage.System,
+            is AgentMessage.User,
+            -> source
+        }
+    }
+
+    private fun extractPlainText(message: AgentModelClient.ConversationMessage): String {
+        if (message.contentJson.isBlank()) return message.content
+        val parsed = runCatching { JSONTokener(message.contentJson).nextValue() }.getOrNull()
+        return when (parsed) {
+            is JSONArray -> buildString {
+                for (index in 0 until parsed.length()) {
+                    val item = parsed.optJSONObject(index) ?: continue
+                    if (item.optString("type") in setOf("text", "input_text")) {
+                        if (isNotEmpty()) append('\n')
+                        append(item.optString("text"))
+                    }
+                }
+            }
+            is JSONObject -> parsed.optString("text", message.content)
+            is String -> parsed
+            else -> message.content
+        }
+    }
+
+    private fun parseUserContentParts(
+        message: AgentModelClient.ConversationMessage,
+    ): List<AgentUserContentPart> {
+        if (message.contentJson.isBlank()) {
+            return listOf(AgentUserContentPart.Text(message.content))
+        }
+        val parsed = runCatching { JSONTokener(message.contentJson).nextValue() }.getOrNull()
+        if (parsed !is JSONArray) {
+            return listOf(AgentUserContentPart.Text(extractPlainText(message)))
+        }
+        val parts = buildList {
+            for (index in 0 until parsed.length()) {
+                val item = parsed.optJSONObject(index) ?: continue
+                when (item.optString("type")) {
+                    "text", "input_text" -> add(AgentUserContentPart.Text(item.optString("text")))
+                    "image_url", "input_image" -> {
+                        val url = item.optJSONObject("image_url")?.optString("url")
+                            ?: item.optString("image_url")
+                        if (url.isNotBlank()) {
+                            add(AgentUserContentPart.Image(reference = url))
+                        }
+                    }
+                }
+            }
+        }
+        return parts.ifEmpty { listOf(AgentUserContentPart.Text("")) }
     }
 
     private fun AgentModelClient.ToolCall.toHistoryJson(): JSONObject =
@@ -203,56 +336,6 @@ internal object AgentConversationCodec {
                     .put("name", name)
                     .put("arguments", argumentsJson),
             )
-
-    fun transcript(
-        messages: JSONArray,
-        startIndex: Int,
-        sensitiveToolCallIds: Set<String> = emptySet(),
-    ): List<AgentModelClient.ConversationMessage> {
-        val redactedIds = sensitiveToolCallIds.toMutableSet()
-        for (index in startIndex until messages.length()) {
-            val message = messages.optJSONObject(index) ?: continue
-            parseToolCalls(message).filter { AgentSensitiveToolPolicy.isSensitive(it.name) }
-                .forEach { redactedIds += it.id }
-        }
-        return buildList {
-            for (index in startIndex until messages.length()) {
-                messages.optJSONObject(index)
-                    ?.let { redactSensitiveToolData(it, redactedIds) }
-                    ?.let(::fromJsonObject)
-                    ?.let(::sanitizeMessage)
-                    ?.let(::add)
-            }
-        }
-    }
-
-    private fun redactSensitiveToolData(
-        source: JSONObject,
-        sensitiveToolCallIds: Set<String>,
-    ): JSONObject {
-        if (sensitiveToolCallIds.isEmpty()) return source
-        val copy = JSONObject(source.toString())
-        if (
-            copy.optString("role") == "tool" &&
-            copy.optString("tool_call_id") in sensitiveToolCallIds
-        ) {
-            copy.put("content", SENSITIVE_TOOL_OMITTED_TEXT)
-        }
-        val calls = copy.optJSONArray("tool_calls") ?: return copy
-        for (index in 0 until calls.length()) {
-            val call = calls.optJSONObject(index) ?: continue
-            if (call.optString("id") !in sensitiveToolCallIds) continue
-            call.optJSONObject("function")
-                ?.put("arguments", JSONObject().put("redacted", true).toString())
-        }
-        return copy
-    }
-
-    fun durableMessage(message: JSONObject): AgentModelClient.ConversationMessage =
-        sanitizeMessage(fromJsonObject(message))
-
-    fun encodedSize(messages: List<AgentModelClient.ConversationMessage>): Int =
-        json.encodeToString(messages).length
 
     private fun sanitizeMessage(
         message: AgentModelClient.ConversationMessage,
@@ -333,12 +416,10 @@ internal object AgentConversationCodec {
     }
 
     private fun sanitizeContentObject(source: JSONObject): JSONObject =
-        JSONObject(source.toString()).also { target ->
-            target.remove("image_url")
-            target.remove("source")
-            if (target.has("text")) {
-                target.put("text", target.optString("text"))
+        JSONObject().also { target ->
+            for (key in source.keys()) {
+                if (key == "image_url" || key == "source") continue
+                target.put(key, if (key == "text") source.optString("text") else source.get(key))
             }
         }
-
 }

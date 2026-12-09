@@ -26,7 +26,7 @@ internal class ConversationHistoryTool(
         val entries = JSONArray()
         while (index < history.size && remaining > 0 && entries.length() < MAX_ENTRIES_PER_PAGE) {
             val message = history[index]
-            val text = AgentConversationCodec.toJsonObject(message).toString()
+            val text = AgentConversationCodec.toHistoryEntryJson(message).toString()
             if (query.isBlank()) {
                 require(offset <= text.length)
                 var end = minOf(text.length, offset + remaining)

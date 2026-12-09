@@ -7,11 +7,12 @@ Eta 的 Agent Runtime 负责把一次用户输入组织为模型回合、工具�
 - `AgentModelClient`：稳定门面、配置与跨进程会话 DTO。
 - `AgentLoop`：单次 run 的状态机，不依赖 Android Service、Room 或 Compose。
 - `AgentPromptBuilder`：系统约束、Skill 索引、历史和当前用户输入。
-- `AgentConversationCodec`：Provider JSON 与稳定会话 DTO 的转换。
-- `AgentToolCatalog` 及分组目录：模型可见的工具 schema，不执行工具。
+- `AgentMessage` 与 `AgentMessageTransforms`：运行时强类型不可变消息模型、带来源归属标识（`ProviderReplayOrigin`：端点 + 服务商 + 模型）的单轮协议原生回放状态（`ProviderReplayState`）及发送前消息归一化（跨协议与同协议跨厂商/跨模型签名隔离、工具调用 ID 字符集与长度重映射、报错工具图片拆分与非视觉模型占位降级）。
+- `AgentConversationCodec`：运行期 `AgentMessage` 与稳定会话 DTO 的转换与脱敏边界。
+- `AgentToolCatalog` 及 `AgentToolDefinition`：模型可见的工具 schema 目录与模型层内部统一的不可变工具定义，不执行工具。
 - `AgentTraceFormatter`：只生成可展示、可记录的脱敏摘要。
 - `AgentWebTools`：公开网页搜索、匿名 HTTP 正文读取与当前 run 的分页快照；不占用会话 WebView。
-- `AgentProviderClient`：OpenAI-compatible、Anthropic 与 Gemini Interactions 协议边界。
+- `AgentProviderClient` 与 `ProtocolCompat`：声明式协议/厂商兼容特征定义，以及 `provider/{anthropic,openai,gemini}` 下按 `Provider / Request / Stream` 分层的协议边界。
 - `AgentRunController`：取消、暂停和 steering 队列。
 - `AgentRuntimeSession`：每个 run 自持 reply channel，并保证唯一最终结果。
 - `AgentRuntimeRunExecutor`：从 Skill/工具初始化到模型执行、资源清理和终态提交的统一异常边界。
@@ -63,7 +64,7 @@ pending steering
 
 ## 多会话并行与 GUI 控制权
 
-会话持有历史，run 持有一次执行。App 聊天、手动压缩和回复改写共享同会话单写约束；原有排队、插话和停止仍由用户选择。主聊天对纯文本或文件引用发起插话时，通过 `MSG_STEER` 直接写入当前活动 run 的 `AgentRunController.steer`，不中断正在执行中的模型请求或工具批次，并在下一回合安全边界将补充指令（`_eta_steering`）追加到上下文末尾以保留前缀缓存；仅当当前 run 不可接纳（如压缩中或已进入终态提交）或消息包含图片时，保留在队首等待当前 run 完成后优先发出。主动停止仅由停止按钮触发。Runtime 在物化图片前登记 run 与会话占用，重复活动 run 不重新执行，超出准入上限明确失败，限制集中在 `RuntimeRunRegistry`。准备、等待 GUI、暂停和提交中的任务都计入活动集合，没有额外的全局任务排队。系统助手入口保留各自回传及入口内取消行为。
+会话持有历史，run 持有一次执行。App 聊天、手动压缩和回复改写共享同会话单写约束；原有排队、插话和停止仍由用户选择。主聊天对纯文本或文件引用发起插话时，通过 `MSG_STEER` 直接写入当前活动 run 的 `AgentRunController.steer`，不中断正在执行中的模型请求或工具批次，并在下一回合安全边界将补充指令（`AgentUserTurnOrigin.STEERING`）追加到上下文末尾以保留前缀缓存；仅当当前 run 不可接纳（如压缩中或已进入终态提交）或消息包含图片时，保留在队首等待当前 run 完成后优先发出。主动停止仅由停止按钮触发。Runtime 在物化图片前登记 run 与会话占用，重复活动 run 不重新执行，超出准入上限明确失败，限制集中在 `RuntimeRunRegistry`。准备、等待 GUI、暂停和提交中的任务都计入活动集合，没有额外的全局任务排队。系统助手入口保留各自回传及入口内取消行为。
 
 GUI 工具在执行前自动取得控制权，跨模型回合保留，覆盖观察、推理、动作和验证。其他任务按 FIFO 等待，等待可取消；取得控制权后再次检查权限。零参数 `release_gui` 结束调用 run 的操作阶段，正常结束、失败和取消也会收尾；当前底层动作退出后才向下一任务交接。取得控制权先于助手面板关闭等前台副作用，流式工具名称事件只用于展示。
 
@@ -117,7 +118,7 @@ Chat Completions 在协议边界把当前上下文中的全部 `system` 内容�
 
 Chat Completions 流式工具调用按 `index` 聚合，后续空 ID 不覆盖已经收到的有效 ID。响应结束时为缺失或冲突的 ID 分配响应级唯一值，并避让原历史、实际出站消息和本响应的既有 ID；工具结束事件与最终调用使用同一 ID。旧历史中的重复 ID 仅在出站副本中修复：调用批次和紧邻的工具结果必须完整且能一一配对，调用与结果同步改名，同一输入重复发送时保持一致。配对有歧义或跨消息边界时保留原记录；出站修复不改写持久历史，也不删除结果或重新执行工具。
 
-Responses 请求固定使用 `stream:true`、`store:false`，不发送 `previous_response_id`。Runtime 在同一次 run 的工具回合之间精确回放 Provider 返回的完整 output Items；因此 encrypted reasoning、服务端工具状态等 opaque 数据只存在于内存，不进入 IPC transcript、Room、日志或运行归档。持久会话只保留规范化回答、可见推理内容和 Eta 工具记录，后续 run 由这些稳定数据重新构建上下文。
+Responses 请求固定使用 `stream:true`、`store:false`，不发送 `previous_response_id`；非订阅连接在启用标准推理时自动请求 `include: ["reasoning.encrypted_content"]`，并在携带稳定会话标识时附加不超过 64 字符的 `prompt_cache_key` 提升前缀缓存命中率，工具返回图片直接编码进多模态 `function_call_output`。Runtime 在同一次 run 的工具回合之间精确回放 Provider 返回的完整 output Items；因此 encrypted reasoning、服务端工具状态等 opaque 数据只存在于内存，不进入 IPC transcript、Room、日志或运行归档。持久会话只保留规范化回答、可见推理内容和 Eta 工具记录，后续 run 由这些稳定数据重新构建上下文。
 
 兼容接口若在 `response.completed` 中省略 `output` 或返回空数组，Runtime 只使用同一 SSE 流中已经收到的标准文本、推理摘要和函数调用增量完成当前轮次；非空终态始终是权威结果，且本地恢复结果不会冒充 Provider 的 opaque output Items。
 
@@ -127,7 +128,7 @@ OpenAI 请求按当前模型能力配置编码思考档位，不另行维护请�
 
 Chat Completions 消费 `reasoning_content`，并兼容 `reasoning` 和 `reasoning_details` 中的可见文本或摘要；同一分片同时包含多种表示时只显示一次。Anthropic 消费 `content_block_start` 中已有的文字及后续 `thinking_delta` / `text_delta`，思考签名和加密内容不作为文字展示。各协议共用 SSE 分帧，支持多行 `data:`、注释心跳和 UTF-8；正文、思考、工具的解释仍由各自 Provider 负责。Chat 在 `finish_reason` 到达时结束可见块，再接收用量与 `[DONE]`；Responses 和 Anthropic 收到各自终态事件后立即收尾，不等待连接关闭。缺少合法终态或 Anthropic 可见/工具块未闭合时返回未完成错误。
 
-Anthropic 工具回合会在当前 run 的模型上下文中按原顺序回传思考块、签名及加密块，供工具结果继续使用；这些 Provider 专用块不进入持久会话。签名待回传时沿用上一轮的系统提示与工具目录并保持原始上下文，自动压缩延后到签名回合完成，强制压缩则明确报错；工具执行仍按实时权限校验。工具回合完成后的上下文压缩会清除旧签名。
+Anthropic 工具回合会在当前 run 的模型上下文中按原顺序回传思考块、签名及加密块，供工具结果继续使用；这些 Provider 专用块不进入持久会话。工具结果原生支持内联图片，若报错结果（`is_error=true`）附带图片则按协议约束将图片拆到同轮全部 `tool_result` 块之后，且缓存断点自动避开仅存活一轮的瞬态观察图片；DeepSeek Anthropic 兼容端点采用服务端自动前缀缓存，不发送 `cache_control` 断点，且 DeepSeek 与 Moonshot 的 Anthropic 端点使用 `thinking: { type: "enabled" }` 配合 `output_config.effort`。签名待回传时沿用上一轮的系统提示与工具目录并保持原始上下文，自动压缩延后到签名回合完成，强制压缩则明确报错；工具执行仍按实时权限校验。工具回合完成后的上下文压缩会清除旧签名。
 
 Chat Completions、Responses、Anthropic Messages 与 Gemini Interactions 在 Provider 边界统一投影为带 `round + block index` 身份的正文、思考和工具块。Responses 额外使用 `item_id/output_index/content_index` 区分同一轮中的多个 output item；Chat Completions 在 delta 类型切换时创建新块；Anthropic 直接保留 `content_block.index`，Gemini 使用 step index。正文、思考或工具不会跨越块身份回填；终态校准或引用补齐仅更新对应正文块，不用整轮聚合正文覆盖最后一个块。
 

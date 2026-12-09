@@ -2,19 +2,16 @@ package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import kotlin.math.max
 import org.json.JSONObject
 
 internal object ProviderReasoning {
-    private const val ANTHROPIC_LARGE_MAX_TOKENS = 65_536
-
     fun applyOpenAiCompatibleRequest(
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
     ) {
         val effort = validatedEffort(config)
-        val sourceType = sourceType(config)
+        val sourceType = ProtocolCompat.sourceType(config)
         if (
             config.reasoningCapabilities == null &&
             !isLegacyReasoningModel(sourceType, config.model)
@@ -49,7 +46,7 @@ internal object ProviderReasoning {
     ) {
         if (config.reasoningCapabilities == null) return
         val effort = validatedEffort(config)
-        when (sourceType(config)) {
+        when (ProtocolCompat.sourceType(config)) {
             ProviderSourceTypes.VOLCENGINE -> applyVolcengineResponses(request, effort)
             ProviderSourceTypes.ZHIPU -> applyZhipuResponses(request, effort)
             ProviderSourceTypes.HUNYUAN -> applyHunyuanResponses(request, effort)
@@ -104,18 +101,24 @@ internal object ProviderReasoning {
         require(effort != ReasoningEffort.MINIMAL) {
             "Anthropic 不支持 Minimal thinking effort"
         }
-        request.put(
-            "thinking",
-            JSONObject()
+        val compat = ProtocolCompat.anthropic(config)
+        val thinking = when (compat.thinkingMode) {
+            AnthropicThinkingMode.ENABLED -> JSONObject().put("type", "enabled")
+            AnthropicThinkingMode.ADAPTIVE -> JSONObject()
                 .put("type", "adaptive")
                 .put("display", "summarized")
-        )
+        }
+        request.put("thinking", thinking)
         val outputConfig = request.optJSONObject("output_config") ?: JSONObject()
         outputConfig.put("effort", effort.wireValue)
         request.put("output_config", outputConfig)
-        if (effort == ReasoningEffort.XHIGH || effort == ReasoningEffort.MAX) {
-            request.put("max_tokens", max(request.optInt("max_tokens", 0), ANTHROPIC_LARGE_MAX_TOKENS))
+        val minMaxTokens = if (effort == ReasoningEffort.XHIGH || effort == ReasoningEffort.MAX) {
+            compat.largeReasoningMaxTokens
+        } else {
+            compat.reasoningMinMaxTokens
         }
+        val targetFloor = compat.maxOutputTokensCeiling?.let { minMaxTokens.coerceAtMost(it) } ?: minMaxTokens
+        request.put("max_tokens", max(request.optInt("max_tokens", 0), targetFloor))
     }
 
     private fun applyBailian(
@@ -375,14 +378,6 @@ internal object ProviderReasoning {
         }
         return effort
     }
-
-    private fun sourceType(config: AgentModelClient.ModelConfig): String =
-        ProviderSourceRegistry.resolve(
-            providerId = config.providerId,
-            sourceType = config.providerSourceType,
-            baseUrl = config.baseUrl,
-            providerType = config.providerType,
-        )
 
     private fun isLegacyReasoningModel(sourceType: String, modelId: String): Boolean {
         val model = modelId.trim().lowercase()

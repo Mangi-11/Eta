@@ -4,6 +4,7 @@ import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesProvider
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsProvider
 import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentProvider
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider

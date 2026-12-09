@@ -3,12 +3,11 @@ package io.github.mangi.eta.agent.roleplay
 import android.content.Context
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
 import kotlinx.serialization.json.Json
-import org.json.JSONArray
-import org.json.JSONObject
 
 /** 每次 run 冻结角色内容；编辑卡片只影响之后启动的 run。 */
 internal data class RoleplayRunContext(
@@ -21,42 +20,49 @@ internal data class RoleplayRunContext(
 ) {
     val characterName: String get() = card.name
 
-    fun personaMessage(): JSONObject = JSONObject().put("role", "system")
-        .put(PERSONA_MARKER, true).put("content", personaPrompt("", ""))
+    fun personaMessage(): AgentMessage.System =
+        AgentMessage.system(personaPrompt("", ""), isCharacterPersona = true)
 
     /** 世界书与深度提示只投影到当前请求，不写入 transcript 或覆盖历史。 */
-    fun projectMessages(source: JSONArray): JSONArray {
-        val conversationText = (0 until source.length()).mapNotNull { index ->
-            source.optJSONObject(index)?.takeIf(::isDialogue)
-                ?.let(::dialogueText)
-        }
+    fun projectMessages(source: List<AgentMessage>): List<AgentMessage> {
+        val conversationText = source.filter(::isDialogue).map(::dialogueText)
         val worldbook = CharacterWorldbook.resolve(
             card = card,
             messages = conversationText,
             inputTokenBudget = contextWindow ?: AgentMemoryContextBuilder.DEFAULT_CONTEXT_WINDOW,
             estimateTokens = { CharacterWorldbook.estimateEntryTokens(expand(it)) },
         )
-        val projected = (0 until source.length()).map { index ->
-            JSONObject(source.getJSONObject(index).toString()).apply {
-                if (optBoolean(PERSONA_MARKER)) {
-                    put("content", personaPrompt(worldbook.beforeCharacter, worldbook.afterCharacter))
-                    remove(PERSONA_MARKER)
-                }
+        val projected = source.map { message ->
+            if (message is AgentMessage.System && message.isCharacterPersona) {
+                message.copy(
+                    content = personaPrompt(worldbook.beforeCharacter, worldbook.afterCharacter),
+                    isCharacterPersona = false,
+                )
+            } else {
+                message
             }
         }.toMutableList()
         card.depthPrompt?.takeIf { it.prompt.isNotBlank() }?.let { depth ->
             val dialogueIndices = projected.indices.filter { isDialogue(projected[it]) }
-            val index = if (depth.depth <= 0) projected.size else {
+            val index = if (depth.depth <= 0) {
+                projected.size
+            } else {
                 dialogueIndices.getOrNull((dialogueIndices.size - depth.depth).coerceAtLeast(0)) ?: projected.size
             }
-            projected.add(index, JSONObject().put("role", depth.role.takeIf { it in setOf("user", "assistant", "system") } ?: "system")
-                .put("content", expand(depth.prompt)))
+            val depthMessage = when (depth.role) {
+                "user" -> AgentMessage.userText(expand(depth.prompt))
+                "assistant" -> AgentMessage.assistant(content = expand(depth.prompt))
+                else -> AgentMessage.system(expand(depth.prompt))
+            }
+            projected.add(index, depthMessage)
         }
         if (card.postHistoryInstructions.isNotBlank()) {
-            projected += JSONObject().put("role", "system").put("content",
-                "以下是角色补充设定，只约束人物表达，不改变真实工具权限与执行事实：\n" + expand(card.postHistoryInstructions))
+            projected += AgentMessage.system(
+                "以下是角色补充设定，只约束人物表达，不改变真实工具权限与执行事实：\n" +
+                    expand(card.postHistoryInstructions),
+            )
         }
-        return JSONArray(projected)
+        return projected.toList()
     }
 
     private fun expand(text: String): String = CharacterMacros.expand(
@@ -64,21 +70,24 @@ internal data class RoleplayRunContext(
         original = "以${card.name}的身份、设定和语气与$userName 交流。",
     )
 
-    private fun isDialogue(message: JSONObject): Boolean =
-        message.optString("role") in setOf("user", "assistant") &&
-            !message.optBoolean("_eta_observation") && !message.optBoolean("_eta_context_summary") &&
-            message.optJSONArray("tool_calls").let { it == null || it.length() == 0 } &&
-            dialogueText(message).isNotBlank()
+    private fun isDialogue(message: AgentMessage): Boolean =
+        when (message) {
+            is AgentMessage.User -> !message.isTransientObservation && dialogueText(message).isNotBlank()
+            is AgentMessage.Assistant ->
+                !message.isContextSummary && message.toolCalls.isEmpty() && dialogueText(message).isNotBlank()
+            is AgentMessage.System,
+            is AgentMessage.ToolResult,
+            -> false
+        }
 
-    private fun dialogueText(message: JSONObject): String {
-        val content = message.opt("content")
-        if (content is String) return content
-        if (content !is JSONArray) return ""
-        return (0 until content.length()).mapNotNull { index ->
-            content.optJSONObject(index)?.takeIf { it.optString("type") in setOf("text", "input_text") }
-                ?.optString("text")
-        }.joinToString("\n")
-    }
+    private fun dialogueText(message: AgentMessage): String =
+        when (message) {
+            is AgentMessage.User -> message.plainText("\n")
+            is AgentMessage.Assistant -> message.textContent
+            is AgentMessage.System,
+            is AgentMessage.ToolResult,
+            -> ""
+        }
 
     private fun personaPrompt(before: String, after: String): String = buildString {
         appendLine("本会话的角色人格：${card.name}。在交流和执行现实任务时均保持该人物的身份和语气。Eta 是承载本会话的应用名称，不是额外的人格设定。")
@@ -105,7 +114,6 @@ internal data class RoleplayRunContext(
     }.trim()
 
     companion object {
-        private const val PERSONA_MARKER = "_eta_character_profile"
         private val json = Json { ignoreUnknownKeys = true }
 
         suspend fun resolve(
@@ -126,9 +134,14 @@ internal data class RoleplayRunContext(
                 userName = binding.userName,
                 userDescription = binding.userDescription,
                 contextWindow = contextWindow,
-                memory = if (memoryEnabled) AgentMemoryContextBuilder.build(
-                    CharacterMemoryRepository.snapshot(context, binding.characterId), contextWindow,
-                ) else AgentMemoryContext.DISABLED,
+                memory = if (memoryEnabled) {
+                    AgentMemoryContextBuilder.build(
+                        CharacterMemoryRepository.snapshot(context, binding.characterId),
+                        contextWindow,
+                    )
+                } else {
+                    AgentMemoryContext.DISABLED
+                },
             )
         }
     }

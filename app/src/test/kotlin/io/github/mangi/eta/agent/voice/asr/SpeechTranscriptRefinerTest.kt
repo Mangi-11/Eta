@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.voice.asr
 
+import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
@@ -41,18 +43,23 @@ class SpeechTranscriptRefinerTest {
         }
     })
 
-    private fun reply(text: String, finish: String = "stop") = ProviderResponse(JSONObject()
-        .put("role", "assistant").put("content", text).put("finish_reason", finish))
+    private fun reply(text: String, finish: String = "stop") = ProviderResponse(
+        AgentMessage.assistant(
+            content = text,
+            stopReason = AssistantStopReason.fromWireValue(finish),
+            rawStopReason = finish,
+        ),
+    )
 
     @Test fun correctedTextIsReturnedFromToolFreeRequest() = runBlocking {
         val result = refiner { reply("用 Python 解析 JSON") }.refine("用配森解析杰森")
         assertEquals("用 Python 解析 JSON", result)
         val request = requests.single()
         assertEquals(ProviderRequestPurpose.TRANSCRIPT_REFINE, request.purpose)
-        assertEquals(0, request.effectiveTools.length())
+        assertEquals(0, request.effectiveTools.size)
         // 识别文字只作为用户数据进入请求，系统提示不拼接用户内容。
-        assertEquals(SpeechTranscriptRefiner.SYSTEM_PROMPT, request.messages.getJSONObject(0).getString("content"))
-        assertTrue(request.messages.getJSONObject(1).toString().contains("用配森解析杰森"))
+        assertEquals(SpeechTranscriptRefiner.SYSTEM_PROMPT, (request.messages[0] as AgentMessage.System).content)
+        assertTrue((request.messages[1] as AgentMessage.User).plainText().contains("用配森解析杰森"))
     }
 
     @Test fun suspiciousOrIncompleteOutputKeepsOriginal() = runBlocking {

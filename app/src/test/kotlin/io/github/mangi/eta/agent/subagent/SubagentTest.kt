@@ -1,10 +1,13 @@
 package io.github.mangi.eta.agent.subagent
 
 import io.github.mangi.eta.agent.model.AgentLoop
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
+import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
@@ -129,12 +132,7 @@ class SubagentTest {
             override val id: String = "fake-provider"
             override val capabilities = ProviderCapabilities(
                 endpoint = EndpointKind.CHAT_COMPLETIONS,
-                streamingText = true,
-                streamingToolCalls = true,
-                imageInput = false,
                 toolResultImages = false,
-                strictTools = false,
-                parallelToolCalls = true,
             )
             private var callCount = 0
             override fun complete(
@@ -144,62 +142,45 @@ class SubagentTest {
             ): ProviderResponse {
                 callCount += 1
                 if (callCount == 1) {
-                    val toolCalls = JSONArray()
-                        .put(
-                            JSONObject()
-                                .put("id", "call_1")
-                                .put("type", "function")
-                                .put(
-                                    "function",
-                                    JSONObject()
-                                        .put("name", "subagent")
-                                        .put(
-                                            "arguments",
-                                            JSONObject()
-                                                .put("subagent_type", "explore")
-                                                .put("description", "检索日历")
-                                                .put("prompt", "查找本周日历")
-                                                .toString(),
-                                        ),
-                                ),
-                        )
-                        .put(
-                            JSONObject()
-                                .put("id", "call_2")
-                                .put("type", "function")
-                                .put(
-                                    "function",
-                                    JSONObject()
-                                        .put("name", "subagent")
-                                        .put(
-                                            "arguments",
-                                            JSONObject()
-                                                .put("subagent_type", "coder")
-                                                .put("description", "检查日志")
-                                                .put("prompt", "分析错误日志")
-                                                .toString(),
-                                        ),
-                                ),
-                        )
+                    val toolCalls = listOf(
+                        AgentModelClient.ToolCall(
+                            id = "call_1",
+                            name = "subagent",
+                            argumentsJson = JSONObject()
+                                .put("subagent_type", "explore")
+                                .put("description", "检索日历")
+                                .put("prompt", "查找本周日历")
+                                .toString(),
+                        ),
+                        AgentModelClient.ToolCall(
+                            id = "call_2",
+                            name = "subagent",
+                            argumentsJson = JSONObject()
+                                .put("subagent_type", "coder")
+                                .put("description", "检查日志")
+                                .put("prompt", "分析错误日志")
+                                .toString(),
+                        ),
+                    )
                     return ProviderResponse(
-                        assistantMessage = JSONObject()
-                            .put("role", "assistant")
-                            .put("content", "")
-                            .put("finish_reason", "tool_calls")
-                            .put("tool_calls", toolCalls),
+                        assistantMessage = AgentMessage.assistant(
+                            toolCalls = toolCalls,
+                            stopReason = AssistantStopReason.TOOL_USE,
+                            rawStopReason = "tool_calls",
+                        ),
                     )
                 }
                 return ProviderResponse(
-                    assistantMessage = JSONObject()
-                        .put("role", "assistant")
-                        .put("content", "汇总完成")
-                        .put("finish_reason", "stop"),
+                    assistantMessage = AgentMessage.assistant(
+                        content = "汇总完成",
+                        rawStopReason = "stop",
+                    ),
                 )
             }
         }
 
-        val tools = JSONArray().put(AgentSubagentToolCatalog.schema())
-        val messages = JSONArray().put(JSONObject().put("role", "user").put("content", "开始"))
+        val tools = AgentToolDefinition.fromJsonArray(JSONArray().put(AgentSubagentToolCatalog.schema()))
+        val messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始"))
         val loop = AgentLoop(
             config = AgentModelClient.ModelConfig(
                 baseUrl = "https://example.com/v1",
@@ -241,10 +222,8 @@ class SubagentTest {
 
         val result = loop.run()
         assertEquals("汇总完成", result.content)
-        val toolMessages = (0 until messages.length())
-            .map { messages.getJSONObject(it) }
-            .filter { it.optString("role") == "tool" }
-        assertEquals(listOf("call_1", "call_2"), toolMessages.map { it.optString("tool_call_id") })
+        val toolMessages = messages.filterIsInstance<AgentMessage.ToolResult>()
+        assertEquals(listOf("call_1", "call_2"), toolMessages.map { it.toolCallId })
 
         val finishedEvents = events.filterIsInstance<AgentEvent.ToolFinished>()
         assertEquals(2, finishedEvents.size)

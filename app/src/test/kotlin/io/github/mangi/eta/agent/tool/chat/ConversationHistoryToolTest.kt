@@ -24,7 +24,7 @@ class ConversationHistoryToolTest {
             index = result.getInt("next_message_index")
             offset = result.getInt("next_offset")
         } while (result.getBoolean("has_more"))
-        assertEquals(AgentConversationCodec.toJsonObject(message).toString(), rebuilt.toString())
+        assertEquals(AgentConversationCodec.toHistoryEntryJson(message).toString(), rebuilt.toString())
         assertEquals(1, loads)
     }
 
@@ -57,7 +57,7 @@ class ConversationHistoryToolTest {
         assertTrue(entry.getInt("offset") > 0)
         assertTrue(entry.getString("text").contains("PACKAGE_XYZ_123"))
         assertTrue(entry.getString("text").length <= 1_200)
-        assertEquals(AgentConversationCodec.toJsonObject(message).toString().length, entry.getInt("total_chars"))
+        assertEquals(AgentConversationCodec.toHistoryEntryJson(message).toString().length, entry.getInt("total_chars"))
 
         val expanded = JSONObject(
             tool.execute(
