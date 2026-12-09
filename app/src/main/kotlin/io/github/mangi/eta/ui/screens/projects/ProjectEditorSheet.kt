@@ -98,6 +98,7 @@ internal fun ProjectEditorSheet(
     val sheetTitle = stringResource(
         if (editingProject == null) R.string.project_create else R.string.project_edit,
     )
+    val saveFailedMessage = stringResource(R.string.project_save_failed)
     GlassBottomSheet(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
@@ -496,7 +497,7 @@ internal fun ProjectEditorSheet(
                             androidPath = androidPathState.text.toString(),
                         )
                         if (draft == null) {
-                            validationError = context.getString(R.string.project_save_failed)
+                            validationError = saveFailedMessage
                             return@TextButton
                         }
                         onSave(draft)
