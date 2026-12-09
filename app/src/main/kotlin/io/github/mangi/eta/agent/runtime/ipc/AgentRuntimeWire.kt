@@ -123,6 +123,10 @@ internal object AgentRuntimeWire {
     private const val KEY_MODEL = "model"
     private const val KEY_MODEL_DISPLAY_NAME = "model_display_name"
     private const val KEY_CONTEXT_WINDOW = "context_window"
+    private const val KEY_MAX_OUTPUT_TOKENS = "max_output_tokens"
+    private const val KEY_SUPPORTS_IMAGE_INPUT = "supports_image_input"
+    private const val KEY_SUPPORTS_TEMPERATURE = "supports_temperature"
+    private const val KEY_REASONING_REPLAY_FIELD = "reasoning_replay_field"
     private const val KEY_AUTO_COMPACTION_ENABLED = "auto_compaction_enabled"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
@@ -350,6 +354,10 @@ internal object AgentRuntimeWire {
         putString("operation", request.operation)
         request.rewriteTargetMessageId?.let { putString("rewrite_target_message_id", it) }
         request.config.contextWindow?.let { putInt(KEY_CONTEXT_WINDOW, it) }
+        request.config.maxOutputTokens?.let { putInt(KEY_MAX_OUTPUT_TOKENS, it) }
+        putBoolean(KEY_SUPPORTS_IMAGE_INPUT, request.config.supportsImageInput)
+        request.config.supportsTemperature?.let { putBoolean(KEY_SUPPORTS_TEMPERATURE, it) }
+        request.config.reasoningReplayField?.let { putString(KEY_REASONING_REPLAY_FIELD, it) }
         putBoolean(KEY_AUTO_COMPACTION_ENABLED, request.config.autoCompactionEnabled)
         AgentWireText.put(this, KEY_SYSTEM_PROMPT, request.config.systemPrompt, payloadDirectory)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
@@ -489,6 +497,14 @@ internal object AgentRuntimeWire {
                 model = bundle.getString(KEY_MODEL).orEmpty(),
                 modelDisplayName = bundle.getString(KEY_MODEL_DISPLAY_NAME).orEmpty(),
                 contextWindow = bundle.optionalInt(KEY_CONTEXT_WINDOW),
+                maxOutputTokens = bundle.optionalInt(KEY_MAX_OUTPUT_TOKENS),
+                supportsImageInput = bundle.getBoolean(KEY_SUPPORTS_IMAGE_INPUT, true),
+                supportsTemperature = if (bundle.containsKey(KEY_SUPPORTS_TEMPERATURE)) {
+                    bundle.getBoolean(KEY_SUPPORTS_TEMPERATURE)
+                } else {
+                    null
+                },
+                reasoningReplayField = bundle.getString(KEY_REASONING_REPLAY_FIELD)?.trim()?.takeIf(String::isNotEmpty),
                 autoCompactionEnabled = bundle.getBoolean(
                     KEY_AUTO_COMPACTION_ENABLED,
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),

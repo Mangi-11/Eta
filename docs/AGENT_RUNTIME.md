@@ -112,7 +112,7 @@ OpenAI 初始预设仅包含 GPT-6.1 Sol、GPT-6 Luna 和 GPT-6 Astra，用于�
 
 目录结果携带连接配置快照和非敏感的登录代次，读取结束及同步提交前均校验，模型页离开时取消读取。同步时匹配模型保留本地 ID 和用户覆盖值，自动模型标记为远端来源，并清理远端已移除的自动模型；手动配置保留。预设更新只清理旧预设并补入尚未同步连接的新预设，不覆盖远端模型，也不在保存空连接时重新填充。Grok 目录按实际推理标识、隐藏字段与明确声明的推理档位解释，不接受其中的地址或凭据覆盖；协议筛选与订阅连接共用同一配置，接受 `apiBackend` / `api_backend` 声明的 Responses 模型，缺省或 null 沿用连接协议。全部可见模型声明其他协议时明确报错，不把协议不兼容当作空目录。
 
-提供商目录从固定的 `models.dev/api.json` 读取公开元数据，应用内另有随 APK 打包的压缩快照；在线目录通过大小限制、协议和 HTTPS 地址校验后原子缓存，读取失败时使用缓存或快照。目录只列出 Eta 可按 Chat Completions 接入且具有文本输出与工具调用能力的候选模型；读取目录不发送已保存的 API Key。用户选择模型并核对完整 Base URL 后，导入为默认停用、无 API Key 的自定义提供商；后续密钥由用户为该地址填写，已保存的模型和当前选择不随目录刷新改写。
+提供商目录从固定的 `models.dev/api.json` 读取公开元数据，应用内另有随 APK 打包的压缩快照；在线目录通过大小限制、协议和 HTTPS 地址校验后原子缓存，读取失败时使用缓存或快照。目录覆盖 `Anthropic Messages`、`OpenAI Responses`、`OpenAI Chat Completions` 与标准 `Gemini GenerateContent` 四类协议（含同主机单模型协议与路径分流），同步导入 `reasoning_options` 思考档位、`limit.output` 最大输出及 `interleaved.field` 推理回放字段，仅保留具有文本输出与工具调用能力的活跃模型；读取目录不发送已保存的 API Key。用户选择模型并核对完整 Base URL 后，导入为默认停用、无 API Key 的提供商；后续密钥由用户为该地址填写，已保存的模型和当前选择不随目录刷新改写。
 
 Chat Completions 在协议边界把当前上下文中的全部 `system` 内容按原顺序合并为首条唯一系统消息，兼容要求系统消息只能位于开头的模型 Chat Template。Responses 则把完整的 `system`/`developer` 上下文投影到 `instructions`，并将持久历史重建为带 `type: "message"` 的 input Items。
 
@@ -126,7 +126,7 @@ OpenAI 请求按当前模型能力配置编码思考档位，不另行维护请�
 
 推理界面展示 Provider 返回的可见推理内容，不由 Eta 生成或补写。Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。Responses 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力，不会因 Endpoint 类型而假定所有模型支持推理。
 
-Chat Completions 消费 `reasoning_content`，并兼容 `reasoning` 和 `reasoning_details` 中的可见文本或摘要；同一分片同时包含多种表示时只显示一次。Anthropic 消费 `content_block_start` 中已有的文字及后续 `thinking_delta` / `text_delta`，思考签名和加密内容不作为文字展示。各协议共用 SSE 分帧，支持多行 `data:`、注释心跳和 UTF-8；正文、思考、工具的解释仍由各自 Provider 负责。Chat 在 `finish_reason` 到达时结束可见块，再接收用量与 `[DONE]`；Responses 和 Anthropic 收到各自终态事件后立即收尾，不等待连接关闭。缺少合法终态或 Anthropic 可见/工具块未闭合时返回未完成错误。
+Chat Completions 消费 `reasoning_content`，并兼容 `reasoning`、`reasoning_text` 和 `reasoning_details` 中的可见文本或摘要；同一分片同时包含多种表示时只显示一次，并在同轮多步工具调用中按源回放结构化 `reasoning_details`（含 `reasoning.encrypted`）或原始推理字段。Anthropic 消费 `content_block_start` 中已有的文字及后续 `thinking_delta` / `text_delta`，思考签名和加密内容不作为文字展示。各协议共用 SSE 分帧，支持多行 `data:`、注释心跳和 UTF-8；正文、思考、工具的解释仍由各自 Provider 负责。Chat 在 `finish_reason` 到达时结束可见块，再接收用量与 `[DONE]`；Responses 和 Anthropic 收到各自终态事件后立即收尾，不等待连接关闭。缺少合法终态或 Anthropic 可见/工具块未闭合时返回未完成错误。
 
 Anthropic 工具回合会在当前 run 的模型上下文中按原顺序回传思考块、签名及加密块，供工具结果继续使用；这些 Provider 专用块不进入持久会话。`thinking.display = "summarized"` 与“工具回合思考块必须携带非空签名”的严格校验由 `ProtocolCompat` 限定为官方 Anthropic 端点，第三方兼容端点在返回签名时原样回传，返回无签名思考块时亦保留文本回传。工具结果原生支持内联图片，若报错结果（`is_error=true`）附带图片则按协议约束将图片拆到同轮全部 `tool_result` 块之后，且缓存断点自动避开仅存活一轮的瞬态观察图片；DeepSeek Anthropic 兼容端点采用服务端自动前缀缓存，不发送 `cache_control` 断点，且 DeepSeek 与 Moonshot 的 Anthropic 端点使用 `thinking: { type: "enabled" }` 配合 `output_config.effort`（DeepSeek 默认按 64,000 输出上限封顶）。签名待回传时沿用上一轮的系统提示与工具目录并保持原始上下文，自动压缩延后到签名回合完成，强制压缩则明确报错；工具执行仍按实时权限校验。工具回合完成后的上下文压缩会清除旧签名。
 
@@ -134,7 +134,7 @@ Chat Completions、Responses、Anthropic Messages 与 Gemini Interactions 在 Pr
 
 服务端网页搜索为独立开关，默认关闭。OpenAI-compatible Responses 开启后请求增加 `web_search` 托管工具；搜索开始和结束作为独立运行事件投影到 UI，不进入 Eta 本地工具执行器。实际启用托管搜索时，模型目录不再公开本地 `web_search` 函数；`fetch_url` 与 `browser_use` 仍按本地 `browserTools` 开关提供。托管搜索不受本地 `browserTools` 开关控制。Anthropic 和 Chat Completions 不启用该开关，也不会收到 Responses 工具字段。最终回答中的 `url_citation` 会去重并转换为可点击 Markdown 引用；偏移无效时降级为回答末尾的来源列表。当前不接入 file search、code interpreter、Provider 托管 MCP 或其他托管工具。
 
-Gemini 提供 Google AI Studio（默认）与 Google Cloud Vertex AI 两种接入平台，均使用 `x-goog-api-key`。AI Studio 走原生 Interactions API，固定 `stream:true`、`store:false`，由 Eta 提供完整输入。各 `step.start/delta/stop` 按 index 累积，只有 `interaction.completed` 明确进入 `requires_action` 后，完整的函数调用才交给本地执行器。
+Gemini 提供 Google AI Studio 原生 `Interactions`（默认）、标准 `/v1beta` `GenerateContent`（同时适用于 AI Studio 与 `@ai-sdk/google` 兼容网关）以及 `Google Cloud Vertex AI` 三种协议，均使用 `x-goog-api-key`。AI Studio `Interactions` 固定 `stream:true`、`store:false`，由 Eta 提供完整输入；各 `step.start/delta/stop` 按 index 累积，只有 `interaction.completed` 明确进入 `requires_action` 后，完整的函数调用才交给本地执行器。标准 `GenerateContent` 请求 `models/{model}:streamGenerateContent?alt=sse`，自动区分 Gemini 3+/4+/Gemma 4 的离散 `thinkingLevel` 与 Gemini 2.5 的 `thinkingBudget`（无思考模型不附带 `thinkingConfig`），并在同轮工具循环内原样保留 `thoughtSignature` 与无签名调用回放。
 
 Vertex AI 对话使用标准项目端点的 `streamGenerateContent?alt=sse`，支持 Gemini 4 系列。官方地址使用 Project ID 或项目编号，`global`、`us`、`eu` 和单区域使用对应的官方主机。自定义 HTTPS 代理保持配置的域名。聊天和 `:countTokens` 连接测试都直接请求配置的路由，拒绝 HTTP 重定向。连接测试使用当前启用的选中模型或新建连接对应地域的预设。Google Search 托管工具开关仅用于 AI Studio，Vertex AI 对话使用 Eta 的本地网页搜索，与本地函数共用工具目录。
 

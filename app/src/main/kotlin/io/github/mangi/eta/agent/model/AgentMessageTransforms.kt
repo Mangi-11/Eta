@@ -61,6 +61,7 @@ internal object AgentMessageTransforms {
                 )
             EndpointKind.RESPONSES,
             EndpointKind.GEMINI_INTERACTIONS,
+            EndpointKind.GEMINI_GENERATE_CONTENT,
             EndpointKind.VERTEX_GENERATE_CONTENT,
             -> replayFiltered
         }

@@ -372,6 +372,8 @@ internal object AgentModelClient {
         val contextWindow: Int? = null,
         val maxOutputTokens: Int? = null,
         val supportsImageInput: Boolean = true,
+        val supportsTemperature: Boolean? = null,
+        val reasoningReplayField: String? = null,
         val systemPrompt: String,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,

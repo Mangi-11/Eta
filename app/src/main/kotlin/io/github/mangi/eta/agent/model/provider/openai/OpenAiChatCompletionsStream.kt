@@ -3,9 +3,12 @@ package io.github.mangi.eta.agent.model.provider.openai
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentAssistantBlock
 import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
+import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -18,16 +21,20 @@ import org.json.JSONObject
 
 internal object OpenAiChatCompletionsStream {
     private const val MAX_ERROR_CHARS = 600
+    private val PLAIN_REASONING_FIELDS = listOf("reasoning_content", "reasoning", "reasoning_text")
 
     fun read(
         stream: InputStream?,
         runController: AgentRunController,
         existingToolCallIds: Set<String>,
+        origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.CHAT_COMPLETIONS),
         onEvent: (ProviderEvent) -> Unit,
     ): AgentMessage.Assistant {
         if (stream == null) error(AppStrings.get(R.string.provider_err_no_response_stream, "模型接口未返回响应流"))
         val content = StringBuilder()
         val reasoningContent = StringBuilder()
+        var streamedReasoningField: String? = null
+        val streamedReasoningDetails = mutableListOf<StreamingReasoningDetail>()
         val toolCalls = linkedMapOf<Int, StreamingToolCall>()
         var sawStreamData = false
         var sawDone = false
@@ -87,7 +94,12 @@ internal object OpenAiChatCompletionsStream {
                 error(AppStrings.get(R.string.provider_err_sse_ended_error, "模型接口 SSE 以 error 结束"))
             }
             val delta = choice.optJSONObject("delta") ?: JSONObject()
-            val reasoningDelta = visibleReasoningDelta(delta)
+            val plainReasoning = extractPlainReasoningDelta(delta)
+            if (plainReasoning != null && streamedReasoningField == null) {
+                streamedReasoningField = plainReasoning.first
+            }
+            val detailsDeltaText = collectReasoningDetails(delta.optJSONArray("reasoning_details"), streamedReasoningDetails)
+            val reasoningDelta = plainReasoning?.second ?: detailsDeltaText
             if (reasoningDelta.isNotEmpty()) {
                 reasoningContent.append(reasoningDelta)
                 appendVisibleDelta(AssistantBlockKind.THINKING, reasoningDelta)
@@ -174,12 +186,22 @@ internal object OpenAiChatCompletionsStream {
                 add(call.toBlock())
             }
         }
+        val replayState = if (streamedReasoningDetails.isNotEmpty() || streamedReasoningField != null) {
+            ProviderReplayState.OpenAiChatReasoning(
+                field = streamedReasoningField,
+                detailsJson = streamedReasoningDetails.takeIf { it.isNotEmpty() }?.let(::encodeReasoningDetails),
+                origin = origin,
+            )
+        } else {
+            null
+        }
         return AgentMessage.Assistant(
             blocks = blocks,
             stopReason = AssistantStopReason.fromWireValue(
                 rawReason.ifBlank { if (orderedCalls.isNotEmpty()) "tool_calls" else "stop" },
             ),
             rawStopReason = rawReason,
+            replayState = replayState,
         )
     }
 
@@ -225,24 +247,123 @@ internal object OpenAiChatCompletionsStream {
         val content: StringBuilder = StringBuilder(),
     )
 
-    private fun visibleReasoningDelta(delta: JSONObject): String {
-        // 同一分片的纯文本与结构化字段可重复携带相同思考，只消费一种表示。
-        for (key in listOf("reasoning_content", "reasoning")) {
-            (delta.opt(key) as? String)?.takeIf { it.isNotEmpty() }?.let { return it }
-        }
-        val details = delta.optJSONArray("reasoning_details") ?: return ""
-        return buildString {
-            for (index in 0 until details.length()) {
-                val detail = details.optJSONObject(index) ?: continue
-                val key = when (detail.optString("type")) {
-                    "reasoning.text" -> "text"
-                    "reasoning.summary" -> "summary"
-                    else -> continue
+    private data class StreamingReasoningDetail(
+        val type: String,
+        var id: String? = null,
+        var format: String? = null,
+        var index: Int? = null,
+        val text: StringBuilder = StringBuilder(),
+        var signature: String? = null,
+        val data: String? = null,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("type", type)
+            id?.let { put("id", it) }
+            format?.let { put("format", it) }
+            index?.let { put("index", it) }
+            when (type) {
+                "reasoning.text" -> {
+                    put("text", text.toString())
+                    signature?.let { put("signature", it) }
                 }
-                (detail.opt(key) as? String)?.let(::append)
+                "reasoning.summary" -> put("summary", text.toString())
+                "reasoning.encrypted" -> put("data", data.orEmpty())
             }
         }
     }
+
+    private fun extractPlainReasoningDelta(delta: JSONObject): Pair<String, String>? {
+        // 同一分片的纯文本与结构化字段可重复携带相同思考，只消费一种表示，并记录原始字段名用于同轮回放。
+        for (key in PLAIN_REASONING_FIELDS) {
+            val text = (delta.opt(key) as? String)?.takeIf { it.isNotEmpty() } ?: continue
+            return key to text
+        }
+        return null
+    }
+
+    private fun collectReasoningDetails(
+        details: JSONArray?,
+        target: MutableList<StreamingReasoningDetail>,
+    ): String {
+        details ?: return ""
+        return buildString {
+            for (i in 0 until details.length()) {
+                val raw = details.optJSONObject(i) ?: continue
+                val type = raw.optString("type")
+                val id = (raw.opt("id") as? String)?.takeIf(String::isNotEmpty)
+                val format = (raw.opt("format") as? String)?.takeIf(String::isNotEmpty)
+                val itemIndex = (raw.opt("index") as? Number)?.toInt()
+                when (type) {
+                    "reasoning.text" -> {
+                        val text = raw.opt("text") as? String
+                        val sig = (raw.opt("signature") as? String)?.takeIf(String::isNotEmpty)
+                        if (text == null && sig == null) continue
+                        val chunk = text.orEmpty()
+                        if (chunk.isNotEmpty()) append(chunk)
+                        val last = target.lastOrNull()
+                        val sameEntry = last != null &&
+                            last.type == "reasoning.text" &&
+                            (last.index == null || itemIndex == null || last.index == itemIndex)
+                        if (sameEntry) {
+                            last.text.append(chunk)
+                            if (last.signature == null && sig != null) last.signature = sig
+                            if (last.id == null) last.id = id
+                            if (last.format == null) last.format = format
+                            if (last.index == null) last.index = itemIndex
+                        } else {
+                            target += StreamingReasoningDetail(
+                                type = type,
+                                id = id,
+                                format = format,
+                                index = itemIndex,
+                                text = StringBuilder(chunk),
+                                signature = sig,
+                            )
+                        }
+                    }
+
+                    "reasoning.summary" -> {
+                        val summary = raw.opt("summary") as? String ?: continue
+                        if (summary.isNotEmpty()) append(summary)
+                        val last = target.lastOrNull()
+                        val sameEntry = last != null &&
+                            last.type == "reasoning.summary" &&
+                            (last.index == null || itemIndex == null || last.index == itemIndex)
+                        if (sameEntry) {
+                            last.text.append(summary)
+                            if (last.id == null) last.id = id
+                            if (last.format == null) last.format = format
+                            if (last.index == null) last.index = itemIndex
+                        } else {
+                            target += StreamingReasoningDetail(
+                                type = type,
+                                id = id,
+                                format = format,
+                                index = itemIndex,
+                                text = StringBuilder(summary),
+                            )
+                        }
+                    }
+
+                    "reasoning.encrypted" -> {
+                        val encrypted = (raw.opt("data") as? String)?.takeIf(String::isNotEmpty) ?: continue
+                        target += StreamingReasoningDetail(
+                            type = type,
+                            id = id,
+                            format = format,
+                            index = itemIndex,
+                            data = encrypted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun encodeReasoningDetails(details: List<StreamingReasoningDetail>): String =
+        JSONArray().also { arr ->
+            details.forEach { arr.put(it.toJson()) }
+        }.toString()
 
     private fun throwStreamingErrorIfPresent(chunk: JSONObject) {
         val streamError = chunk.optJSONObject("error") ?: return

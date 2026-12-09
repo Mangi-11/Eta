@@ -43,6 +43,8 @@ internal class VertexGenerateContentStream(
     private val calls = mutableListOf<RecordedCall>()
     private val upstreamCallIds = mutableSetOf<String>()
     private val callIdPrefix = "vertex-${UUID.randomUUID()}"
+    private val requireFirstToolSignature = origin.endpoint == EndpointKind.VERTEX_GENERATE_CONTENT
+    private var sawSignedToolCall = false
 
     private var nextBlockIndex = 0
     private var activeThinkingIndex: Int? = null
@@ -111,8 +113,9 @@ internal class VertexGenerateContentStream(
                 val name = functionCall.optString("name").takeIf(String::isNotBlank) ?: malformed()
                 if (functionCall.has("partialArgs") || functionCall.optBoolean("willContinue") ||
                     functionCall.has("args") && functionCall.optJSONObject("args") == null ||
-                    calls.isEmpty() && !hasSignature
+                    requireFirstToolSignature && calls.isEmpty() && !hasSignature
                 ) malformed("GEMINI_INVALID_TOOL_CALL")
+                if (hasSignature) sawSignedToolCall = true
                 val argsJson = (functionCall.optJSONObject("args") ?: JSONObject()).toString()
                 val upstreamId = functionCall.optString("id")
                 if (upstreamId.isNotBlank() && !upstreamCallIds.add(upstreamId)) malformed("GEMINI_INVALID_TOOL_CALL")
@@ -251,11 +254,20 @@ internal class VertexGenerateContentStream(
             }
         }
         val replayState = if (rawParts.isNotEmpty()) {
-            ProviderReplayState.VertexGenerateContent(
-                partsJson = rawParts.map(JSONObject::toString),
-                hasFunctionCall = calls.isNotEmpty(),
-                origin = origin,
-            )
+            if (origin.endpoint == EndpointKind.GEMINI_GENERATE_CONTENT) {
+                ProviderReplayState.GeminiGenerateContent(
+                    partsJson = rawParts.map(JSONObject::toString),
+                    hasFunctionCall = calls.isNotEmpty(),
+                    hasSignedFunctionCall = sawSignedToolCall,
+                    origin = origin,
+                )
+            } else {
+                ProviderReplayState.VertexGenerateContent(
+                    partsJson = rawParts.map(JSONObject::toString),
+                    hasFunctionCall = calls.isNotEmpty(),
+                    origin = origin,
+                )
+            }
         } else {
             null
         }

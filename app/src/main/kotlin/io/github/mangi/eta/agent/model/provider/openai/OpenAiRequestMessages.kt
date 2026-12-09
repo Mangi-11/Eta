@@ -5,7 +5,10 @@ import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentMessageTransforms
 import io.github.mangi.eta.agent.model.AgentUserContentPart
 import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.OpenAiChatProtocolCompat
+import io.github.mangi.eta.agent.model.provider.OpenAiChatThinkingFormat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,6 +18,7 @@ internal object OpenAiRequestMessages {
         source: List<AgentMessage>,
         targetOrigin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.CHAT_COMPLETIONS),
         supportsImages: Boolean = true,
+        compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
     ): JSONArray {
         val normalized = AgentMessageTransforms.prepareForProvider(
             messages = source,
@@ -22,15 +26,16 @@ internal object OpenAiRequestMessages {
             supportsImages = supportsImages,
         )
         val system = collectInstructions(normalized)
+        val instructionRole = if (compat.supportsDeveloperRole) "developer" else "system"
         return JSONArray().also { out ->
             if (system.isNotBlank()) {
-                out.put(JSONObject().put("role", "system").put("content", system))
+                out.put(JSONObject().put("role", instructionRole).put("content", system))
             }
             for (message in normalized) {
                 when (message) {
                     is AgentMessage.System -> Unit
                     is AgentMessage.User -> out.put(serializeChatUser(message))
-                    is AgentMessage.Assistant -> out.put(serializeChatAssistant(message))
+                    is AgentMessage.Assistant -> out.put(serializeChatAssistant(message, compat))
                     is AgentMessage.ToolResult -> out.put(
                         JSONObject()
                             .put("role", "tool")
@@ -94,16 +99,40 @@ internal object OpenAiRequestMessages {
             .put("content", content)
     }
 
-    private fun serializeChatAssistant(message: AgentMessage.Assistant): JSONObject {
+    private val DEFAULT_CHAT_COMPAT = OpenAiChatProtocolCompat(
+        sourceType = "",
+        dialectLabel = "OpenAI",
+        thinkingFormat = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+    )
+
+    private fun serializeChatAssistant(
+        message: AgentMessage.Assistant,
+        compat: OpenAiChatProtocolCompat,
+    ): JSONObject {
         val text = message.textContent
         val calls = message.blocks.filterIsInstance<AgentAssistantBlock.ToolCall>()
+        val replay = message.replayState as? ProviderReplayState.OpenAiChatReasoning
         return JSONObject()
             .put("role", "assistant")
             .put("content", text)
             .also { target ->
+                val detailsArray = replay?.detailsJson
+                    ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+                    ?.takeIf { it.length() > 0 }
                 val reasoning = message.reasoningContent
-                if (reasoning.isNotBlank()) {
-                    target.put("reasoning_content", reasoning)
+                if (detailsArray != null) {
+                    target.put("reasoning_details", detailsArray)
+                } else if (reasoning.isNotBlank()) {
+                    val rawField = replay?.field ?: compat.defaultReasoningReplayField
+                    val field = if (compat.normalizeOpencodeReasoningField && rawField == "reasoning") {
+                        "reasoning_content"
+                    } else {
+                        rawField
+                    }
+                    target.put(field, reasoning)
+                }
+                if (compat.requiresReasoningContentOnAssistantMessages && !target.has("reasoning_content")) {
+                    target.put("reasoning_content", "")
                 }
                 if (calls.isNotEmpty()) {
                     target.put(

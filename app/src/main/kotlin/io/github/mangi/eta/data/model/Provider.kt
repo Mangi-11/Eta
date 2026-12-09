@@ -17,10 +17,12 @@ internal object OpenAiEndpointMode {
 
 internal object GeminiEndpointMode {
     const val AI_STUDIO = "ai_studio"
+    const val GENERATE_CONTENT = "generate_content"
     const val VERTEX_AI = "vertex_ai"
 
     fun normalize(value: String?): String = when (value?.trim()?.lowercase()) {
         VERTEX_AI -> VERTEX_AI
+        GENERATE_CONTENT -> GENERATE_CONTENT
         else -> AI_STUDIO
     }
 }

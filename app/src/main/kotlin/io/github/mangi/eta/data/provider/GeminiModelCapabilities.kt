@@ -41,6 +41,39 @@ internal object GeminiModelCapabilities {
         }
     }
 
+    /** 标准 `generateContent` 同时兼容带档位的 Gemini 3/4、预算制的 Gemini 2.5 以及无思考模型。 */
+    fun resolveGenerateContentReasoning(model: Model): ModelReasoningCapabilities? {
+        if (model.effectiveReasoning == false) return null
+        model.effectiveReasoningCapabilities?.let { return it }
+        val id = normalize(model.modelId)
+        knownModels[id]?.reasoning?.let { return it }
+        return when {
+            "2.5-pro" in id -> ModelReasoningCapabilities(
+                supportedEfforts = minimalToHigh,
+                defaultEnabled = true,
+                mandatory = true,
+                supportsBudget = true,
+                maxBudgetTokens = 32_768,
+            )
+            "2.5-flash" in id -> ModelReasoningCapabilities(
+                supportedEfforts = minimalToHigh,
+                defaultEnabled = true,
+                canDisable = true,
+                supportsBudget = true,
+                maxBudgetTokens = 24_576,
+            )
+            "gemma-4" in id || "gemma4" in id -> ModelReasoningCapabilities(
+                defaultEnabled = true,
+                canDisable = true,
+            )
+            model.effectiveReasoning == true -> ModelReasoningCapabilities(
+                defaultEnabled = true,
+                mandatory = true,
+            )
+            else -> null
+        }
+    }
+
     fun resolveVertexReasoning(model: Model): ModelReasoningCapabilities {
         val documented = requestReasoningCapabilities(model.modelId)
         val allowed = when (model.reasoningOverride) {

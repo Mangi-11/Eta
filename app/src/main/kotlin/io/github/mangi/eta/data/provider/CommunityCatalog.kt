@@ -1,6 +1,7 @@
 package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.data.model.ApiProtocol
+import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ReasoningEffort
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -31,7 +32,7 @@ internal data class CommunityCatalogProvider(
         get() = buildList {
             val present = models.mapTo(mutableSetOf()) { it.effectiveProtocol(protocol) }
             if (protocol in present || present.isEmpty()) add(protocol)
-            ApiProtocol.UNIVERSAL.forEach { candidate ->
+            ApiProtocol.MODEL_OVERRIDABLE.forEach { candidate ->
                 if (candidate in present && candidate != protocol) add(candidate)
             }
         }
@@ -46,6 +47,7 @@ internal data class CommunityCatalogModel(
     val releaseDate: String?,
     val reasoning: Boolean,
     val reasoningCapabilities: ModelReasoningCapabilities? = null,
+    val reasoningField: String? = null,
     val structuredOutput: Boolean?,
     val supportsTemperature: Boolean?,
     val protocolOverride: ApiProtocol? = null,
@@ -61,6 +63,7 @@ internal object CommunityCatalogParser {
         "@ai-sdk/openai" to ApiProtocol.OPENAI_RESPONSES,
         "@ai-sdk/anthropic" to ApiProtocol.ANTHROPIC_MESSAGES,
         "@ai-sdk/openai-compatible" to ApiProtocol.OPENAI_CHAT_COMPLETIONS,
+        "@ai-sdk/google" to ApiProtocol.GEMINI_GENERATE_CONTENT,
     )
     private val providerIdPattern = Regex("[a-z0-9][a-z0-9_-]{0,79}")
     private val releaseDatePattern = Regex("\\d{4}-\\d{2}(-\\d{2})?")
@@ -166,6 +169,11 @@ internal object CommunityCatalogParser {
         if (context !in 1..Int.MAX_VALUE.toLong()) return null
         val maxOutputTokens = limit.optLong("output").takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
         val reasoning = source.optBoolean("reasoning")
+        val reasoningField = source.optJSONObject("interleaved")
+            ?.optString("field")
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it in Model.KNOWN_REASONING_FIELDS }
         return CommunityCatalogModel(
             modelId = modelId,
             displayName = source.optString("name").trim().takeIf(String::isNotBlank)?.take(120) ?: modelId,
@@ -175,6 +183,7 @@ internal object CommunityCatalogParser {
             releaseDate = source.optString("release_date").takeIf(releaseDatePattern::matches),
             reasoning = reasoning,
             reasoningCapabilities = parseReasoningCapabilities(source, reasoning, resolvedProtocol),
+            reasoningField = reasoningField,
             structuredOutput = source.opt("structured_output") as? Boolean,
             supportsTemperature = source.opt("temperature") as? Boolean,
             protocolOverride = protocolOverride,

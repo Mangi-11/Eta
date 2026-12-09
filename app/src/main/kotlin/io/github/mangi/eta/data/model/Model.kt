@@ -24,6 +24,7 @@ data class Model(
     val reasoningCapabilitiesOverride: ModelReasoningCapabilities? = null,
     val structuredOutput: Boolean? = null,
     val supportsTemperature: Boolean? = null,
+    val reasoningField: String? = null,
     val apiProtocolOverride: String? = null,
     val baseUrlOverride: String? = null,
     val customHeaders: List<CustomHeader> = emptyList(),
@@ -66,9 +67,18 @@ data class Model(
     val normalizedBaseUrlOverride: String?
         get() = baseUrlOverride?.trim()?.takeIf(String::isNotBlank)
 
+    val normalizedReasoningField: String?
+        get() = reasoningField?.trim()?.lowercase()?.takeIf { it in KNOWN_REASONING_FIELDS }
+
     companion object {
         const val TEXT_MODALITY = "text"
         const val IMAGE_MODALITY = "image"
+        val KNOWN_REASONING_FIELDS: Set<String> = setOf(
+            "reasoning_content",
+            "reasoning",
+            "reasoning_text",
+            "reasoning_details",
+        )
     }
 }
 

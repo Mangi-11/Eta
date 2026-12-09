@@ -1,22 +1,55 @@
 package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import kotlin.math.ceil
+import kotlin.math.max
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal enum class AnthropicThinkingMode {
     ADAPTIVE,
     ENABLED,
 }
 
+internal enum class OpenAiChatThinkingFormat {
+    OPENAI_EFFORT,
+    OPENROUTER_OBJECT,
+    THINKING_TOGGLE,
+    ZHIPU_THINKING,
+    QWEN_BUDGET,
+    SILICONFLOW_BUDGET,
+    UNSUPPORTED,
+}
+
+internal enum class OpenAiResponsesThinkingFormat {
+    OPENAI_REASONING,
+    THINKING_TOGGLE_AND_REASONING,
+    REASONING_WITHOUT_SUMMARY,
+    THINKING_TOGGLE_ONLY,
+}
+
+internal enum class OpenAiChatCacheControlFormat {
+    ANTHROPIC,
+}
+
+internal enum class OpenAiTemperatureSupport {
+    ALWAYS,
+    NEVER,
+    EFFORT_NONE_ONLY,
+}
+
 internal data class AnthropicProtocolCompat(
     val sourceType: String,
     val supportsCacheControl: Boolean,
+    val supportsCacheControlOnTools: Boolean,
     val thinkingMode: AnthropicThinkingMode,
     val supportsThinkingDisplaySummarized: Boolean,
     val requiresThinkingSignatureOnToolTurn: Boolean,
+    val supportsTemperature: Boolean,
     val defaultMaxTokens: Int,
     val reasoningMinMaxTokens: Int,
     val largeReasoningMaxTokens: Int,
@@ -25,27 +58,89 @@ internal data class AnthropicProtocolCompat(
 
 internal data class OpenAiChatProtocolCompat(
     val sourceType: String,
-    val supportsStreamUsageOptions: Boolean,
+    val dialectLabel: String,
+    val thinkingFormat: OpenAiChatThinkingFormat,
+    /** 为 `null` 时放行全部已声明的非 Off 档位；非空时仅允许映射表中的档位并映射为目标线值。 */
+    val effortMap: Map<ReasoningEffort, ReasoningEffort>? = null,
+    val keepAllThinking: Boolean = false,
+    val keepAllOnDefault: Boolean = false,
+    val clearIncompatibleBudgetField: Boolean = false,
+    val supportsLegacyReasoningFallback: Boolean = false,
+    val supportsDeveloperRole: Boolean = false,
+    val requiresReasoningContentOnAssistantMessages: Boolean = false,
+    val defaultReasoningReplayField: String = "reasoning_content",
+    val normalizeOpencodeReasoningField: Boolean = false,
+    val cacheControlFormat: OpenAiChatCacheControlFormat? = null,
+    val supportsTemperature: OpenAiTemperatureSupport = OpenAiTemperatureSupport.ALWAYS,
+    val supportsStreamUsageOptions: Boolean = true,
     val maxPipeToolCallIdLength: Int = 40,
 )
 
 internal data class OpenAiResponsesProtocolCompat(
     val sourceType: String,
+    val dialectLabel: String,
+    val thinkingFormat: OpenAiResponsesThinkingFormat,
+    val effortMap: Map<ReasoningEffort, ReasoningEffort>? = null,
     val supportsPromptCacheKey: Boolean,
     val promptCacheKeyMaxLength: Int = 64,
     val requestsEncryptedReasoningInStatelessMode: Boolean = true,
+    val supportsTemperature: OpenAiTemperatureSupport = OpenAiTemperatureSupport.ALWAYS,
+)
+
+internal data class GeminiGenerateContentProtocolCompat(
+    val sourceType: String,
+    val supportsTemperature: Boolean,
+    val usesDiscreteThinkingLevel: Boolean,
 )
 
 /**
- * 协议级与厂商兼容端点行为差异的声明式单点定义。
+ * 协议级与兼容端点行为差异的声明式单点定义。
  *
- * 协议适配器只读取此处归一化后的能力属性，不在各请求构建器或思考参数拼接中散落厂商名称分支。
+ * 请求构建器、推理参数注入与历史消息投影只消费此处归一化后的能力描述符，不在协议实现中散落厂商名称分支。
  */
 internal object ProtocolCompat {
     private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 4_096
     private const val ANTHROPIC_ADAPTIVE_DEFAULT_MAX_TOKENS = 16_384
     private const val ANTHROPIC_LARGE_MAX_TOKENS = 65_536
     private const val DEEPSEEK_MAX_OUTPUT_TOKENS = 64_000
+
+    private const val CONTEXT_SAFETY_TOKENS = 4_096
+    private const val CONTEXT_SAFETY_RATIO = 0.15
+    private const val MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768
+    private const val MIN_CLAMPED_MAX_TOKENS = 1_024
+
+    private val GEMINI_LEVEL_MODEL_REGEX = Regex(
+        """gemini-3(?:\.\d+)?-(?:pro|flash)|gemini(?:-live)?-([4-9]|\d{2,})|gemma-?4""",
+    )
+
+    private val DEEPSEEK_CHAT_EFFORT_MAP = mapOf(
+        ReasoningEffort.LOW to ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM to ReasoningEffort.HIGH,
+        ReasoningEffort.HIGH to ReasoningEffort.HIGH,
+        ReasoningEffort.XHIGH to ReasoningEffort.MAX,
+        ReasoningEffort.MAX to ReasoningEffort.MAX,
+    )
+    private val VOLCENGINE_EFFORT_MAP = mapOf(
+        ReasoningEffort.MINIMAL to ReasoningEffort.MINIMAL,
+        ReasoningEffort.LOW to ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM to ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH to ReasoningEffort.HIGH,
+    )
+    private val ZHIPU_EFFORT_MAP = mapOf(
+        ReasoningEffort.LOW to ReasoningEffort.LOW,
+        ReasoningEffort.HIGH to ReasoningEffort.HIGH,
+        ReasoningEffort.MAX to ReasoningEffort.MAX,
+    )
+    private val KIMI_K3_EFFORT_MAP = ZHIPU_EFFORT_MAP
+    private val STEPFUN_THREE_TIER_MAP = mapOf(
+        ReasoningEffort.LOW to ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM to ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH to ReasoningEffort.HIGH,
+    )
+    private val STEPFUN_TWO_TIER_MAP = mapOf(
+        ReasoningEffort.LOW to ReasoningEffort.LOW,
+        ReasoningEffort.HIGH to ReasoningEffort.HIGH,
+    )
 
     fun sourceType(config: AgentModelClient.ModelConfig): String =
         ProviderConnectionProfile.forAuthMode(config.authMode)?.sourceType
@@ -67,6 +162,7 @@ internal object ProtocolCompat {
 
     fun anthropic(config: AgentModelClient.ModelConfig): AnthropicProtocolCompat {
         val resolvedSource = sourceType(config)
+        val host = config.baseUrl.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
         val providerCeiling = when (resolvedSource) {
             ProviderSourceTypes.DEEPSEEK -> DEEPSEEK_MAX_OUTPUT_TOKENS
             else -> null
@@ -90,9 +186,12 @@ internal object ProtocolCompat {
             ANTHROPIC_DEFAULT_MAX_TOKENS
         }
         val isOfficialAnthropic = resolvedSource == ProviderSourceTypes.ANTHROPIC
+        val supportsCacheControl = resolvedSource != ProviderSourceTypes.DEEPSEEK
+        val isFireworksHost = host == "api.fireworks.ai" || host.endsWith(".fireworks.ai")
         return AnthropicProtocolCompat(
             sourceType = resolvedSource,
-            supportsCacheControl = resolvedSource != ProviderSourceTypes.DEEPSEEK,
+            supportsCacheControl = supportsCacheControl,
+            supportsCacheControlOnTools = supportsCacheControl && !isFireworksHost,
             thinkingMode = if (
                 resolvedSource == ProviderSourceTypes.DEEPSEEK ||
                 resolvedSource == ProviderSourceTypes.MOONSHOT
@@ -103,6 +202,7 @@ internal object ProtocolCompat {
             },
             supportsThinkingDisplaySummarized = isOfficialAnthropic,
             requiresThinkingSignatureOnToolTurn = isOfficialAnthropic,
+            supportsTemperature = config.supportsTemperature != false && !hasActiveReasoning,
             defaultMaxTokens = ceiling?.let { rawDefaultMaxTokens.coerceAtMost(it) } ?: rawDefaultMaxTokens,
             reasoningMinMaxTokens = ANTHROPIC_ADAPTIVE_DEFAULT_MAX_TOKENS,
             largeReasoningMaxTokens = ANTHROPIC_LARGE_MAX_TOKENS,
@@ -110,19 +210,289 @@ internal object ProtocolCompat {
         )
     }
 
+    /**
+     * 按上下文窗口与估算输入占用动态收紧 `max_tokens`。
+     *
+     * 部分网关会在路由前按自建分词器预检 `input_tokens + max_tokens <= context_window`（误差最高约 12%~15%）；
+     * 在长会话逼近自动压缩阈值前动态收缩单轮 `max_tokens`，可避免明明剩余数万空间却因固定 64K 输出预算直接触发 400。
+     */
+    fun clampMaxTokensToContext(
+        requestedMaxTokens: Int,
+        contextWindow: Int?,
+        estimatedInputTokens: Int,
+    ): Int {
+        val window = contextWindow?.takeIf { it > 0 } ?: return requestedMaxTokens.coerceAtLeast(1)
+        val input = estimatedInputTokens.coerceAtLeast(0)
+        val ratioMargin = max(CONTEXT_SAFETY_TOKENS, ceil(input * CONTEXT_SAFETY_RATIO).toInt())
+        var room = window - input - ratioMargin
+        if (room < MIN_OUTPUT_WITH_RATIO_MARGIN) {
+            room = minOf(MIN_OUTPUT_WITH_RATIO_MARGIN, window - input - CONTEXT_SAFETY_TOKENS)
+        }
+        val floor = minOf(MIN_CLAMPED_MAX_TOKENS, requestedMaxTokens).coerceAtLeast(1)
+        return minOf(requestedMaxTokens, max(floor, room))
+    }
+
     fun openAiChat(config: AgentModelClient.ModelConfig): OpenAiChatProtocolCompat {
         val resolvedSource = sourceType(config)
+        val model = config.model.trim().lowercase()
+        val host = config.baseUrl.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+        val hasActiveReasoning = (config.reasoningCapabilities != null || isLegacyReasoningModel(resolvedSource, model)) &&
+            config.effectiveReasoningEffort != ReasoningEffort.OFF
+        val isOfficialOpenAiHost = host == "api.openai.com"
+        val replayField = config.reasoningReplayField
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it in Model.KNOWN_REASONING_FIELDS && it != "reasoning_details" }
+            ?: "reasoning_content"
+        val cacheControlFormat = if (
+            resolvedSource == ProviderSourceTypes.OPENROUTER &&
+            model.startsWith("anthropic/")
+        ) {
+            OpenAiChatCacheControlFormat.ANTHROPIC
+        } else {
+            null
+        }
+        val temperatureSupport = resolveOpenAiTemperatureSupport(config, resolvedSource, model)
+
+        data class DialectSpec(
+            val label: String,
+            val format: OpenAiChatThinkingFormat,
+            val effortMap: Map<ReasoningEffort, ReasoningEffort>? = null,
+            val keepAllThinking: Boolean = false,
+            val keepAllOnDefault: Boolean = false,
+            val clearBudgetField: Boolean = false,
+        )
+
+        val dialect = when (resolvedSource) {
+            ProviderSourceTypes.BAILIAN -> when {
+                model.startsWith("qwen3.7-") -> DialectSpec(
+                    label = "百炼 Qwen",
+                    format = OpenAiChatThinkingFormat.QWEN_BUDGET,
+                )
+                model.startsWith("qwen3.8-") -> DialectSpec(
+                    label = "百炼 Qwen",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                    clearBudgetField = true,
+                )
+                "deepseek" in model || model.startsWith("kimi-k3") -> DialectSpec(
+                    label = "阿里百炼",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                )
+                model.startsWith("kimi-k2.6") || model.startsWith("kimi-k2.5") -> DialectSpec(
+                    label = "百炼 Kimi",
+                    format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                    effortMap = emptyMap(),
+                    keepAllThinking = model.startsWith("kimi-k2.6"),
+                    keepAllOnDefault = model.startsWith("kimi-k2.6"),
+                )
+                else -> DialectSpec(
+                    label = "阿里百炼",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                )
+            }
+            ProviderSourceTypes.SILICONFLOW -> DialectSpec(
+                label = "硅基流动",
+                format = OpenAiChatThinkingFormat.SILICONFLOW_BUDGET,
+            )
+            ProviderSourceTypes.DEEPSEEK -> DialectSpec(
+                label = "DeepSeek",
+                format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                effortMap = DEEPSEEK_CHAT_EFFORT_MAP,
+            )
+            ProviderSourceTypes.VOLCENGINE -> DialectSpec(
+                label = "火山方舟",
+                format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                effortMap = VOLCENGINE_EFFORT_MAP,
+            )
+            ProviderSourceTypes.ZHIPU -> DialectSpec(
+                label = "智谱 AI",
+                format = OpenAiChatThinkingFormat.ZHIPU_THINKING,
+                effortMap = ZHIPU_EFFORT_MAP,
+            )
+            ProviderSourceTypes.HUNYUAN -> DialectSpec(
+                label = "腾讯混元",
+                format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                effortMap = emptyMap(),
+            )
+            ProviderSourceTypes.MOONSHOT -> when {
+                model.startsWith("kimi-k3") -> DialectSpec(
+                    label = "Kimi K3",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                    effortMap = KIMI_K3_EFFORT_MAP,
+                )
+                model.startsWith("kimi-k2.7-code") -> DialectSpec(
+                    label = "Kimi K2.7 Code",
+                    format = OpenAiChatThinkingFormat.UNSUPPORTED,
+                )
+                model.startsWith("kimi-k2.6") || model.startsWith("kimi-k2.5") -> DialectSpec(
+                    label = "Kimi",
+                    format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                    effortMap = emptyMap(),
+                    keepAllThinking = model.startsWith("kimi-k2.6"),
+                    keepAllOnDefault = model.startsWith("kimi-k2.6"),
+                )
+                else -> DialectSpec(
+                    label = "Kimi",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                )
+            }
+            ProviderSourceTypes.MIMO -> DialectSpec(
+                label = "MiMo",
+                format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                effortMap = emptyMap(),
+            )
+            ProviderSourceTypes.MINIMAX -> DialectSpec(
+                label = "MiniMax",
+                format = OpenAiChatThinkingFormat.UNSUPPORTED,
+            )
+            ProviderSourceTypes.OPENROUTER -> DialectSpec(
+                label = "OpenRouter",
+                format = OpenAiChatThinkingFormat.OPENROUTER_OBJECT,
+            )
+            ProviderSourceTypes.STEPFUN -> DialectSpec(
+                label = "StepFun",
+                format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                effortMap = if (model == "step-5-preview" || model == "step-3.7-flash") {
+                    STEPFUN_THREE_TIER_MAP
+                } else {
+                    STEPFUN_TWO_TIER_MAP
+                },
+            )
+            else -> DialectSpec(
+                label = config.providerName.ifBlank { "OpenAI" },
+                format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+            )
+        }
+
         return OpenAiChatProtocolCompat(
             sourceType = resolvedSource,
+            dialectLabel = dialect.label,
+            thinkingFormat = dialect.format,
+            effortMap = dialect.effortMap,
+            keepAllThinking = dialect.keepAllThinking,
+            keepAllOnDefault = dialect.keepAllOnDefault,
+            clearIncompatibleBudgetField = dialect.clearBudgetField,
+            supportsLegacyReasoningFallback = isLegacyReasoningModel(resolvedSource, model),
+            supportsDeveloperRole = isOfficialOpenAiHost && hasActiveReasoning,
+            requiresReasoningContentOnAssistantMessages = resolvedSource == ProviderSourceTypes.DEEPSEEK && hasActiveReasoning,
+            defaultReasoningReplayField = replayField,
+            normalizeOpencodeReasoningField = host == "opencode.ai",
+            cacheControlFormat = cacheControlFormat,
+            supportsTemperature = temperatureSupport,
             supportsStreamUsageOptions = resolvedSource != ProviderSourceTypes.OPENROUTER,
         )
     }
 
     fun openAiResponses(config: AgentModelClient.ModelConfig): OpenAiResponsesProtocolCompat {
         val resolvedSource = sourceType(config)
-        return OpenAiResponsesProtocolCompat(
+        val model = config.model.trim().lowercase()
+        val profile = ProviderConnectionProfile.forAuthMode(config.authMode)
+        val temperatureSupport = if (profile == ProviderConnectionProfile.OPENAI_CODEX) {
+            OpenAiTemperatureSupport.NEVER
+        } else {
+            resolveOpenAiTemperatureSupport(config, resolvedSource, model)
+        }
+        return when (resolvedSource) {
+            ProviderSourceTypes.VOLCENGINE -> OpenAiResponsesProtocolCompat(
+                sourceType = resolvedSource,
+                dialectLabel = "火山方舟",
+                thinkingFormat = OpenAiResponsesThinkingFormat.THINKING_TOGGLE_AND_REASONING,
+                effortMap = VOLCENGINE_EFFORT_MAP,
+                supportsPromptCacheKey = profile == null,
+                supportsTemperature = temperatureSupport,
+            )
+            ProviderSourceTypes.ZHIPU -> OpenAiResponsesProtocolCompat(
+                sourceType = resolvedSource,
+                dialectLabel = "智谱 AI",
+                thinkingFormat = OpenAiResponsesThinkingFormat.REASONING_WITHOUT_SUMMARY,
+                effortMap = ZHIPU_EFFORT_MAP,
+                supportsPromptCacheKey = profile == null,
+                supportsTemperature = temperatureSupport,
+            )
+            ProviderSourceTypes.HUNYUAN -> OpenAiResponsesProtocolCompat(
+                sourceType = resolvedSource,
+                dialectLabel = "腾讯混元",
+                thinkingFormat = OpenAiResponsesThinkingFormat.THINKING_TOGGLE_ONLY,
+                effortMap = emptyMap(),
+                supportsPromptCacheKey = profile == null,
+                supportsTemperature = temperatureSupport,
+            )
+            else -> OpenAiResponsesProtocolCompat(
+                sourceType = resolvedSource,
+                dialectLabel = config.providerName.ifBlank { "OpenAI" },
+                thinkingFormat = OpenAiResponsesThinkingFormat.OPENAI_REASONING,
+                supportsPromptCacheKey = profile == null,
+                supportsTemperature = temperatureSupport,
+            )
+        }
+    }
+
+    fun geminiGenerateContent(config: AgentModelClient.ModelConfig): GeminiGenerateContentProtocolCompat {
+        val resolvedSource = sourceType(config)
+        val normalizedModel = config.model.trim().lowercase()
+            .removePrefix("publishers/google/models/")
+            .removePrefix("models/")
+        val usesLevel = normalizedModel == "gemini-flash-latest" ||
+            normalizedModel == "gemini-flash-lite-latest" ||
+            GEMINI_LEVEL_MODEL_REGEX.containsMatchIn(normalizedModel)
+        return GeminiGenerateContentProtocolCompat(
             sourceType = resolvedSource,
-            supportsPromptCacheKey = ProviderConnectionProfile.forAuthMode(config.authMode) == null,
+            supportsTemperature = config.supportsTemperature != false,
+            usesDiscreteThinkingLevel = usesLevel,
         )
+    }
+
+    fun allowsTemperature(
+        support: OpenAiTemperatureSupport,
+        sentReasoningEffortWireValue: String?,
+    ): Boolean = when (support) {
+        OpenAiTemperatureSupport.ALWAYS -> true
+        OpenAiTemperatureSupport.NEVER -> false
+        OpenAiTemperatureSupport.EFFORT_NONE_ONLY -> sentReasoningEffortWireValue == "none"
+    }
+
+    private fun resolveOpenAiTemperatureSupport(
+        config: AgentModelClient.ModelConfig,
+        resolvedSource: String,
+        model: String,
+    ): OpenAiTemperatureSupport {
+        if (config.supportsTemperature == false) return OpenAiTemperatureSupport.NEVER
+        if (config.supportsTemperature == true) return OpenAiTemperatureSupport.ALWAYS
+        if (resolvedSource != ProviderSourceTypes.OPENAI) return OpenAiTemperatureSupport.ALWAYS
+        return when {
+            model.startsWith("gpt-6") || (model.startsWith("gpt-5.") && !model.startsWith("gpt-5.0")) ->
+                OpenAiTemperatureSupport.EFFORT_NONE_ONLY
+            model == "gpt-5" || model.startsWith("gpt-5-") ||
+                model.startsWith("o1") || model.startsWith("o3") || model.startsWith("o4") ->
+                OpenAiTemperatureSupport.NEVER
+            else -> OpenAiTemperatureSupport.ALWAYS
+        }
+    }
+
+    private fun isLegacyReasoningModel(sourceType: String, model: String): Boolean = when (sourceType) {
+        ProviderSourceTypes.OPENAI ->
+            model.startsWith("gpt-5") || model.startsWith("gpt-6") || model.startsWith("o")
+        ProviderSourceTypes.ANTHROPIC -> model.startsWith("claude-")
+        ProviderSourceTypes.BAILIAN ->
+            model.startsWith("qwen3.7-") ||
+                model.startsWith("qwen3.8-") ||
+                model.startsWith("kimi-") ||
+                "deepseek" in model
+        ProviderSourceTypes.DEEPSEEK -> true
+        ProviderSourceTypes.VOLCENGINE -> model.startsWith("doubao-seed-")
+        ProviderSourceTypes.ZHIPU ->
+            model.startsWith("glm-5") ||
+                model.startsWith("glm-4.7") ||
+                model.startsWith("glm-4.6") ||
+                model.startsWith("glm-4.5")
+        ProviderSourceTypes.HUNYUAN -> model == "hy4" || model.startsWith("hy4-")
+        ProviderSourceTypes.MOONSHOT -> model.startsWith("kimi-")
+        ProviderSourceTypes.MIMO -> model.startsWith("mimo-v2.5") || model.startsWith("mimo-v2.6")
+        ProviderSourceTypes.STEPFUN ->
+            model == "step-5-preview" ||
+                model == "step-3.7-flash" ||
+                model.startsWith("step-3.5-flash-2603")
+        ProviderSourceTypes.OPENROUTER -> true
+        else -> false
     }
 }

@@ -29,7 +29,7 @@ import androidx.room.migration.Migration
         ScheduledTaskRunEntity::class,
         ProjectEntity::class,
     ],
-    version = 34,
+    version = 35,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -82,6 +82,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_31_32,
                         MIGRATION_32_33,
                         MIGRATION_33_34,
+                        MIGRATION_34_35,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -257,6 +258,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
 
         internal val MIGRATION_33_34 = Migration(33, 34) { database ->
             database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
+        }
+
+        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
         }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

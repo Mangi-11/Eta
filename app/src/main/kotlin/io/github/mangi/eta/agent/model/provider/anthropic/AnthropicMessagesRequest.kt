@@ -140,17 +140,33 @@ internal object AnthropicMessagesRequest {
                     if (useCacheBreakpoints) cacheBreakpoint(systemBlock)
                     request.put("system", JSONArray().put(systemBlock))
                 }
-                convertTools(tools)?.let { converted ->
-                    if (useCacheBreakpoints) {
-                        converted.optJSONObject(converted.length() - 1)?.let(::cacheBreakpoint)
+                val convertedTools = convertTools(tools)
+                if (convertedTools != null) {
+                    if (compat.supportsCacheControlOnTools) {
+                        convertedTools.optJSONObject(convertedTools.length() - 1)?.let(::cacheBreakpoint)
                     }
-                    request.put("tools", converted)
+                    request.put("tools", convertedTools)
                 }
                 RequestBodyMerge.mergeCustomBody(request, customBody)
                 val explicitMaxTokens = request.opt("max_tokens")
                     .takeIf { customBody.any { body -> body.key == "max_tokens" } }
                 ProviderReasoning.applyAnthropicRequest(request, config)
-                if (explicitMaxTokens != null) request.put("max_tokens", explicitMaxTokens)
+                if (!compat.supportsTemperature) {
+                    request.remove("temperature")
+                }
+                if (explicitMaxTokens != null) {
+                    request.put("max_tokens", explicitMaxTokens)
+                } else {
+                    val estimatedInput = estimateAnthropicInputTokens(system, anthropicMessages, convertedTools)
+                    request.put(
+                        "max_tokens",
+                        ProtocolCompat.clampMaxTokensToContext(
+                            requestedMaxTokens = request.optInt("max_tokens", compat.defaultMaxTokens),
+                            contextWindow = config.knownContextWindow,
+                            estimatedInputTokens = estimatedInput,
+                        ),
+                    )
+                }
             }
     }
 
@@ -180,6 +196,41 @@ internal object AnthropicMessagesRequest {
      */
     private fun cacheBreakpoint(block: JSONObject): JSONObject =
         block.put("cache_control", JSONObject().put("type", "ephemeral"))
+
+    private fun estimateAnthropicInputTokens(
+        system: String,
+        messages: JSONArray,
+        tools: JSONArray?,
+    ): Int {
+        var chars = system.length + (tools?.toString()?.length ?: 0)
+        var imageCount = 0
+        for (turnIndex in 0 until messages.length()) {
+            val content = messages.optJSONObject(turnIndex)?.optJSONArray("content") ?: continue
+            for (blockIndex in 0 until content.length()) {
+                val block = content.optJSONObject(blockIndex) ?: continue
+                when (block.optString("type")) {
+                    "image" -> imageCount++
+                    "tool_result" -> {
+                        val inner = block.opt("content")
+                        if (inner is JSONArray) {
+                            for (i in 0 until inner.length()) {
+                                val item = inner.optJSONObject(i) ?: continue
+                                if (item.optString("type") == "image") {
+                                    imageCount++
+                                } else {
+                                    chars += item.toString().length
+                                }
+                            }
+                        } else if (inner != null) {
+                            chars += inner.toString().length
+                        }
+                    }
+                    else -> chars += block.toString().length
+                }
+            }
+        }
+        return (chars + 2) / 3 + imageCount * 1_600
+    }
 
     private data class PendingBlock(
         val json: JSONObject,

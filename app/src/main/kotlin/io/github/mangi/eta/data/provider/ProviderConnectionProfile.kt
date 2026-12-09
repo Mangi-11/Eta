@@ -65,7 +65,9 @@ internal fun ProviderSetting.effectiveProtocol(): ApiProtocol {
 }
 
 internal fun ProviderSetting.supportsModelProtocolOverride(): Boolean =
-    ProviderConnectionProfile.forAuthMode(authMode) == null && !effectiveProtocol().isGemini
+    ProviderConnectionProfile.forAuthMode(authMode) == null &&
+        (!isBuiltIn || id != BuiltinProviders.GEMINI_ID) &&
+        effectiveProtocol() in ApiProtocol.MODEL_OVERRIDABLE
 
 internal fun ProviderSetting.effectiveProtocolFor(model: Model): ApiProtocol {
     val base = effectiveProtocol()

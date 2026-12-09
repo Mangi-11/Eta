@@ -46,6 +46,15 @@ internal enum class ApiProtocol(
         shortLabel = "Gemini Interactions",
         placeholderBaseUrl = GeminiProviderSetting.DEFAULT_BASE_URL,
     ),
+    GEMINI_GENERATE_CONTENT(
+        wireId = "gemini_generate_content",
+        runtimeProviderType = ProviderTypes.GEMINI,
+        geminiEndpointMode = GeminiEndpointMode.GENERATE_CONTENT,
+        displayName = "Gemini GenerateContent",
+        listLabel = "Gemini GenerateContent",
+        shortLabel = "Gemini",
+        placeholderBaseUrl = GeminiProviderSetting.DEFAULT_BASE_URL,
+    ),
     GEMINI_VERTEX_AI(
         wireId = "gemini_vertex_ai",
         runtimeProviderType = ProviderTypes.GEMINI,
@@ -63,7 +72,7 @@ internal enum class ApiProtocol(
         get() = this == ANTHROPIC_MESSAGES
 
     val isGemini: Boolean
-        get() = this == GEMINI_INTERACTIONS || this == GEMINI_VERTEX_AI
+        get() = this == GEMINI_INTERACTIONS || this == GEMINI_GENERATE_CONTENT || this == GEMINI_VERTEX_AI
 
     val isVertexAi: Boolean
         get() = this == GEMINI_VERTEX_AI
@@ -81,8 +90,12 @@ internal enum class ApiProtocol(
 
         val GEMINI: List<ApiProtocol> = listOf(
             GEMINI_INTERACTIONS,
+            GEMINI_GENERATE_CONTENT,
             GEMINI_VERTEX_AI,
         )
+
+        /** 单模型级协议覆写与多协议网关分流开放的全部无状态标准协议。 */
+        val MODEL_OVERRIDABLE: List<ApiProtocol> = UNIVERSAL + GEMINI_GENERATE_CONTENT
 
         fun fromWire(value: String?): ApiProtocol? {
             val normalized = value?.trim()?.lowercase().orEmpty()
@@ -90,9 +103,9 @@ internal enum class ApiProtocol(
             return entries.firstOrNull { it.wireId == normalized }
         }
 
-        /** 单模型级协议覆写仅开放跨厂商通用的三大协议，避免与 Gemini 平台鉴权及校验语义耦合。 */
+        /** 单模型级协议覆写开放通用三协议与标准 Gemini GenerateContent，排除依赖专属会话或地域工程的协议。 */
         fun normalizeOverride(value: String?): ApiProtocol? =
-            fromWire(value)?.takeIf { it in UNIVERSAL }
+            fromWire(value)?.takeIf { it in MODEL_OVERRIDABLE }
 
         fun fromStorage(
             providerType: String,
@@ -100,10 +113,10 @@ internal enum class ApiProtocol(
             geminiEndpointMode: String = GeminiEndpointMode.AI_STUDIO,
         ): ApiProtocol = when (providerType) {
             ProviderTypes.ANTHROPIC -> ANTHROPIC_MESSAGES
-            ProviderTypes.GEMINI -> if (GeminiEndpointMode.normalize(geminiEndpointMode) == GeminiEndpointMode.VERTEX_AI) {
-                GEMINI_VERTEX_AI
-            } else {
-                GEMINI_INTERACTIONS
+            ProviderTypes.GEMINI -> when (GeminiEndpointMode.normalize(geminiEndpointMode)) {
+                GeminiEndpointMode.VERTEX_AI -> GEMINI_VERTEX_AI
+                GeminiEndpointMode.GENERATE_CONTENT -> GEMINI_GENERATE_CONTENT
+                else -> GEMINI_INTERACTIONS
             }
             else -> if (openAiEndpointMode == OpenAiEndpointMode.RESPONSES) {
                 OPENAI_RESPONSES
@@ -117,7 +130,7 @@ internal enum class ApiProtocol(
 internal val ProviderSetting.configuredProtocol: ApiProtocol
     get() = when (this) {
         is AnthropicProviderSetting -> ApiProtocol.ANTHROPIC_MESSAGES
-        is GeminiProviderSetting -> if (isVertexAi) ApiProtocol.GEMINI_VERTEX_AI else ApiProtocol.GEMINI_INTERACTIONS
+        is GeminiProviderSetting -> ApiProtocol.fromStorage(ProviderTypes.GEMINI, geminiEndpointMode = endpointMode)
         is OpenAiCompatibleProviderSetting -> ApiProtocol.fromStorage(ProviderTypes.OPENAI_COMPATIBLE, openAiEndpointMode = endpointMode)
         is CustomProviderSetting -> ApiProtocol.fromStorage(ProviderTypes.CUSTOM, openAiEndpointMode = endpointMode)
     }

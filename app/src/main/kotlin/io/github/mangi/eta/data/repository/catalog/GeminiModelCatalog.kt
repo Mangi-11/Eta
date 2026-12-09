@@ -94,6 +94,7 @@ internal object GeminiModelCatalog {
                 ownedBy = "google",
                 contextWindow = row.positiveInt("inputTokenLimit"),
                 contextWindowOverride = row.positiveInt("inputTokenLimit"),
+                maxOutputTokens = row.positiveInt("outputTokenLimit"),
                 inputModalities = if (capabilities != null) listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY) else emptyList(),
                 outputModalities = listOf(Model.TEXT_MODALITY),
                 toolCall = true.takeIf { capabilities != null },

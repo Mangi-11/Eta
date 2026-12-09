@@ -20,6 +20,7 @@ internal object SignedToolContext {
             ?.endpoint
         return when (endpoint) {
             EndpointKind.GEMINI_INTERACTIONS,
+            EndpointKind.GEMINI_GENERATE_CONTENT,
             EndpointKind.VERTEX_GENERATE_CONTENT,
             -> AgentModelFailure(
                 "GEMINI_THINKING_CONTEXT_LOCKED",

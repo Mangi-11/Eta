@@ -177,6 +177,7 @@ internal object BuiltinProviders {
     private val PROTOCOL_BASE_URLS: Map<String, Map<ApiProtocol, String>> = mapOf(
         GEMINI_ID to mapOf(
             ApiProtocol.GEMINI_INTERACTIONS to GeminiProviderSetting.DEFAULT_BASE_URL,
+            ApiProtocol.GEMINI_GENERATE_CONTENT to GeminiProviderSetting.DEFAULT_BASE_URL,
             ApiProtocol.GEMINI_VERTEX_AI to GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL,
         ),
         DEEPSEEK_ID to mapOf(

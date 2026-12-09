@@ -114,6 +114,15 @@ class CommunityCatalogParserTest {
                 ),
             )
             .put(
+                "gemini-model",
+                chatModel().put(
+                    "provider",
+                    JSONObject()
+                        .put("npm", "@ai-sdk/google")
+                        .put("api", "https://gateway.example.com/google/v1beta"),
+                ),
+            )
+            .put(
                 "cross-host-blocked",
                 chatModel().put(
                     "provider",
@@ -153,16 +162,19 @@ class CommunityCatalogParserTest {
                 ApiProtocol.OPENAI_CHAT_COMPLETIONS,
                 ApiProtocol.ANTHROPIC_MESSAGES,
                 ApiProtocol.OPENAI_RESPONSES,
+                ApiProtocol.GEMINI_GENERATE_CONTENT,
             ),
             gateway.availableProtocols,
         )
         val byId = gateway.models.associateBy { it.modelId }
-        assertEquals(setOf("default-chat", "responses-model", "messages-model"), byId.keys)
+        assertEquals(setOf("default-chat", "responses-model", "messages-model", "gemini-model"), byId.keys)
         assertNull(byId.getValue("default-chat").protocolOverride)
         assertEquals(ApiProtocol.OPENAI_RESPONSES, byId.getValue("responses-model").protocolOverride)
         assertNull(byId.getValue("responses-model").baseUrlOverride)
         assertEquals(ApiProtocol.ANTHROPIC_MESSAGES, byId.getValue("messages-model").protocolOverride)
         assertEquals("https://gateway.example.com/anthropic/v1", byId.getValue("messages-model").baseUrlOverride)
+        assertEquals(ApiProtocol.GEMINI_GENERATE_CONTENT, byId.getValue("gemini-model").protocolOverride)
+        assertEquals("https://gateway.example.com/google/v1beta", byId.getValue("gemini-model").baseUrlOverride)
     }
 
     @Test
@@ -219,6 +231,14 @@ class CommunityCatalogParserTest {
                 chatModel().put("provider", JSONObject().put("shape", "responses")),
             )
             .put(
+                "interleaved-details",
+                chatModel().put("interleaved", JSONObject().put("field", "reasoning_details")),
+            )
+            .put(
+                "interleaved-unknown",
+                chatModel().put("interleaved", JSONObject().put("field", "unsupported_field")),
+            )
+            .put(
                 "non-reasoning",
                 chatModel()
                     .put("reasoning", false)
@@ -264,6 +284,8 @@ class CommunityCatalogParserTest {
         assertEquals(ApiProtocol.OPENAI_RESPONSES, shaped.protocolOverride)
         assertNull(shaped.reasoningCapabilities)
 
+        assertEquals("reasoning_details", byId.getValue("interleaved-details").reasoningField)
+        assertNull(byId.getValue("interleaved-unknown").reasoningField)
         assertNull(byId.getValue("non-reasoning").reasoningCapabilities)
     }
 

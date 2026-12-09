@@ -5,6 +5,7 @@ import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesProvider
+import io.github.mangi.eta.agent.model.provider.gemini.GeminiGenerateContentProvider
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsProvider
 import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentProvider
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
@@ -27,6 +28,7 @@ internal object ProviderClientFactory {
             ProviderTypes.ANTHROPIC -> AnthropicMessagesProvider
             ProviderTypes.GEMINI -> when (GeminiEndpointMode.normalize(config.geminiEndpointMode)) {
                 GeminiEndpointMode.VERTEX_AI -> VertexGenerateContentProvider
+                GeminiEndpointMode.GENERATE_CONTENT -> GeminiGenerateContentProvider
                 else -> GeminiInteractionsProvider
             }
             else -> error("不支持的 Provider 协议类型：${config.providerType}")

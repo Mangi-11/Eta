@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.model.ApiProtocol
+import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
 
 /** 校验只保留标识与角色关联所需的消息类型，正文和检查点逐条读取后释放。 */
@@ -187,6 +188,7 @@ internal object EtaBackupValidation {
             }
             if (provider.models.any { model ->
                     (model.maxOutputTokens != null && model.maxOutputTokens <= 0) ||
+                        (model.reasoningField != null && model.reasoningField.trim().lowercase() !in Model.KNOWN_REASONING_FIELDS) ||
                         (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
                         (model.baseUrlOverride != null && (model.baseUrlOverride.isBlank() || !ProviderUrls.isValidHttpBaseUrl(model.baseUrlOverride)))
                 }

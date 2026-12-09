@@ -62,6 +62,10 @@ internal object ResponsesRequestBuilder {
         request.remove("reasoning")
         ProviderReasoning.applyResponsesRequest(request, config)
         SubscriptionResponsesRequest.configure(request, config)
+        val sentEffort = request.optJSONObject("reasoning")?.optString("effort")?.takeIf(String::isNotBlank)
+        if (!ProtocolCompat.allowsTemperature(compat.supportsTemperature, sentEffort)) {
+            request.remove("temperature")
+        }
 
         // store=false 无状态多轮调用中，启用标准 reasoning 时显式请求 encrypted_content，保持多轮思考连续性。
         val activeReasoning = request.optJSONObject("reasoning")

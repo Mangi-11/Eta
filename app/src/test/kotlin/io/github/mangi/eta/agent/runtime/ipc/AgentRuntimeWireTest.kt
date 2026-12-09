@@ -614,6 +614,52 @@ class AgentRuntimeWireTest {
     }
 
     @Test
+    fun modelCapabilitiesAndReasoningReplayMetadataSurviveIpcAndDefaultForLegacyBundles() {
+        val request = AgentRuntimeWire.RunRequest(
+            runId = "run-model-caps",
+            prompt = "验证新字段往返",
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.GEMINI,
+                geminiEndpointMode = io.github.mangi.eta.data.model.GeminiEndpointMode.GENERATE_CONTENT,
+                baseUrl = "https://generativelanguage.googleapis.com",
+                apiKey = "test-key",
+                model = "gemini-4-argon",
+                maxOutputTokens = 65_536,
+                supportsImageInput = false,
+                supportsTemperature = false,
+                reasoningReplayField = "reasoning_details",
+                reasoningEffort = ReasoningEffort.OFF,
+                systemPrompt = "",
+            ),
+            images = emptyList(),
+        )
+
+        val bundle = AgentRuntimeWire.toLegacyBundle(request)
+        val roundTripped = AgentRuntimeWire.runRequestFromBundle(bundle)
+        assertEquals(request, roundTripped)
+        assertEquals(65_536, roundTripped.config.maxOutputTokens)
+        assertFalse(roundTripped.config.supportsImageInput)
+        assertEquals(false, roundTripped.config.supportsTemperature)
+        assertEquals("reasoning_details", roundTripped.config.reasoningReplayField)
+        assertEquals(
+            io.github.mangi.eta.data.model.GeminiEndpointMode.GENERATE_CONTENT,
+            roundTripped.config.geminiEndpointMode,
+        )
+
+        val legacyBundle = AgentRuntimeWire.toLegacyBundle(request).apply {
+            remove("max_output_tokens")
+            remove("supports_image_input")
+            remove("supports_temperature")
+            remove("reasoning_replay_field")
+        }
+        val legacyConfig = AgentRuntimeWire.runRequestFromBundle(legacyBundle).config
+        assertNull(legacyConfig.maxOutputTokens)
+        assertTrue(legacyConfig.supportsImageInput)
+        assertNull(legacyConfig.supportsTemperature)
+        assertNull(legacyConfig.reasoningReplayField)
+    }
+
+    @Test
     fun legacyRunRequestBundleDefaultsBrowserToolsToEnabled() {
         val request = AgentRuntimeWire.RunRequest(
             runId = "run-legacy",

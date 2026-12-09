@@ -59,6 +59,7 @@ internal object ProviderUrls {
             ApiProtocol.ANTHROPIC_MESSAGES -> anthropicMessagesUrl(normalized)
             ApiProtocol.OPENAI_CHAT_COMPLETIONS -> openAiChatCompletionsUrl(normalized)
             ApiProtocol.GEMINI_INTERACTIONS -> geminiInteractionsUrl(normalized)
+            ApiProtocol.GEMINI_GENERATE_CONTENT -> geminiStreamGenerateContentUrl(normalized, model)
             ApiProtocol.GEMINI_VERTEX_AI -> {
                 val apiBase = if (isOfficialVertexBaseUrl(normalized) &&
                     normalized.toHttpUrlOrNull()?.encodedPath == "/"
@@ -75,8 +76,25 @@ internal object ProviderUrls {
     fun geminiInteractionsUrl(baseUrl: String): String =
         appendPath(baseUrl, "interactions")
 
-    fun geminiModelsUrl(baseUrl: String): String =
-        appendPath(baseUrl, "models")
+    fun geminiStreamGenerateContentUrl(baseUrl: String, model: String): String {
+        val normalizedBase = ensureGeminiVersionBase(normalizeBaseUrl(baseUrl))
+        val normalizedModel = GeminiModelCapabilities.normalize(model).trim('/')
+        return "${appendPath(normalizedBase, "models/$normalizedModel")}:streamGenerateContent?alt=sse"
+    }
+
+    fun geminiModelsUrl(baseUrl: String): String {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val parsed = normalized.toHttpUrlOrNull()
+        val versioned = if (parsed != null &&
+            parsed.host.equals("generativelanguage.googleapis.com", ignoreCase = true) &&
+            parsed.encodedPath.trimEnd('/').isEmpty()
+        ) {
+            appendPath(normalized, "v1beta")
+        } else {
+            normalized
+        }
+        return appendPath(versioned, "models")
+    }
 
     fun vertexStreamGenerateContentUrl(
         baseUrl: String,
@@ -205,6 +223,11 @@ internal object ProviderUrls {
         } else {
             appendPath(normalized, "v1/$endpoint")
         }
+    }
+
+    private fun ensureGeminiVersionBase(normalizedBase: String): String {
+        val encodedPath = normalizedBase.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+        return if (encodedPath.isEmpty()) appendPath(normalizedBase, "v1beta") else normalizedBase
     }
 
     private fun appendPath(baseUrl: String, path: String): String =

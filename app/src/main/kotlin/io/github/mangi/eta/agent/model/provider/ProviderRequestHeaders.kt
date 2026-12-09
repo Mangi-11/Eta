@@ -45,6 +45,15 @@ internal object ProviderRequestHeaders {
                 UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString(),
             )
         }
+        if (baseUrl.toHttpUrlOrNull()?.host.equals("openrouter.ai", ignoreCase = true) &&
+            builder["x-session-id"] == null
+        ) {
+            // OpenRouter 通过 x-session-id 将同一会话路由至相同上游副本以提高缓存命中率。
+            builder.set(
+                "x-session-id",
+                UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString(),
+            )
+        }
     }
 
     private fun isSubscriptionManagedHeader(name: String): Boolean {

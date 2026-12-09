@@ -86,6 +86,7 @@
   <string name="provider_i18n_protocol_messages_summary">Standard · /v1/messages, widely supported across providers</string>
   <string name="provider_i18n_protocol_chat_summary">Legacy compatibility · /chat/completions, for classic or older endpoints</string>
   <string name="provider_i18n_protocol_gemini_summary">Google AI Studio native · /interactions</string>
+  <string name="provider_i18n_protocol_gemini_generate_summary">Standard · /v1beta, for AI Studio and compatible gateways</string>
   <string name="provider_i18n_protocol_vertex_summary">Google Cloud Vertex AI · Gemini 4 chat only</string>
   <string name="provider_i18n_base_url_example">Example: %1$s</string>
   <string name="provider_i18n_multi_protocol">Multi-protocol</string>

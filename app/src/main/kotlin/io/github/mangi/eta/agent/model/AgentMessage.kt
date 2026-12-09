@@ -366,6 +366,12 @@ internal sealed interface ProviderReplayState {
             get() = hasToolCalls
     }
 
+    data class OpenAiChatReasoning(
+        val field: String? = null,
+        val detailsJson: String? = null,
+        override val origin: ProviderReplayOrigin = ProviderReplayOrigin(EndpointKind.CHAT_COMPLETIONS),
+    ) : ProviderReplayState
+
     data class OpenAiResponses(
         val outputItemsJson: List<String>,
         override val origin: ProviderReplayOrigin = ProviderReplayOrigin(EndpointKind.RESPONSES),
@@ -378,6 +384,16 @@ internal sealed interface ProviderReplayState {
     ) : ProviderReplayState {
         override val locksSignedToolChain: Boolean
             get() = hasFunctionCall
+    }
+
+    data class GeminiGenerateContent(
+        val partsJson: List<String>,
+        val hasFunctionCall: Boolean,
+        val hasSignedFunctionCall: Boolean = false,
+        override val origin: ProviderReplayOrigin = ProviderReplayOrigin(EndpointKind.GEMINI_GENERATE_CONTENT),
+    ) : ProviderReplayState {
+        override val locksSignedToolChain: Boolean
+            get() = hasFunctionCall && hasSignedFunctionCall
     }
 
     data class VertexGenerateContent(

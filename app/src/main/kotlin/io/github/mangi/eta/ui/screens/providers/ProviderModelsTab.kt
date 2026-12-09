@@ -882,16 +882,19 @@ private fun ModelEditDialog(
     onSubmit: (Model) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    val nativeGemini = providerProtocol.isGemini
-    val vertexGemini = providerProtocol.isVertexAi
+    var protocolOverride by remember(model.id, isNew) { mutableStateOf(model.effectiveApiProtocolOverride) }
+    val effectiveModelProtocol = if (allowProtocolOverride) (protocolOverride ?: providerProtocol) else providerProtocol
+    val vertexGemini = effectiveModelProtocol.isVertexAi
+    val nativeGemini = effectiveModelProtocol == ApiProtocol.GEMINI_INTERACTIONS || vertexGemini
     val initialCapabilities = when {
         vertexGemini -> GeminiModelCapabilities.resolveVertexReasoning(model)
         nativeGemini -> GeminiModelCapabilities.resolveReasoning(model)
+        effectiveModelProtocol == ApiProtocol.GEMINI_GENERATE_CONTENT ->
+            GeminiModelCapabilities.resolveGenerateContentReasoning(model)
         else -> model.effectiveReasoningCapabilities
     }
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
-    var protocolOverride by remember(model.id, isNew) { mutableStateOf(model.effectiveApiProtocolOverride) }
     val baseUrlOverrideState = remember(model.id, isNew) {
         TextFieldState(model.normalizedBaseUrlOverride.orEmpty())
     }
@@ -927,9 +930,17 @@ private fun ModelEditDialog(
 
     fun resetAutomaticReasoning() {
         reasoningOverrideActive = false
-        val automaticCapabilities = if (nativeGemini) GeminiModelCapabilities.resolveReasoning(
-            model.copy(modelId = modelIdState.text.toString(), reasoningOverride = null, reasoningCapabilitiesOverride = null),
-        ) else model.reasoningCapabilities
+        val clearedModel = model.copy(
+            modelId = modelIdState.text.toString(),
+            reasoningOverride = null,
+            reasoningCapabilitiesOverride = null,
+        )
+        val automaticCapabilities = when {
+            nativeGemini -> GeminiModelCapabilities.resolveReasoning(clearedModel)
+            effectiveModelProtocol == ApiProtocol.GEMINI_GENERATE_CONTENT ->
+                GeminiModelCapabilities.resolveGenerateContentReasoning(clearedModel)
+            else -> model.reasoningCapabilities
+        }
         reasoningEnabled = if (nativeGemini) automaticCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
             else model.reasoning == true
         selectedReasoningEfforts = automaticCapabilities
@@ -1181,7 +1192,7 @@ private fun ModelEditDialog(
                             },
                             enabled = !isSaving,
                         )
-                        ApiProtocol.UNIVERSAL.forEach { protocol ->
+                        ApiProtocol.MODEL_OVERRIDABLE.forEach { protocol ->
                             ChoiceChip(
                                 text = protocol.shortLabel,
                                 selected = protocolOverride == protocol,

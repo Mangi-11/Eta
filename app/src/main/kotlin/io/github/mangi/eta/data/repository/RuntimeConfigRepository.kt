@@ -305,6 +305,8 @@ internal object RuntimeConfigRepository {
             contextWindow = model.effectiveContextWindow,
             maxOutputTokens = model.maxOutputTokens,
             supportsImageInput = !model.isKnownTextOnly,
+            supportsTemperature = model.supportsTemperature,
+            reasoningReplayField = model.normalizedReasoningField,
             autoCompactionEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
             subagentTools = Prefs.isEnabled(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
             systemPrompt = systemPrompt,
@@ -334,6 +336,9 @@ internal object RuntimeConfigRepository {
         val effectiveProtocol = provider.effectiveProtocolFor(model)
         if (effectiveProtocol.isGemini) {
             if (effectiveProtocol.isVertexAi) return GeminiModelCapabilities.resolveVertexReasoning(model)
+            if (effectiveProtocol == ApiProtocol.GEMINI_GENERATE_CONTENT) {
+                return GeminiModelCapabilities.resolveGenerateContentReasoning(model)
+            }
             return GeminiModelCapabilities.resolveReasoning(model)
         }
         val effectiveBaseUrl = provider.effectiveBaseUrlFor(model)

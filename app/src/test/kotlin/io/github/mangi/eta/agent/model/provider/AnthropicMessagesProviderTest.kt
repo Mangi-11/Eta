@@ -977,6 +977,64 @@ class AnthropicMessagesProviderTest {
         }
     }
 
+    @Test
+    fun clampsMaxTokensToRemainingContextAndHonorsFireworksCacheAndTemperatureRules() {
+        val longPrompt = "上下文".repeat(6_000)
+        val clamped = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                baseUrl = "https://api.anthropic.com",
+                apiKey = "key",
+                model = "claude-sonnet-5",
+                contextWindow = 10_000,
+                maxOutputTokens = 32_768,
+                systemPrompt = "system",
+            ),
+            messages = listOf(AgentMessage.userText(longPrompt)),
+        )
+        assertTrue(clamped.getInt("max_tokens") < 5_000)
+        assertTrue(clamped.getInt("max_tokens") >= 1_024)
+
+        val explicitOverride = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                baseUrl = "https://api.anthropic.com",
+                apiKey = "key",
+                model = "claude-sonnet-5",
+                contextWindow = 10_000,
+                maxOutputTokens = 32_768,
+                customBody = listOf(CustomBody("max_tokens", JsonPrimitive(8_192))),
+                systemPrompt = "system",
+            ),
+            messages = listOf(AgentMessage.userText(longPrompt)),
+        )
+        assertEquals(8_192, explicitOverride.getInt("max_tokens"))
+
+        val fireworks = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                baseUrl = "https://api.fireworks.ai/inference",
+                apiKey = "key",
+                model = "accounts/fireworks/models/deepseek-v4",
+                supportsTemperature = false,
+                customBody = listOf(CustomBody("temperature", JsonPrimitive(0.6))),
+                systemPrompt = "system",
+            ),
+            messages = listOf(AgentMessage.system("system"), AgentMessage.userText("hi")),
+            tools = listOf(
+                AgentToolDefinition.of(
+                    name = "observe_screen",
+                    description = "observe",
+                    parameters = JSONObject().put("type", "object"),
+                ),
+            ),
+        )
+        assertFalse(fireworks.has("temperature"))
+        val tool = fireworks.getJSONArray("tools").getJSONObject(0)
+        assertFalse(tool.has("cache_control"))
+        assertTrue(fireworks.getJSONArray("system").getJSONObject(0).has("cache_control"))
+    }
+
     private fun signedToolAssistant(
         id: String,
         signature: String,

@@ -136,7 +136,10 @@ internal object VertexContentHistory {
         return contentsFromNormalized(messages)
     }
 
-    internal fun contentsFromNormalized(messages: List<AgentMessage>): JSONArray {
+    internal fun contentsFromNormalized(
+        messages: List<AgentMessage>,
+        endpoint: EndpointKind = EndpointKind.VERTEX_GENERATE_CONTENT,
+    ): JSONArray {
         val start = GeminiHistoryFormatter.findRunStartIndex(messages)
 
         val result = JSONArray()
@@ -162,8 +165,15 @@ internal object VertexContentHistory {
 
         for ((index, message) in messages.withIndex()) {
             if (message is AgentMessage.System) continue
-            val nativeParts = (message as? AgentMessage.Assistant)
-                ?.let { (it.replayState as? ProviderReplayState.VertexGenerateContent)?.partsJson }
+            val nativeParts = (message as? AgentMessage.Assistant)?.let { assistant ->
+                when (val replay = assistant.replayState) {
+                    is ProviderReplayState.VertexGenerateContent ->
+                        replay.partsJson.takeIf { endpoint == EndpointKind.VERTEX_GENERATE_CONTENT }
+                    is ProviderReplayState.GeminiGenerateContent ->
+                        replay.partsJson.takeIf { endpoint == EndpointKind.GEMINI_GENERATE_CONTENT }
+                    else -> null
+                }
+            }
             if (
                 index < start ||
                 (message is AgentMessage.Assistant && nativeParts == null) ||

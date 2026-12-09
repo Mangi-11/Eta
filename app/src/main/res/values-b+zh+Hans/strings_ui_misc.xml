@@ -84,6 +84,7 @@
   <string name="provider_i18n_protocol_messages_summary">主流标准协议 · /v1/messages，多厂商广泛适配</string>
   <string name="provider_i18n_protocol_chat_summary">传统兼容协议 · /chat/completions，用于经典或旧版接口</string>
   <string name="provider_i18n_protocol_gemini_summary">Google AI Studio 原生 · /interactions</string>
+  <string name="provider_i18n_protocol_gemini_generate_summary">主流标准协议 · /v1beta，适用于 AI Studio 与兼容网关</string>
   <string name="provider_i18n_protocol_vertex_summary">Google Cloud Vertex AI · 对话仅支持 Gemini 4</string>
   <string name="provider_i18n_base_url_example">示例：%1$s</string>
   <string name="provider_i18n_multi_protocol">多协议</string>

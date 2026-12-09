@@ -191,6 +191,7 @@ internal fun buildUpdatedProvider(
             authMode = authMode,
         )
         ApiProtocol.GEMINI_INTERACTIONS,
+        ApiProtocol.GEMINI_GENERATE_CONTENT,
         ApiProtocol.GEMINI_VERTEX_AI -> GeminiProviderSetting(
             id = source.id,
             name = trimmedName,
