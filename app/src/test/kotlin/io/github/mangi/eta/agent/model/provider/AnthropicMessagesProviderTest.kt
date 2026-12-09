@@ -101,6 +101,7 @@ class AnthropicMessagesProviderTest {
             tools = emptyList(),
         )
         assertEquals(64_000, explicitCatalogLimit.getInt("max_tokens"))
+
     }
 
     @Test
@@ -681,6 +682,55 @@ class AnthropicMessagesProviderTest {
             }.exceptionOrNull()
             assertTrue(failure?.message.orEmpty().contains("缺少思考签名"))
         }
+    }
+
+    @Test
+    fun allowsAndReplaysUnsignedThinkingToolTurnForCompatibleEndpoints() {
+        val body = buildString {
+            append(blockStart(0, JSONObject().put("type", "thinking").put("thinking", "先读取设备信息")))
+            append(blockStop(0))
+            append(
+                blockStart(
+                    1,
+                    JSONObject().put("type", "tool_use").put("id", "toolu_1")
+                        .put("name", "device_info").put("input", JSONObject()),
+                ),
+            )
+            append(blockStop(1))
+            append(event("message_delta", JSONObject().put("delta", JSONObject().put("stop_reason", "tool_use"))))
+            append(event("message_stop", JSONObject()))
+        }
+        lateinit var assistant: AgentMessage.Assistant
+        withAnthropicServer(body) { baseUrl ->
+            val base = providerRequest(baseUrl)
+            assistant = AnthropicMessagesProvider.complete(
+                base.copy(
+                    config = base.config.copy(
+                        providerSourceType = ProviderSourceTypes.MIMO,
+                        model = "mimo-v2.6-pro",
+                    ),
+                ),
+                AgentRunController(),
+            ).assistantMessage
+        }
+        assertEquals("先读取设备信息", assistant.reasoningContent)
+        assertEquals("toolu_1", assistant.toolCalls.single().id)
+
+        val followUp = AnthropicMessagesProvider.buildRequestJson(
+            config = providerRequest("https://api.xiaomimimo.com/anthropic").config.copy(
+                providerSourceType = ProviderSourceTypes.MIMO,
+                model = "mimo-v2.6-pro",
+            ),
+            messages = listOf(
+                AgentMessage.userText("查看设备"),
+                assistant,
+                AgentMessage.ToolResult(toolCallId = "toolu_1", content = "ok"),
+            ),
+        )
+        val assistantBlocks = followUp.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+        assertEquals("thinking", assistantBlocks.getJSONObject(0).getString("type"))
+        assertEquals("先读取设备信息", assistantBlocks.getJSONObject(0).getString("thinking"))
+        assertFalse(assistantBlocks.getJSONObject(0).has("signature"))
     }
 
     @Test

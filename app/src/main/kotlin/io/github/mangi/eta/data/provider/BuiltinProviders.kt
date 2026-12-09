@@ -4,11 +4,13 @@ import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object BuiltinProviders {
     const val DEFAULT_SYSTEM_PROMPT =
@@ -66,11 +68,12 @@ internal object BuiltinProviders {
             isBuiltIn = true,
             sortOrder = 3,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
+            endpointMode = OpenAiEndpointMode.RESPONSES,
         ),
-        OpenAiCompatibleProviderSetting(
+        AnthropicProviderSetting(
             id = DEEPSEEK_ID,
             name = "DeepSeek",
-            baseUrl = "https://api.deepseek.com",
+            baseUrl = "https://api.deepseek.com/anthropic",
             sourceType = ProviderSourceTypes.DEEPSEEK,
             isBuiltIn = true,
             sortOrder = 4,
@@ -115,19 +118,19 @@ internal object BuiltinProviders {
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
             endpointMode = OpenAiEndpointMode.RESPONSES,
         ),
-        OpenAiCompatibleProviderSetting(
+        AnthropicProviderSetting(
             id = KIMI_ID,
             name = "Kimi",
-            baseUrl = "https://api.moonshot.cn/v1",
+            baseUrl = "https://api.moonshot.cn/anthropic",
             sourceType = ProviderSourceTypes.MOONSHOT,
             isBuiltIn = true,
             sortOrder = 9,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
-        OpenAiCompatibleProviderSetting(
+        AnthropicProviderSetting(
             id = MINIMAX_ID,
             name = "MiniMax",
-            baseUrl = "https://api.minimaxi.com/v1",
+            baseUrl = "https://api.minimaxi.com/anthropic",
             sourceType = ProviderSourceTypes.MINIMAX,
             isBuiltIn = true,
             sortOrder = 10,
@@ -171,6 +174,51 @@ internal object BuiltinProviders {
         ),
     )
 
+    private val PROTOCOL_BASE_URLS: Map<String, Map<ApiProtocol, String>> = mapOf(
+        GEMINI_ID to mapOf(
+            ApiProtocol.GEMINI_INTERACTIONS to GeminiProviderSetting.DEFAULT_BASE_URL,
+            ApiProtocol.GEMINI_VERTEX_AI to GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL,
+        ),
+        DEEPSEEK_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.deepseek.com/anthropic",
+            ApiProtocol.OPENAI_RESPONSES to "https://api.deepseek.com",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.deepseek.com",
+        ),
+        BAILIAN_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://dashscope.aliyuncs.com/apps/anthropic",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        ),
+        ZHIPU_ID to mapOf(
+            ApiProtocol.OPENAI_RESPONSES to "https://open.bigmodel.cn/api/v1",
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://open.bigmodel.cn/api/anthropic",
+        ),
+        KIMI_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.moonshot.cn/anthropic",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.moonshot.cn/v1",
+        ),
+        MINIMAX_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.minimaxi.com/anthropic",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.minimaxi.com/v1",
+        ),
+        MIMO_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.xiaomimimo.com/anthropic",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.xiaomimimo.com/v1",
+        ),
+        STEPFUN_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.stepfun.com",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.stepfun.com/v1",
+        ),
+        OPENROUTER_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://openrouter.ai/api",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://openrouter.ai/api/v1",
+            ApiProtocol.OPENAI_RESPONSES to "https://openrouter.ai/api/v1",
+        ),
+        SILICONFLOW_ID to mapOf(
+            ApiProtocol.ANTHROPIC_MESSAGES to "https://api.siliconflow.cn",
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.siliconflow.cn/v1",
+        ),
+    )
+
     private val BAILIAN_DEFAULT_NAMES = setOf("阿里百炼", "阿里百煉", "Alibaba Bailian")
     private val VOLCENGINE_DEFAULT_NAMES = setOf("火山方舟", "Volcengine Ark")
     private val ZHIPU_DEFAULT_NAMES = setOf("智谱 AI", "智譜 AI", "Zhipu AI")
@@ -179,6 +227,44 @@ internal object BuiltinProviders {
 
     fun providerById(id: String): ProviderSetting? =
         PROVIDERS.firstOrNull { it.id == id }
+
+    /**
+     * 切换协议时仅当当前地址仍属于该内置提供商的已知官方默认地址，才替换为目标协议的官方按量地址；
+     * 用户填写的自建中转、国际站域名、专属空间或套餐地址保持不变。
+     */
+    fun switchBaseUrlForProtocol(
+        providerId: String?,
+        currentBaseUrl: String,
+        targetProtocol: ApiProtocol,
+    ): String {
+        val trimmed = currentBaseUrl.trim().trimEnd('/')
+        val urls = providerId?.let(PROTOCOL_BASE_URLS::get) ?: if (targetProtocol.isGemini) {
+            PROTOCOL_BASE_URLS.getValue(GEMINI_ID)
+        } else {
+            return currentBaseUrl
+        }
+        val target = urls[targetProtocol] ?: return currentBaseUrl
+        val matchesKnownDefault = urls.values.any { it.trimEnd('/').equals(trimmed, ignoreCase = true) }
+        return if (matchesKnownDefault) target else currentBaseUrl
+    }
+
+    /**
+     * 部分内置厂商的 Anthropic 兼容路径仅实现 `/v1/messages`，查询 `/v1/models` 会返回 404。
+     * 仅在配置严格匹配官方 Anthropic 地址且目标同主机时，返回对应的 OpenAI 兼容根地址用于目录回退。
+     */
+    fun openAiModelsFallbackBaseUrl(provider: AnthropicProviderSetting): String? {
+        if (!provider.isBuiltIn) return null
+        val urls = PROTOCOL_BASE_URLS[provider.id] ?: return null
+        val officialAnthropic = urls[ApiProtocol.ANTHROPIC_MESSAGES]?.trimEnd('/') ?: return null
+        val configured = provider.baseUrl.trim().trimEnd('/')
+        if (!configured.equals(officialAnthropic, ignoreCase = true)) return null
+        val fallback = urls[ApiProtocol.OPENAI_CHAT_COMPLETIONS]
+            ?: urls[ApiProtocol.OPENAI_RESPONSES]
+            ?: return null
+        val configuredHost = configured.toHttpUrlOrNull()?.host ?: return null
+        val fallbackHost = fallback.toHttpUrlOrNull()?.host ?: return null
+        return fallback.takeIf { configuredHost.equals(fallbackHost, ignoreCase = true) }
+    }
 
     /**
      * 仅当内置 Provider 名称仍为默认名称时返回对应多语言资源；用户手动改名后保留用户自定义名称。

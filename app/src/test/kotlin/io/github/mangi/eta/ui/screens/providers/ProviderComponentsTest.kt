@@ -208,21 +208,27 @@ class ProviderComponentsTest {
     @Test
     fun switchingProtocolConvertsProviderSettingAndPreservesIdentity() {
         val builtIn = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.DEEPSEEK_ID))
-        val asMessages = ProviderConfigDraft.from(builtIn)
-            .withProtocol(ApiProtocol.ANTHROPIC_MESSAGES)
-            .copy(baseUrl = "https://api.deepseek.com/anthropic")
+        assertTrue(builtIn is AnthropicProviderSetting)
+        val backToResponses = ProviderConfigDraft.from(builtIn)
+            .withProtocol(ApiProtocol.OPENAI_RESPONSES, builtIn.id)
             .toProvider(builtIn)
+        assertTrue(backToResponses is OpenAiCompatibleProviderSetting)
+        assertEquals("https://api.deepseek.com", backToResponses.baseUrl)
+        assertEquals(builtIn.id, backToResponses.id)
+        assertTrue(backToResponses.isBuiltIn)
+        assertEquals(ApiProtocol.OPENAI_RESPONSES, backToResponses.effectiveProtocol())
+
+        val asMessages = ProviderConfigDraft.from(backToResponses)
+            .withProtocol(ApiProtocol.ANTHROPIC_MESSAGES, builtIn.id)
+            .toProvider(backToResponses)
         assertTrue(asMessages is AnthropicProviderSetting)
-        assertEquals(builtIn.id, asMessages.id)
-        assertTrue(asMessages.isBuiltIn)
+        assertEquals("https://api.deepseek.com/anthropic", asMessages.baseUrl)
         assertEquals(ApiProtocol.ANTHROPIC_MESSAGES, asMessages.effectiveProtocol())
 
-        val backToResponses = ProviderConfigDraft.from(asMessages)
-            .withProtocol(ApiProtocol.OPENAI_RESPONSES)
-            .copy(baseUrl = "https://api.deepseek.com/v1")
-            .toProvider(asMessages)
-        assertTrue(backToResponses is OpenAiCompatibleProviderSetting)
-        assertEquals(ApiProtocol.OPENAI_RESPONSES, backToResponses.effectiveProtocol())
+        val customProxy = ProviderConfigDraft.from(builtIn)
+            .copy(baseUrl = "https://proxy.example.com/anthropic")
+            .withProtocol(ApiProtocol.OPENAI_CHAT_COMPLETIONS, builtIn.id)
+        assertEquals("https://proxy.example.com/anthropic", customProxy.baseUrl)
     }
 
     @Test

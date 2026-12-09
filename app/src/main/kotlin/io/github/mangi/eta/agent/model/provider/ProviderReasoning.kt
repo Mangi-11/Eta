@@ -106,7 +106,11 @@ internal object ProviderReasoning {
             AnthropicThinkingMode.ENABLED -> JSONObject().put("type", "enabled")
             AnthropicThinkingMode.ADAPTIVE -> JSONObject()
                 .put("type", "adaptive")
-                .put("display", "summarized")
+                .apply {
+                    if (compat.supportsThinkingDisplaySummarized) {
+                        put("display", "summarized")
+                    }
+                }
         }
         request.put("thinking", thinking)
         val outputConfig = request.optJSONObject("output_config") ?: JSONObject()

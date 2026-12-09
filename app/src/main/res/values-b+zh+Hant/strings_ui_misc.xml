@@ -74,9 +74,9 @@
   <string name="provider_i18n_add_custom">新增自訂供應商</string>
   <string name="provider_i18n_add_custom_summary">支援 Responses、Messages、Chat 與 Gemini 協定</string>
   <string name="provider_i18n_api_protocol">API 協定</string>
-  <string name="provider_i18n_protocol_responses_summary">主流協定 · /responses，適用於 OpenAI 及相容閘道</string>
-  <string name="provider_i18n_protocol_messages_summary">主流協定 · /v1/messages，適用於 Claude 及相容介面</string>
-  <string name="provider_i18n_protocol_chat_summary">相容協定 · /chat/completions，適用於經典或舊版介面</string>
+  <string name="provider_i18n_protocol_responses_summary">主流標準協定 · /responses，多廠商廣泛適配</string>
+  <string name="provider_i18n_protocol_messages_summary">主流標準協定 · /v1/messages，多廠商廣泛適配</string>
+  <string name="provider_i18n_protocol_chat_summary">傳統相容協定 · /chat/completions，用於經典或舊版介面</string>
   <string name="provider_i18n_protocol_gemini_summary">Google AI Studio 原生 · /interactions</string>
   <string name="provider_i18n_protocol_vertex_summary">Google Cloud Vertex AI · 對話僅支援 Gemini 4</string>
   <string name="provider_i18n_base_url_example">範例：%1$s</string>

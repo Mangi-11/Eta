@@ -91,7 +91,7 @@ internal val ProviderConfigDraftSaver = mapSaver(
             authMode = state["authMode"] as? String ?: ProviderAuthModes.API_KEY,
             systemPrompt = state.getValue("systemPrompt") as String,
             isEnabled = state.getValue("isEnabled") as Boolean,
-            protocol = ApiProtocol.fromWire(state["protocol"] as? String) ?: ApiProtocol.OPENAI_RESPONSES,
+            protocol = ApiProtocol.fromWire(state["protocol"] as? String) ?: ApiProtocol.ANTHROPIC_MESSAGES,
             hostedWebSearchEnabled = state.getValue("hostedWebSearchEnabled") as Boolean,
             anthropicVersion = state.getValue("anthropicVersion") as String,
             vertexProject = state["vertexProject"] as? String ?: "",
@@ -269,22 +269,15 @@ internal fun ProviderConfigDraft.toProvider(source: ProviderSetting): ProviderSe
     vertexLocation = vertexLocation,
 )
 
-internal fun ProviderConfigDraft.withProtocol(next: ApiProtocol): ProviderConfigDraft {
-    val trimmedUrl = baseUrl.trim().trimEnd('/')
-    val nextBaseUrl = when {
-        next == ApiProtocol.GEMINI_VERTEX_AI && trimmedUrl == GeminiProviderSetting.DEFAULT_BASE_URL ->
-            GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL
-        next == ApiProtocol.GEMINI_INTERACTIONS && trimmedUrl == GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL ->
-            GeminiProviderSetting.DEFAULT_BASE_URL
-        else -> baseUrl
-    }
-    return copy(
-        protocol = next,
-        baseUrl = nextBaseUrl,
-        hostedWebSearchEnabled = hostedWebSearchEnabled && next.supportsHostedWebSearch,
-        vertexLocation = vertexLocation.ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
-    )
-}
+internal fun ProviderConfigDraft.withProtocol(
+    next: ApiProtocol,
+    providerId: String? = null,
+): ProviderConfigDraft = copy(
+    protocol = next,
+    baseUrl = BuiltinProviders.switchBaseUrlForProtocol(providerId, baseUrl, next),
+    hostedWebSearchEnabled = hostedWebSearchEnabled && next.supportsHostedWebSearch,
+    vertexLocation = vertexLocation.ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
+)
 
 internal fun providerAccountAuthMode(provider: ProviderSetting): String? {
     if (ProviderAuthModes.isOAuth(provider.authMode)) return provider.authMode

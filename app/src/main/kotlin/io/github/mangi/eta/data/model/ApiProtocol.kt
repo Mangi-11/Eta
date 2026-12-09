@@ -11,6 +11,14 @@ internal enum class ApiProtocol(
     val shortLabel: String,
     val placeholderBaseUrl: String,
 ) {
+    ANTHROPIC_MESSAGES(
+        wireId = "anthropic_messages",
+        runtimeProviderType = ProviderTypes.ANTHROPIC,
+        displayName = "Anthropic Messages",
+        listLabel = "Anthropic Messages",
+        shortLabel = "Messages",
+        placeholderBaseUrl = "https://api.example.com/v1",
+    ),
     OPENAI_RESPONSES(
         wireId = "openai_responses",
         runtimeProviderType = ProviderTypes.OPENAI_COMPATIBLE,
@@ -18,14 +26,6 @@ internal enum class ApiProtocol(
         displayName = "OpenAI Responses",
         listLabel = "OpenAI Responses",
         shortLabel = "Responses",
-        placeholderBaseUrl = "https://api.example.com/v1",
-    ),
-    ANTHROPIC_MESSAGES(
-        wireId = "anthropic_messages",
-        runtimeProviderType = ProviderTypes.ANTHROPIC,
-        displayName = "Anthropic Messages",
-        listLabel = "Anthropic Messages",
-        shortLabel = "Messages",
         placeholderBaseUrl = "https://api.example.com/v1",
     ),
     OPENAI_CHAT_COMPLETIONS(
@@ -50,7 +50,7 @@ internal enum class ApiProtocol(
         wireId = "gemini_vertex_ai",
         runtimeProviderType = ProviderTypes.GEMINI,
         geminiEndpointMode = GeminiEndpointMode.VERTEX_AI,
-        displayName = "Vertex AI",
+        displayName = "Google Cloud Vertex AI",
         listLabel = "Vertex AI",
         shortLabel = "Vertex AI",
         placeholderBaseUrl = GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL,
@@ -74,8 +74,8 @@ internal enum class ApiProtocol(
     companion object {
         /** 跨厂商通用的三大协议，主流协议在前，经典 Chat 协议作为兼容项保留。 */
         val UNIVERSAL: List<ApiProtocol> = listOf(
-            OPENAI_RESPONSES,
             ANTHROPIC_MESSAGES,
+            OPENAI_RESPONSES,
             OPENAI_CHAT_COMPLETIONS,
         )
 

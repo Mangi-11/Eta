@@ -101,22 +101,17 @@ internal fun ModelProviderDetailScreen(
     }
     val draft = remember(newType) {
         when (newType) {
-            NewProviderType.Custom -> CustomProviderSetting(
+            NewProviderType.Custom,
+            NewProviderType.Anthropic -> AnthropicProviderSetting(
                 id = "",
                 name = "",
                 baseUrl = "",
-                endpointMode = OpenAiEndpointMode.RESPONSES,
             )
             NewProviderType.OpenAiCompatible -> CustomProviderSetting(
                 id = "",
                 name = "",
                 baseUrl = "",
                 endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
-            )
-            NewProviderType.Anthropic -> AnthropicProviderSetting(
-                id = "",
-                name = "",
-                baseUrl = "",
             )
             NewProviderType.Gemini -> GeminiProviderSetting(
                 id = "",

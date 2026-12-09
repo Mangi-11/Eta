@@ -22,6 +22,7 @@ internal object AnthropicMessagesStream {
         stream: InputStream?,
         runController: AgentRunController,
         origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.ANTHROPIC_MESSAGES),
+        requireThinkingSignature: Boolean = true,
         onEvent: (ProviderEvent) -> Unit,
     ): AgentMessage.Assistant {
         if (stream == null) {
@@ -64,7 +65,10 @@ internal object AnthropicMessagesStream {
         val toolCallBlocks = blocks.values
             .filter { it.type == "tool_use" && it.name.isNotBlank() }
             .sortedBy { it.index }
-        if (toolCallBlocks.isNotEmpty() && blocks.values.any { it.type == "thinking" && it.signature.isEmpty() }) {
+        if (requireThinkingSignature &&
+            toolCallBlocks.isNotEmpty() &&
+            blocks.values.any { it.type == "thinking" && it.signature.isEmpty() }
+        ) {
             throw AgentModelFailure.incompleteStream(
                 AppStrings.get(R.string.provider_err_anthropic_missing_signature, "Anthropic SSE 工具回合缺少思考签名"),
             )

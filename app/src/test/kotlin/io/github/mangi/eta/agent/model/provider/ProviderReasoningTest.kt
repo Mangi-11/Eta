@@ -202,7 +202,16 @@ class ProviderReasoningTest {
                 .copy(maxOutputTokens = 32_768),
         )
         assertEquals("adaptive", cappedRequest.getJSONObject("thinking").getString("type"))
+        assertFalse(cappedRequest.getJSONObject("thinking").has("display"))
         assertEquals(32_768, cappedRequest.getInt("max_tokens"))
+
+        val officialAnthropic = JSONObject().put("max_tokens", 4_096)
+        ProviderReasoning.applyAnthropicRequest(
+            officialAnthropic,
+            config(source = ProviderSourceTypes.ANTHROPIC, effort = ReasoningEffort.MEDIUM),
+        )
+        assertEquals("adaptive", officialAnthropic.getJSONObject("thinking").getString("type"))
+        assertEquals("summarized", officialAnthropic.getJSONObject("thinking").getString("display"))
 
         val deepSeekMaxRequest = JSONObject().put("max_tokens", 4_096)
         ProviderReasoning.applyAnthropicRequest(

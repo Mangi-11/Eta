@@ -19,6 +19,7 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import java.util.UUID
@@ -214,9 +215,10 @@ internal object RemoteModelFetcher {
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
+        baseUrlOverride: String? = null,
     ): List<Model> {
         val profile = ProviderConnectionProfile.forAuthMode(provider.authMode)
-        val baseUrl = profile?.baseUrl ?: provider.baseUrl
+        val baseUrl = baseUrlOverride ?: profile?.baseUrl ?: provider.baseUrl
         val request = Request.Builder()
             .url(profile?.modelsUrl ?: ProviderUrls.openAiModelsUrl(baseUrl))
             .headers(
@@ -244,11 +246,12 @@ internal object RemoteModelFetcher {
         }
     }
 
-    private fun fetchAnthropic(
+    internal fun fetchAnthropic(
         provider: AnthropicProviderSetting,
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
+        fallbackBaseUrlResolver: (AnthropicProviderSetting) -> String? = BuiltinProviders::openAiModelsFallbackBaseUrl,
     ): List<Model> {
         val request = Request.Builder()
             .url(ProviderUrls.anthropicModelsUrl(provider.baseUrl))
@@ -266,7 +269,21 @@ internal object RemoteModelFetcher {
             )
             .get()
             .build()
-        return OfficialModelCatalog.enrich(provider, executeJson(request, provider, controller, client, credentials).let(::parseAnthropicModels))
+        val body = try {
+            executeJson(request, provider, controller, client, credentials)
+        } catch (failure: AgentModelFailure) {
+            val fallbackBaseUrl = fallbackBaseUrlResolver(provider)?.takeIf { failure.code == "HTTP_404" }
+                ?: throw failure
+            // 仅在内置官方 Anthropic 路径明确返回 404 时，于同主机 OpenAI 兼容端点补拉模型目录。
+            return fetchOpenAiCompatible(
+                provider = provider,
+                controller = controller,
+                client = client,
+                credentials = credentials,
+                baseUrlOverride = fallbackBaseUrl,
+            )
+        }
+        return OfficialModelCatalog.enrich(provider, parseAnthropicModels(body))
     }
 
     private fun executeJson(

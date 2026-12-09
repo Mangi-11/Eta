@@ -373,7 +373,7 @@ internal object ImageGenSettingsRepository {
             }
         }
         val baseUrl = if (linked != null) {
-            linked.baseUrl.trim().ifEmpty { SiliconFlowImageConfig.DEFAULT_BASE_URL }
+            normalizeSiliconFlowEndpoint(linked.baseUrl, SiliconFlowImageConfig.DEFAULT_BASE_URL)
         } else {
             cfg.baseUrl.trim().ifEmpty { SiliconFlowImageConfig.DEFAULT_BASE_URL }
         }
@@ -430,17 +430,33 @@ internal object ImageGenSettingsRepository {
         return addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
     }
 
-    /** 将阿里百炼 OpenAI 兼容端点规范化为 DashScope 原生接口根域名，保留用户专属业务空间域名。 */
+    /** 将阿里百炼兼容端点规范化为 DashScope 原生接口根域名，保留用户专属业务空间域名。 */
     internal fun normalizeDashScopeEndpoint(raw: String, fallback: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) return fallback.trimEnd('/')
         val withoutCompat = trimmed
             .removeSuffix("/compatible-mode/v1")
             .removeSuffix("/compatible-mode")
+            .removeSuffix("/apps/anthropic/v1")
+            .removeSuffix("/apps/anthropic")
             .removeSuffix("/api/v1/services/aigc/multimodal-generation/generation")
             .removeSuffix("/api/v1")
             .trimEnd('/')
         return withoutCompat.ifEmpty { fallback.trimEnd('/') }
+    }
+
+    /** 硅基流动切换到 Anthropic Messages（无 `/v1`）后，生图复用仍需补齐官方 `/v1` 根路径。 */
+    internal fun normalizeSiliconFlowEndpoint(raw: String, fallback: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return fallback.trimEnd('/')
+        return if (
+            trimmed.equals("https://api.siliconflow.cn", ignoreCase = true) ||
+            trimmed.equals("https://api.siliconflow.com", ignoreCase = true)
+        ) {
+            "$trimmed/v1"
+        } else {
+            trimmed
+        }
     }
 
     @Synchronized

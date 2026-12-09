@@ -15,6 +15,8 @@ internal data class AnthropicProtocolCompat(
     val sourceType: String,
     val supportsCacheControl: Boolean,
     val thinkingMode: AnthropicThinkingMode,
+    val supportsThinkingDisplaySummarized: Boolean,
+    val requiresThinkingSignatureOnToolTurn: Boolean,
     val defaultMaxTokens: Int,
     val reasoningMinMaxTokens: Int,
     val largeReasoningMaxTokens: Int,
@@ -81,6 +83,7 @@ internal object ProtocolCompat {
         } else {
             ANTHROPIC_DEFAULT_MAX_TOKENS
         }
+        val isOfficialAnthropic = resolvedSource == ProviderSourceTypes.ANTHROPIC
         return AnthropicProtocolCompat(
             sourceType = resolvedSource,
             supportsCacheControl = resolvedSource != ProviderSourceTypes.DEEPSEEK,
@@ -92,6 +95,8 @@ internal object ProtocolCompat {
             } else {
                 AnthropicThinkingMode.ADAPTIVE
             },
+            supportsThinkingDisplaySummarized = isOfficialAnthropic,
+            requiresThinkingSignatureOnToolTurn = isOfficialAnthropic,
             defaultMaxTokens = ceiling?.let { rawDefaultMaxTokens.coerceAtMost(it) } ?: rawDefaultMaxTokens,
             reasoningMinMaxTokens = ANTHROPIC_ADAPTIVE_DEFAULT_MAX_TOKENS,
             largeReasoningMaxTokens = ANTHROPIC_LARGE_MAX_TOKENS,

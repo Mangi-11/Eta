@@ -98,7 +98,7 @@ internal fun ProviderConnectionFields(
             summary = protocolSummaryText(draft.protocol),
             onSelectedIndexChange = { index ->
                 protocolOptions.getOrNull(index)?.let { selected ->
-                    onDraftChange(draft.withProtocol(selected))
+                    onDraftChange(draft.withProtocol(selected, provider.id.takeIf { provider.isBuiltIn }))
                 }
             },
         )
