@@ -28,6 +28,13 @@ class CustomHeaderAndBodyTest {
         assertFalse(CustomHeaderFilter.redactForLog(listOf(CustomHeader("x-goog-api-key", "private-key")))
             .toString().contains("private-key"))
         assertFalse(CustomHeaderFilter.isForbidden("x-extra"))
+        assertFalse(CustomHeaderFilter.isForbidden("anthropic-version"))
+
+        val merged = okhttp3.Headers.Builder()
+            .add("anthropic-version", "2023-06-01")
+            .also { CustomHeaderFilter.mergeInto(it, listOf(CustomHeader("anthropic-version", "2026-10-21"))) }
+            .build()
+        assertEquals(listOf("2026-10-21"), merged.values("anthropic-version"))
     }
 
     @Test

@@ -56,7 +56,6 @@ internal fun ProviderConnectionFields(
     val apiKeyState = rememberDraftTextFieldState(draft.apiKey) { onDraftChange(draft.copy(apiKey = it)) }
     val vertexProjectState = rememberDraftTextFieldState(draft.vertexProject) { onDraftChange(draft.copy(vertexProject = it)) }
     val vertexLocationState = rememberDraftTextFieldState(draft.vertexLocation) { onDraftChange(draft.copy(vertexLocation = it)) }
-    val anthropicVersionState = rememberDraftTextFieldState(draft.anthropicVersion) { onDraftChange(draft.copy(anthropicVersion = it)) }
     var apiKeyVisible by remember(provider.id) { mutableStateOf(false) }
     val oauth = ProviderAuthModes.isOAuth(draft.authMode)
     val accountMode = providerAccountAuthMode(provider)
@@ -186,16 +185,6 @@ internal fun ProviderConnectionFields(
                     state = vertexLocationState,
                     lineLimits = TextFieldLineLimits.SingleLine,
                     label = "Location",
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (draft.protocol.isAnthropic) {
-                Spacer(modifier = Modifier.height(12.dp))
-                TextField(
-                    state = anthropicVersionState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    label = "anthropic-version",
                     enabled = enabled,
                     modifier = Modifier.fillMaxWidth(),
                 )
