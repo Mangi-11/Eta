@@ -114,6 +114,20 @@ internal object ProviderRepository {
         )
     }
 
+    suspend fun reorderProviders(ids: List<String>) {
+        if (ids.isEmpty()) return
+        mutationMutex.withLock {
+            val currentIds = allProviders().map(ProviderSetting::id)
+            val currentSet = currentIds.toSet()
+            val requested = ids.distinct().filter { it in currentSet }
+            val requestedSet = requested.toSet()
+            val reordered = requested + currentIds.filterNot { it in requestedSet }
+            if (reordered != currentIds) {
+                dao().updateProviderSortOrders(reordered)
+            }
+        }
+    }
+
     suspend fun deleteProvider(id: String) {
         val deleted = mutationMutex.withLock {
             val provider = providerById(id) ?: return@withLock false

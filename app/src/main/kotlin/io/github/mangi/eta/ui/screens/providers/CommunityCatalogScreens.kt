@@ -70,7 +70,9 @@ internal fun CommunityCatalogScreen(
             term.isEmpty() ||
                 provider.name.contains(term, ignoreCase = true) ||
                 provider.id.contains(term, ignoreCase = true) ||
-                provider.baseUrl.contains(term, ignoreCase = true)
+                provider.baseUrl.contains(term, ignoreCase = true) ||
+                provider.protocol.displayName.contains(term, ignoreCase = true) ||
+                provider.protocol.shortLabel.contains(term, ignoreCase = true)
         }
     }
 
@@ -170,7 +172,7 @@ internal fun CommunityCatalogScreen(
                     )
                     ArrowPreference(
                         title = provider.name,
-                        summary = "${provider.baseUrl}\n$modelsCountText",
+                        summary = "${provider.baseUrl}\n${provider.protocol.shortLabel} · $modelsCountText",
                         onClick = { onNavigate(AppRoute.CommunityCatalogProvider(provider.id)) },
                     )
                 }
@@ -261,6 +263,7 @@ internal fun CommunityCatalogProviderScreen(
         item(key = "provider") {
             ProviderSection(title = stringResource(R.string.catalog_i18n_provider_section)) {
                 BasicComponent(title = stringResource(R.string.catalog_i18n_field_name), summary = provider.name)
+                BasicComponent(title = stringResource(R.string.provider_i18n_api_protocol), summary = provider.protocol.displayName)
                 BasicComponent {
                     Text(
                         text = "Base URL",
@@ -363,6 +366,7 @@ internal fun CommunityCatalogProviderScreen(
                         title = model.displayName,
                         summary = buildString {
                             append(model.modelId)
+                            model.protocolOverride?.let { append(" · "); append(it.shortLabel) }
                             append(" · ")
                             append(contextLabel)
                             model.releaseDate?.let { append(" · "); append(it) }

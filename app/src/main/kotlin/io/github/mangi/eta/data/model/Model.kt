@@ -23,6 +23,8 @@ data class Model(
     val reasoningCapabilitiesOverride: ModelReasoningCapabilities? = null,
     val structuredOutput: Boolean? = null,
     val supportsTemperature: Boolean? = null,
+    val apiProtocolOverride: String? = null,
+    val baseUrlOverride: String? = null,
     val customHeaders: List<CustomHeader> = emptyList(),
     val customBody: List<CustomBody> = emptyList(),
     val source: ModelSource = ModelSource.MANUAL,
@@ -49,6 +51,12 @@ data class Model(
 
     val supportsReasoning: Boolean
         get() = effectiveReasoning == true
+
+    internal val effectiveApiProtocolOverride: ApiProtocol?
+        get() = ApiProtocol.normalizeOverride(apiProtocolOverride)
+
+    val normalizedBaseUrlOverride: String?
+        get() = baseUrlOverride?.trim()?.takeIf(String::isNotBlank)
 
     companion object {
         const val TEXT_MODALITY = "text"

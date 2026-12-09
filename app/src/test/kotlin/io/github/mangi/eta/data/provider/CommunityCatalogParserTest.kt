@@ -1,9 +1,11 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.data.model.ApiProtocol
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +92,67 @@ class CommunityCatalogParserTest {
         assertEquals(setOf("active", "beta"), provider.models.map { it.modelId }.toSet())
         assertTrue(provider.models.all { it.inputModalities.contains("text") })
         assertFalse(provider.models.any { it.modelId == "deprecated" })
+    }
+
+    @Test
+    fun mapsResponsesAnthropicAndSameHostModelProtocolOverrides() {
+        val gatewayModels = JSONObject()
+            .put("default-chat", chatModel())
+            .put(
+                "responses-model",
+                chatModel().put("provider", JSONObject().put("npm", "@ai-sdk/openai")),
+            )
+            .put(
+                "messages-model",
+                chatModel().put(
+                    "provider",
+                    JSONObject()
+                        .put("npm", "@ai-sdk/anthropic")
+                        .put("api", "https://gateway.example.com/anthropic/v1"),
+                ),
+            )
+            .put(
+                "cross-host-blocked",
+                chatModel().put(
+                    "provider",
+                    JSONObject()
+                        .put("npm", "@ai-sdk/anthropic")
+                        .put("api", "https://evil.example.net/anthropic/v1"),
+                ),
+            )
+            .put(
+                "unsupported-sdk",
+                chatModel().put("provider", JSONObject().put("npm", "@ai-sdk/bedrock")),
+            )
+        val raw = catalogJson(
+            "gateway" to compatibleProvider("https://gateway.example.com/v1", gatewayModels),
+            "resp" to JSONObject()
+                .put("name", "Resp")
+                .put("npm", "@ai-sdk/openai")
+                .put("api", "https://resp.example.com/v1")
+                .put("models", JSONObject().put("m1", chatModel())),
+            "msg" to JSONObject()
+                .put("name", "Msg")
+                .put("npm", "@ai-sdk/anthropic")
+                .put("api", "https://msg.example.com/anthropic/v1")
+                .put("models", JSONObject().put("m2", chatModel())),
+        )
+
+        val providers = CommunityCatalogParser.parse(raw, CommunityCatalogSource.SNAPSHOT)
+            .providers
+            .associateBy { it.id }
+
+        assertEquals(ApiProtocol.OPENAI_RESPONSES, providers.getValue("resp").protocol)
+        assertEquals(ApiProtocol.ANTHROPIC_MESSAGES, providers.getValue("msg").protocol)
+        val gateway = providers.getValue("gateway")
+        assertEquals(ApiProtocol.OPENAI_CHAT_COMPLETIONS, gateway.protocol)
+        val byId = gateway.models.associateBy { it.modelId }
+        assertEquals(setOf("default-chat", "responses-model", "messages-model"), byId.keys)
+        assertNull(byId.getValue("default-chat").protocolOverride)
+        assertEquals(ApiProtocol.OPENAI_RESPONSES, byId.getValue("responses-model").protocolOverride)
+        assertNull(byId.getValue("responses-model").baseUrlOverride)
+        assertEquals(ApiProtocol.ANTHROPIC_MESSAGES, byId.getValue("messages-model").protocolOverride)
+        assertEquals("https://gateway.example.com/anthropic/v1", byId.getValue("messages-model").baseUrlOverride)
     }
 
     private fun catalogJson(vararg providers: Pair<String, JSONObject>): String =

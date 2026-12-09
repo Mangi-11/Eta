@@ -1,10 +1,14 @@
 package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.BuildConfig
+import io.github.mangi.eta.data.model.ApiProtocol
+import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderAuthModes
+import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
+import io.github.mangi.eta.data.model.configuredProtocol
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -53,4 +57,40 @@ internal enum class ProviderConnectionProfile(
             else -> error("不支持的服务商认证方式")
         }
     }
+}
+
+internal fun ProviderSetting.effectiveProtocol(): ApiProtocol {
+    val profile = ProviderConnectionProfile.forAuthMode(authMode) ?: return configuredProtocol
+    return ApiProtocol.fromStorage(profile.providerType, openAiEndpointMode = profile.endpointMode)
+}
+
+internal fun ProviderSetting.supportsModelProtocolOverride(): Boolean =
+    ProviderConnectionProfile.forAuthMode(authMode) == null && !effectiveProtocol().isGemini
+
+internal fun ProviderSetting.effectiveProtocolFor(model: Model): ApiProtocol {
+    val base = effectiveProtocol()
+    if (!supportsModelProtocolOverride()) return base
+    return model.effectiveApiProtocolOverride ?: base
+}
+
+internal fun ProviderSetting.effectiveBaseUrlFor(model: Model): String {
+    ProviderConnectionProfile.forAuthMode(authMode)?.let { return it.baseUrl }
+    if (!supportsModelProtocolOverride()) return baseUrl.trim()
+    return model.normalizedBaseUrlOverride ?: baseUrl.trim()
+}
+
+internal fun ProviderSetting.hasModelProtocolOverrides(): Boolean {
+    if (!supportsModelProtocolOverride()) return false
+    val base = effectiveProtocol()
+    return models.any { model ->
+        val override = model.effectiveApiProtocolOverride
+        (override != null && override != base) ||
+            (model.normalizedBaseUrlOverride != null && model.normalizedBaseUrlOverride != baseUrl.trim())
+    }
+}
+
+internal fun ProviderSetting.allowedProtocols(isNew: Boolean): List<ApiProtocol> = when {
+    isNew || !isBuiltIn -> ApiProtocol.entries
+    id == BuiltinProviders.GEMINI_ID -> ApiProtocol.GEMINI
+    else -> ApiProtocol.UNIVERSAL
 }

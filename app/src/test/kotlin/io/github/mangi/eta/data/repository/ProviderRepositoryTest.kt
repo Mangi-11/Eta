@@ -470,6 +470,29 @@ class ProviderRepositoryTest {
             }
         }
     }
+
+    @Test
+    fun reorderProvidersPersistsOrderWithoutDeletingModels() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val initial = ProviderRepository.allProviders()
+        val targetOrder = listOf(
+            BuiltinProviders.HUNYUAN_ID,
+            BuiltinProviders.ZHIPU_ID,
+            BuiltinProviders.VOLCENGINE_ID,
+        ) + initial.map(ProviderSetting::id).filterNot {
+            it in setOf(BuiltinProviders.HUNYUAN_ID, BuiltinProviders.ZHIPU_ID, BuiltinProviders.VOLCENGINE_ID)
+        }
+        val expectedModelCounts = initial.associate { it.id to it.models.size }
+
+        ProviderRepository.reorderProviders(targetOrder)
+
+        val reordered = ProviderRepository.allProviders()
+        assertEquals(targetOrder, reordered.map(ProviderSetting::id))
+        assertEquals(expectedModelCounts, reordered.associate { it.id to it.models.size })
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.VOLCENGINE_ID) > 0)
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.ZHIPU_ID) > 0)
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.HUNYUAN_ID) > 0)
+    }
 }
 
 private fun ProviderSetting.copyForTest(

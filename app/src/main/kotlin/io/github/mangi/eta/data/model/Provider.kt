@@ -180,12 +180,7 @@ internal val ProviderSetting.runtimeProviderType: String
     }
 
 internal val ProviderSetting.typeLabel: String
-    get() = when (this) {
-        is AnthropicProviderSetting -> "Anthropic Messages"
-        is GeminiProviderSetting -> if (isVertexAi) "Vertex AI" else "Gemini Interactions"
-        is OpenAiCompatibleProviderSetting -> "OpenAI-compatible"
-        is CustomProviderSetting -> "Custom OpenAI-compatible"
-    }
+    get() = configuredProtocol.listLabel
 
 internal val ProviderSetting.displayApiKeySummary: String
     get() = when {

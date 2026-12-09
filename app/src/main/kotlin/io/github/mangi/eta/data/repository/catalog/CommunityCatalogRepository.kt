@@ -5,6 +5,8 @@ import android.util.AtomicFile
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelSource
@@ -148,28 +150,41 @@ internal object CommunityCatalogRepository {
                 "选中的模型已不在目录中，请重新选择",
             )
         }
-        return CustomProviderSetting(
-            id = UUID.randomUUID().toString(),
-            name = selection.name,
-            baseUrl = selection.baseUrl,
-            isEnabled = false,
-            models = models.mapIndexed { index, model ->
-                Model(
-                    id = UUID.randomUUID().toString(),
-                    modelId = model.modelId,
-                    displayName = model.displayName,
-                    isBuiltIn = false,
-                    sortOrder = index,
-                    source = ModelSource.CATALOG,
-                    contextWindow = model.contextWindow,
-                    inputModalities = model.inputModalities,
-                    toolCall = true,
-                    reasoning = model.reasoning,
-                    structuredOutput = model.structuredOutput,
-                    supportsTemperature = model.supportsTemperature,
-                )
-            },
-        )
+        val importedModels = models.mapIndexed { index, model ->
+            Model(
+                id = UUID.randomUUID().toString(),
+                modelId = model.modelId,
+                displayName = model.displayName,
+                isBuiltIn = false,
+                sortOrder = index,
+                source = ModelSource.CATALOG,
+                contextWindow = model.contextWindow,
+                inputModalities = model.inputModalities,
+                toolCall = true,
+                reasoning = model.reasoning,
+                structuredOutput = model.structuredOutput,
+                supportsTemperature = model.supportsTemperature,
+                apiProtocolOverride = model.protocolOverride?.wireId,
+                baseUrlOverride = model.baseUrlOverride,
+            )
+        }
+        return when (selection.protocol) {
+            ApiProtocol.ANTHROPIC_MESSAGES -> AnthropicProviderSetting(
+                id = UUID.randomUUID().toString(),
+                name = selection.name,
+                baseUrl = selection.baseUrl,
+                isEnabled = false,
+                models = importedModels,
+            )
+            else -> CustomProviderSetting(
+                id = UUID.randomUUID().toString(),
+                name = selection.name,
+                baseUrl = selection.baseUrl,
+                endpointMode = selection.protocol.openAiEndpointMode,
+                isEnabled = false,
+                models = importedModels,
+            )
+        }
     }
 
     private fun cacheFile(context: Context): File =

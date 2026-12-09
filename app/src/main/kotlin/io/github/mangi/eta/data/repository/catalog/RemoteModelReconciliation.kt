@@ -53,6 +53,8 @@ internal fun reconcileRemoteModels(
                         contextWindowOverride = configuredWindow ?: remote.contextWindow,
                         reasoningOverride = stored.reasoningOverride,
                         reasoningCapabilitiesOverride = stored.reasoningCapabilitiesOverride,
+                        apiProtocolOverride = stored.apiProtocolOverride,
+                        baseUrlOverride = stored.baseUrlOverride,
                         source = if (stored.source == ModelSource.MANUAL) ModelSource.MANUAL else ModelSource.REMOTE,
                         createdAt = stored.createdAt,
                     ))

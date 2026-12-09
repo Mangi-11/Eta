@@ -58,6 +58,28 @@ internal object ProviderSourceRegistry {
         return ProviderSourceTypes.CUSTOM
     }
 
+    /** 仅依据账号绑定、内置身份与域名识别品牌来源，不按协议类型把第三方兼容网关伪装为原厂。 */
+    fun resolveExplicitBrand(provider: ProviderSetting): String? {
+        ProviderConnectionProfile.forAuthMode(provider.authMode)?.let { return it.sourceType }
+        sourceTypeFromProviderId(provider.id)?.let { return it }
+        sourceTypeFromBaseUrl(provider.baseUrl)?.let { return it }
+        if (isOfficialGeminiHost(provider.baseUrl)) {
+            return ProviderSourceTypes.GEMINI
+        }
+        if (provider.isBuiltIn) {
+            return normalize(provider.sourceType).takeIf { it != ProviderSourceTypes.CUSTOM }
+        }
+        return null
+    }
+
+    private fun isOfficialGeminiHost(baseUrl: String?): Boolean {
+        val host = baseUrl?.trim()?.toHttpUrlOrNull()?.host ?: return false
+        return host == "generativelanguage.googleapis.com" ||
+            host == "aiplatform.googleapis.com" ||
+            host.endsWith("-aiplatform.googleapis.com") ||
+            host in setOf("aiplatform.us.rep.googleapis.com", "aiplatform.eu.rep.googleapis.com")
+    }
+
     private fun sourceTypeFromProviderId(providerId: String?): String? =
         when (providerId) {
             BuiltinProviders.OPENAI_ID -> ProviderSourceTypes.OPENAI

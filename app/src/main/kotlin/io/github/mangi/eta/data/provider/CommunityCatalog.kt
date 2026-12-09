@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.data.model.ApiProtocol
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
@@ -20,6 +21,7 @@ internal data class CommunityCatalogProvider(
     val name: String,
     val baseUrl: String,
     val models: List<CommunityCatalogModel>,
+    val protocol: ApiProtocol = ApiProtocol.OPENAI_CHAT_COMPLETIONS,
 )
 
 internal data class CommunityCatalogModel(
@@ -31,11 +33,17 @@ internal data class CommunityCatalogModel(
     val reasoning: Boolean,
     val structuredOutput: Boolean?,
     val supportsTemperature: Boolean?,
+    val protocolOverride: ApiProtocol? = null,
+    val baseUrlOverride: String? = null,
 )
 
 /** 社区目录仅负责候选项；Eta 的请求协议与认证地址由本地过滤规则决定。 */
 internal object CommunityCatalogParser {
-    private const val COMPATIBLE_NPM = "@ai-sdk/openai-compatible"
+    private val supportedNpms = mapOf(
+        "@ai-sdk/openai" to ApiProtocol.OPENAI_RESPONSES,
+        "@ai-sdk/anthropic" to ApiProtocol.ANTHROPIC_MESSAGES,
+        "@ai-sdk/openai-compatible" to ApiProtocol.OPENAI_CHAT_COMPLETIONS,
+    )
     private val providerIdPattern = Regex("[a-z0-9][a-z0-9_-]{0,79}")
     private val releaseDatePattern = Regex("\\d{4}-\\d{2}(-\\d{2})?")
     private val knownChatEndpoints = mapOf(
@@ -59,17 +67,29 @@ internal object CommunityCatalogParser {
 
     private fun parseProvider(id: String, source: JSONObject): CommunityCatalogProvider? {
         if (!providerIdPattern.matches(id)) return null
-        val rawBaseUrl = knownChatEndpoints[id] ?: source.optString("api")
-            .takeIf { source.optString("npm") == COMPATIBLE_NPM }
-            ?: return null
+        val pinnedEndpoint = knownChatEndpoints[id]
+        val protocol = if (pinnedEndpoint != null) {
+            ApiProtocol.OPENAI_CHAT_COMPLETIONS
+        } else {
+            supportedNpms[source.optString("npm").trim()] ?: return null
+        }
+        val rawBaseUrl = pinnedEndpoint ?: source.optString("api")
         val baseUrl = rawBaseUrl.safeChatBaseUrl() ?: return null
+        val providerHost = baseUrl.toHttpUrlOrNull()?.host ?: return null
         val models = source.optJSONObject("models") ?: return null
         val candidates = buildList {
             val ids = models.keys()
             while (ids.hasNext()) {
                 val modelId = ids.next()
                 val model = models.optJSONObject(modelId) ?: continue
-                parseModel(modelId, model)?.let(::add)
+                parseModel(
+                    modelId = modelId,
+                    source = model,
+                    providerProtocol = protocol,
+                    providerHost = providerHost,
+                    providerBaseUrl = baseUrl,
+                    allowModelBaseUrlOverride = pinnedEndpoint == null,
+                )?.let(::add)
             }
         }.sortedWith(
             compareByDescending<CommunityCatalogModel> { it.releaseDate.orEmpty() }
@@ -81,12 +101,40 @@ internal object CommunityCatalogParser {
             name = source.optString("name").trim().takeIf(String::isNotBlank)?.take(120) ?: id,
             baseUrl = baseUrl,
             models = candidates,
+            protocol = protocol,
         )
     }
 
-    private fun parseModel(modelId: String, source: JSONObject): CommunityCatalogModel? {
+    private fun parseModel(
+        modelId: String,
+        source: JSONObject,
+        providerProtocol: ApiProtocol,
+        providerHost: String,
+        providerBaseUrl: String,
+        allowModelBaseUrlOverride: Boolean,
+    ): CommunityCatalogModel? {
         if (modelId.isBlank() || modelId.length > 200 || modelId.any(Char::isISOControl)) return null
-        if (source.has("provider")) return null
+        var protocolOverride: ApiProtocol? = null
+        var baseUrlOverride: String? = null
+        if (source.has("provider")) {
+            val override = source.optJSONObject("provider") ?: return null
+            val rawNpm = override.optString("npm").trim()
+            val resolvedProtocol = if (rawNpm.isEmpty()) {
+                providerProtocol
+            } else {
+                supportedNpms[rawNpm] ?: return null
+            }
+            val rawApi = override.optString("api").trim()
+            if (rawApi.isNotEmpty()) {
+                if (!allowModelBaseUrlOverride) return null
+                val safeApi = rawApi.safeChatBaseUrl() ?: return null
+                // 仅允许同主机子路径覆写，防止社区目录里的单模型条目把 API Key 导向其他域名。
+                val overrideHost = safeApi.toHttpUrlOrNull()?.host ?: return null
+                if (!overrideHost.equals(providerHost, ignoreCase = true)) return null
+                baseUrlOverride = safeApi.takeUnless { it == providerBaseUrl }
+            }
+            protocolOverride = resolvedProtocol.takeUnless { it == providerProtocol }
+        }
         if (source.optString("status").lowercase() in setOf("alpha", "deprecated", "retired", "removed")) {
             return null
         }
@@ -106,6 +154,8 @@ internal object CommunityCatalogParser {
             reasoning = source.optBoolean("reasoning"),
             structuredOutput = source.opt("structured_output") as? Boolean,
             supportsTemperature = source.opt("temperature") as? Boolean,
+            protocolOverride = protocolOverride,
+            baseUrlOverride = baseUrlOverride,
         )
     }
 

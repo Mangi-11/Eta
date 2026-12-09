@@ -4,19 +4,20 @@ import androidx.compose.runtime.saveable.mapSaver
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.CustomHeaderFilter
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
-import io.github.mangi.eta.data.model.GeminiEndpointMode
-import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.CustomProviderSetting
+import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
-import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.configuredProtocol
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.data.provider.effectiveProtocol
 import java.util.UUID
 
 internal data class ProviderHeaderDraft(
@@ -30,7 +31,7 @@ internal data class ProviderConfigDraft(
     val apiKey: String,
     val systemPrompt: String,
     val isEnabled: Boolean,
-    val endpointMode: String,
+    val protocol: ApiProtocol,
     val hostedWebSearchEnabled: Boolean,
     val anthropicVersion: String,
     val headers: List<ProviderHeaderDraft> = emptyList(),
@@ -49,12 +50,7 @@ internal data class ProviderConfigDraft(
                 authMode = provider.authMode,
                 systemPrompt = provider.systemPrompt.orEmpty(),
                 isEnabled = provider.isEnabled,
-                endpointMode = profile?.endpointMode ?: when (provider) {
-                    is OpenAiCompatibleProviderSetting -> provider.endpointMode
-                    is CustomProviderSetting -> provider.endpointMode
-                    is GeminiProviderSetting -> GeminiEndpointMode.normalize(provider.endpointMode)
-                    is AnthropicProviderSetting -> ""
-                },
+                protocol = provider.effectiveProtocol(),
                 hostedWebSearchEnabled = provider.hostedWebSearchEnabled,
                 anthropicVersion = (provider as? AnthropicProviderSetting)?.anthropicVersion
                     ?: AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
@@ -77,7 +73,7 @@ internal val ProviderConfigDraftSaver = mapSaver(
             "authMode" to draft.authMode,
             "systemPrompt" to draft.systemPrompt,
             "isEnabled" to draft.isEnabled,
-            "endpointMode" to draft.endpointMode,
+            "protocol" to draft.protocol.wireId,
             "hostedWebSearchEnabled" to draft.hostedWebSearchEnabled,
             "anthropicVersion" to draft.anthropicVersion,
             "vertexProject" to draft.vertexProject,
@@ -95,7 +91,7 @@ internal val ProviderConfigDraftSaver = mapSaver(
             authMode = state["authMode"] as? String ?: ProviderAuthModes.API_KEY,
             systemPrompt = state.getValue("systemPrompt") as String,
             isEnabled = state.getValue("isEnabled") as Boolean,
-            endpointMode = state.getValue("endpointMode") as String,
+            protocol = ApiProtocol.fromWire(state["protocol"] as? String) ?: ApiProtocol.OPENAI_RESPONSES,
             hostedWebSearchEnabled = state.getValue("hostedWebSearchEnabled") as Boolean,
             anthropicVersion = state.getValue("anthropicVersion") as String,
             vertexProject = state["vertexProject"] as? String ?: "",
@@ -113,7 +109,7 @@ internal fun buildUpdatedProvider(
     apiKey: String,
     systemPrompt: String,
     isEnabled: Boolean,
-    endpointMode: String,
+    protocol: ApiProtocol,
     hostedWebSearchEnabled: Boolean,
     anthropicVersion: String,
     customHeaders: List<CustomHeader>,
@@ -121,52 +117,139 @@ internal fun buildUpdatedProvider(
     vertexProject: String = "",
     vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
 ): ProviderSetting {
+    val trimmedName = name.trim()
+    val trimmedUrl = baseUrl.trim()
+    val trimmedKey = apiKey.trim()
+    val trimmedHeaders = customHeaders.map { it.copy(name = it.name.trim()) }
     val prompt = systemPrompt.trim().takeIf { it.isNotBlank() }
+    val keepOpenAiStorage = source.isBuiltIn || source is OpenAiCompatibleProviderSetting
     val profile = ProviderConnectionProfile.forAuthMode(authMode)
-    return when (source) {
-        is OpenAiCompatibleProviderSetting -> source.copy(
-            customHeaders = customHeaders.map { it.copy(name = it.name.trim()) },
-            name = name.trim(),
-            baseUrl = profile?.baseUrl ?: baseUrl.trim(),
-            apiKey = apiKey.trim(),
+    if (profile != null) {
+        return if (keepOpenAiStorage) {
+            OpenAiCompatibleProviderSetting(
+                id = source.id,
+                name = trimmedName,
+                baseUrl = profile.baseUrl,
+                sourceType = profile.sourceType,
+                apiKey = trimmedKey,
+                isEnabled = isEnabled,
+                isBuiltIn = source.isBuiltIn,
+                sortOrder = source.sortOrder,
+                systemPrompt = prompt,
+                models = source.models,
+                customHeaders = trimmedHeaders,
+                customBody = source.customBody,
+                createdAt = source.createdAt,
+                endpointMode = profile.endpointMode,
+                hostedWebSearchEnabled = hostedWebSearchEnabled,
+                authMode = authMode,
+            )
+        } else {
+            CustomProviderSetting(
+                id = source.id,
+                name = trimmedName,
+                baseUrl = profile.baseUrl,
+                sourceType = profile.sourceType,
+                apiKey = trimmedKey,
+                isEnabled = isEnabled,
+                isBuiltIn = source.isBuiltIn,
+                sortOrder = source.sortOrder,
+                systemPrompt = prompt,
+                models = source.models,
+                customHeaders = trimmedHeaders,
+                customBody = source.customBody,
+                createdAt = source.createdAt,
+                endpointMode = profile.endpointMode,
+                hostedWebSearchEnabled = hostedWebSearchEnabled,
+                authMode = authMode,
+            )
+        }
+    }
+
+    val effectiveSourceType = if (source.isBuiltIn) {
+        source.sourceType
+    } else {
+        ProviderSourceTypes.CUSTOM
+    }
+    val effectiveWebSearch = hostedWebSearchEnabled && protocol.supportsHostedWebSearch
+    return when (protocol) {
+        ApiProtocol.ANTHROPIC_MESSAGES -> AnthropicProviderSetting(
+            id = source.id,
+            name = trimmedName,
+            baseUrl = trimmedUrl,
+            sourceType = effectiveSourceType,
+            apiKey = trimmedKey,
+            isEnabled = isEnabled,
+            isBuiltIn = source.isBuiltIn,
+            sortOrder = source.sortOrder,
+            systemPrompt = prompt,
+            models = source.models,
+            customHeaders = trimmedHeaders,
+            customBody = source.customBody,
+            createdAt = source.createdAt,
+            anthropicVersion = anthropicVersion.trim().ifBlank { AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
             authMode = authMode,
-            systemPrompt = prompt,
-            isEnabled = isEnabled,
-            endpointMode = profile?.endpointMode ?: endpointMode,
-            hostedWebSearchEnabled = hostedWebSearchEnabled,
         )
-        is CustomProviderSetting -> source.copy(
-            customHeaders = customHeaders.map { it.copy(name = it.name.trim()) },
-            name = name.trim(),
-            baseUrl = profile?.baseUrl ?: baseUrl.trim(),
-            apiKey = apiKey.trim(),
-            authMode = authMode,
-            systemPrompt = prompt,
+        ApiProtocol.GEMINI_INTERACTIONS,
+        ApiProtocol.GEMINI_VERTEX_AI -> GeminiProviderSetting(
+            id = source.id,
+            name = trimmedName,
+            baseUrl = trimmedUrl,
+            sourceType = effectiveSourceType,
+            apiKey = trimmedKey,
             isEnabled = isEnabled,
-            endpointMode = profile?.endpointMode ?: endpointMode,
-            hostedWebSearchEnabled = hostedWebSearchEnabled,
-        )
-        is GeminiProviderSetting -> source.copy(
-            customHeaders = customHeaders.map { it.copy(name = it.name.trim()) },
-            name = name.trim(),
-            baseUrl = baseUrl.trim(),
-            apiKey = apiKey.trim(),
+            isBuiltIn = source.isBuiltIn,
+            sortOrder = source.sortOrder,
             systemPrompt = prompt,
-            isEnabled = isEnabled,
-            hostedWebSearchEnabled = hostedWebSearchEnabled,
-            endpointMode = GeminiEndpointMode.normalize(endpointMode),
+            models = source.models,
+            customHeaders = trimmedHeaders,
+            customBody = source.customBody,
+            createdAt = source.createdAt,
+            hostedWebSearchEnabled = effectiveWebSearch,
+            endpointMode = protocol.geminiEndpointMode,
             vertexProject = vertexProject.trim(),
             vertexLocation = vertexLocation.trim().ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
         )
-        is AnthropicProviderSetting -> source.copy(
-            customHeaders = customHeaders.map { it.copy(name = it.name.trim()) },
-            name = name.trim(),
-            baseUrl = baseUrl.trim(),
-            apiKey = apiKey.trim(),
-            systemPrompt = prompt,
-            isEnabled = isEnabled,
-            anthropicVersion = anthropicVersion.trim().ifBlank { AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
-        )
+        ApiProtocol.OPENAI_RESPONSES,
+        ApiProtocol.OPENAI_CHAT_COMPLETIONS -> if (keepOpenAiStorage) {
+            OpenAiCompatibleProviderSetting(
+                id = source.id,
+                name = trimmedName,
+                baseUrl = trimmedUrl,
+                sourceType = effectiveSourceType,
+                apiKey = trimmedKey,
+                isEnabled = isEnabled,
+                isBuiltIn = source.isBuiltIn,
+                sortOrder = source.sortOrder,
+                systemPrompt = prompt,
+                models = source.models,
+                customHeaders = trimmedHeaders,
+                customBody = source.customBody,
+                createdAt = source.createdAt,
+                endpointMode = protocol.openAiEndpointMode,
+                hostedWebSearchEnabled = effectiveWebSearch,
+                authMode = authMode,
+            )
+        } else {
+            CustomProviderSetting(
+                id = source.id,
+                name = trimmedName,
+                baseUrl = trimmedUrl,
+                sourceType = effectiveSourceType,
+                apiKey = trimmedKey,
+                isEnabled = isEnabled,
+                isBuiltIn = source.isBuiltIn,
+                sortOrder = source.sortOrder,
+                systemPrompt = prompt,
+                models = source.models,
+                customHeaders = trimmedHeaders,
+                customBody = source.customBody,
+                createdAt = source.createdAt,
+                endpointMode = protocol.openAiEndpointMode,
+                hostedWebSearchEnabled = effectiveWebSearch,
+                authMode = authMode,
+            )
+        }
     }
 }
 
@@ -177,7 +260,7 @@ internal fun ProviderConfigDraft.toProvider(source: ProviderSetting): ProviderSe
     apiKey = apiKey,
     systemPrompt = systemPrompt,
     isEnabled = isEnabled,
-    endpointMode = endpointMode,
+    protocol = protocol,
     hostedWebSearchEnabled = hostedWebSearchEnabled,
     anthropicVersion = anthropicVersion,
     customHeaders = headers.map { it.header },
@@ -186,33 +269,33 @@ internal fun ProviderConfigDraft.toProvider(source: ProviderSetting): ProviderSe
     vertexLocation = vertexLocation,
 )
 
-internal fun ProviderConfigDraft.withGeminiEndpointMode(mode: String): ProviderConfigDraft {
-    val normalized = GeminiEndpointMode.normalize(mode)
+internal fun ProviderConfigDraft.withProtocol(next: ApiProtocol): ProviderConfigDraft {
     val trimmedUrl = baseUrl.trim().trimEnd('/')
-    val knownDefaults = setOf(
-        "",
-        GeminiProviderSetting.DEFAULT_BASE_URL,
-        GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL,
-    )
-    val nextBaseUrl = if (trimmedUrl in knownDefaults) {
-        if (normalized == GeminiEndpointMode.VERTEX_AI) {
+    val nextBaseUrl = when {
+        next == ApiProtocol.GEMINI_VERTEX_AI && trimmedUrl == GeminiProviderSetting.DEFAULT_BASE_URL ->
             GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL
-        } else {
+        next == ApiProtocol.GEMINI_INTERACTIONS && trimmedUrl == GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL ->
             GeminiProviderSetting.DEFAULT_BASE_URL
-        }
-    } else {
-        baseUrl
+        else -> baseUrl
     }
     return copy(
-        endpointMode = normalized,
+        protocol = next,
         baseUrl = nextBaseUrl,
+        hostedWebSearchEnabled = hostedWebSearchEnabled && next.supportsHostedWebSearch,
         vertexLocation = vertexLocation.ifBlank { GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
     )
 }
 
 internal fun providerAccountAuthMode(provider: ProviderSetting): String? {
-    if (provider is AnthropicProviderSetting || provider is GeminiProviderSetting) return null
     if (ProviderAuthModes.isOAuth(provider.authMode)) return provider.authMode
+    if (provider.isBuiltIn) {
+        return when (provider.id) {
+            BuiltinProviders.OPENAI_ID -> ProviderAuthModes.OPENAI_CHATGPT
+            BuiltinProviders.XAI_ID -> ProviderAuthModes.XAI_GROK
+            else -> null
+        }
+    }
+    if (provider.configuredProtocol.isAnthropic || provider.configuredProtocol.isGemini) return null
     return when (ProviderSourceRegistry.resolve(provider)) {
         ProviderSourceTypes.OPENAI -> ProviderAuthModes.OPENAI_CHATGPT
         ProviderSourceTypes.XAI -> ProviderAuthModes.XAI_GROK
@@ -222,17 +305,20 @@ internal fun providerAccountAuthMode(provider: ProviderSetting): String? {
 
 internal fun ProviderConfigDraft.withAuthMode(mode: String, provider: ProviderSetting): ProviderConfigDraft {
     val profile = ProviderConnectionProfile.forAuthMode(mode)
-    if (profile != null) return copy(
-        authMode = mode,
-        baseUrl = profile.baseUrl,
-        endpointMode = profile.endpointMode,
-        hostedWebSearchEnabled = hostedWebSearchEnabled && profile.endpointMode == OpenAiEndpointMode.RESPONSES,
-    )
+    if (profile != null) {
+        val boundProtocol = ApiProtocol.fromStorage(profile.providerType, openAiEndpointMode = profile.endpointMode)
+        return copy(
+            authMode = mode,
+            baseUrl = profile.baseUrl,
+            protocol = boundProtocol,
+            hostedWebSearchEnabled = hostedWebSearchEnabled && boundProtocol.supportsHostedWebSearch,
+        )
+    }
     val original = ProviderConfigDraft.from(provider)
     if (provider.authMode == ProviderAuthModes.API_KEY) return copy(
         authMode = mode,
         baseUrl = original.baseUrl,
-        endpointMode = original.endpointMode,
+        protocol = original.protocol,
     )
     val apiProvider = checkNotNull(BuiltinProviders.providerById(
         if (authMode == ProviderAuthModes.XAI_GROK) BuiltinProviders.XAI_ID else BuiltinProviders.OPENAI_ID,
@@ -240,17 +326,16 @@ internal fun ProviderConfigDraft.withAuthMode(mode: String, provider: ProviderSe
     return copy(
         authMode = mode,
         baseUrl = apiProvider.baseUrl,
-        endpointMode = ProviderConfigDraft.from(apiProvider).endpointMode,
+        protocol = apiProvider.effectiveProtocol(),
     )
 }
 
 internal fun validateProviderDraft(context: android.content.Context, draft: ProviderConfigDraft): String? {
     if (draft.name.isBlank()) return context.getString(R.string.page_name_cannot_be_empty_ca8984)
-    val uri = runCatching { java.net.URI(draft.baseUrl.trim()) }.getOrNull()
-    if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+    if (!ProviderAuthModes.isOAuth(draft.authMode) && !ProviderUrls.isValidHttpBaseUrl(draft.baseUrl)) {
         return context.getString(R.string.page_base_url_must_be_a_valid_http_s_address_0e7d58)
     }
-    if (draft.endpointMode == GeminiEndpointMode.VERTEX_AI) {
+    if (!ProviderAuthModes.isOAuth(draft.authMode) && draft.protocol.isVertexAi) {
         try {
             ProviderUrls.validateVertexChatEndpoint(draft.baseUrl, draft.vertexProject, draft.vertexLocation)
         } catch (failure: IllegalArgumentException) {

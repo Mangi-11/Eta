@@ -1,8 +1,10 @@
 package io.github.mangi.eta.data.repository.backup
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.ConversationStateEntity
+import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.ProviderAuthModes
 
 /** 校验只保留标识与角色关联所需的消息类型，正文和检查点逐条读取后释放。 */
@@ -180,6 +182,18 @@ internal object EtaBackupValidation {
                     AppStrings.get(
                         R.string.backup_err_model_provider_mismatch,
                         "备份中的模型与提供商不匹配",
+                    ),
+                )
+            }
+            if (provider.models.any { model ->
+                    (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
+                        (model.baseUrlOverride != null && (model.baseUrlOverride.isBlank() || !ProviderUrls.isValidHttpBaseUrl(model.baseUrlOverride)))
+                }
+            ) {
+                throw EtaBackupException(
+                    AppStrings.get(
+                        R.string.backup_err_invalid_records_or_characters,
+                        "备份中的记录或角色数据无效",
                     ),
                 )
             }

@@ -18,15 +18,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.ProviderSetting
+import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.ui.components.providerBrandLogoRes as sharedProviderBrandLogoRes
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.Router
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -87,22 +86,23 @@ internal fun providerBrandLogoRes(provider: ProviderSetting): Int? =
 internal fun providerBrandLogoRes(sourceType: String): Int? =
     sharedProviderBrandLogoRes(sourceType)
 
-/** 已知厂商使用品牌图标，未知来源继续按协议类型使用通用图标。 */
+/** 列表展示只对已识别的官方/内置来源显示品牌图标，避免第三方兼容网关套用协议原厂 Logo。 */
+@DrawableRes
+internal fun providerDisplayBrandLogoRes(provider: ProviderSetting): Int? =
+    ProviderSourceRegistry.resolveExplicitBrand(provider)?.let(::sharedProviderBrandLogoRes)
+
+/** 已知厂商使用品牌图标，未知来源统一使用中性网关图标。 */
 @Composable
 internal fun ProviderIcon(
     provider: ProviderSetting,
     modifier: Modifier = Modifier,
 ) {
-    val logo = providerBrandLogoRes(provider)
+    val logo = providerDisplayBrandLogoRes(provider)
     if (logo != null) {
         ProviderBrandImage(logo = logo, modifier = modifier)
         return
     }
 
-    val icon = when (provider) {
-        is CustomProviderSetting -> MiuixIcons.Symbol.Router
-        else -> MiuixIcons.Symbol.GlobalVpn
-    }
     Box(
         modifier = modifier
             .padding(end = 8.dp)
@@ -110,7 +110,7 @@ internal fun ProviderIcon(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = rememberSymbolPainter(icon),
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
             contentDescription = null,
             modifier = Modifier.size(22.dp),
             tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

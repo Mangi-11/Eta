@@ -2,7 +2,10 @@ package io.github.mangi.eta.ui.screens.providers
 
 import androidx.compose.runtime.saveable.SaverScope
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.CustomProviderSetting
+import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
@@ -10,8 +13,10 @@ import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.effectiveProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderComponentsTest {
@@ -24,7 +29,7 @@ class ProviderComponentsTest {
             apiKey = "temporary-key",
             systemPrompt = "临时提示词",
             isEnabled = false,
-            endpointMode = "responses",
+            protocol = ApiProtocol.OPENAI_RESPONSES,
             hostedWebSearchEnabled = true,
             anthropicVersion = "2023-06-01",
             authMode = ProviderAuthModes.OPENAI_CHATGPT,
@@ -43,14 +48,15 @@ class ProviderComponentsTest {
         val draft = ProviderConfigDraft.from(provider).copy(
             authMode = ProviderAuthModes.OPENAI_CHATGPT,
             baseUrl = "https://untrusted.example/v1",
-            endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
+            protocol = ApiProtocol.OPENAI_CHAT_COMPLETIONS,
         )
 
         val updated = draft.toProvider(provider)
 
         assertEquals(ProviderConnectionProfile.OPENAI_CODEX.baseUrl, updated.baseUrl)
         assertEquals(ProviderAuthModes.OPENAI_CHATGPT, updated.authMode)
-        assertEquals(OpenAiEndpointMode.RESPONSES, ProviderConfigDraft.from(updated).endpointMode)
+        assertEquals(ApiProtocol.OPENAI_RESPONSES, ProviderConfigDraft.from(updated).protocol)
+        assertEquals("OpenAI Responses", updated.effectiveProtocol().listLabel)
     }
 
     @Test
@@ -73,7 +79,7 @@ class ProviderComponentsTest {
                 val draft = ProviderConfigDraft.from(provider)
 
                 assertEquals(profile.baseUrl, draft.baseUrl)
-                assertEquals(OpenAiEndpointMode.RESPONSES, draft.endpointMode)
+                assertEquals(ApiProtocol.OPENAI_RESPONSES, draft.protocol)
                 assertEquals(true, draft.hostedWebSearchEnabled)
                 assertEquals(provider.authMode, draft.authMode)
             }
@@ -94,7 +100,7 @@ class ProviderComponentsTest {
             val apiDraft = ProviderConfigDraft.from(subscription).withAuthMode(ProviderAuthModes.API_KEY, subscription)
 
             assertEquals(original.baseUrl, apiDraft.baseUrl)
-            assertEquals(original.endpointMode, apiDraft.endpointMode)
+            assertEquals(original.protocol, apiDraft.protocol)
             assertEquals(ProviderAuthModes.API_KEY, apiDraft.authMode)
         }
     }
@@ -169,6 +175,54 @@ class ProviderComponentsTest {
 
         assertEquals(R.drawable.provider_logo_deepseek, providerBrandLogoRes(recognized))
         assertNull(providerBrandLogoRes(unknown))
+    }
+
+    @Test
+    fun displayBrandLogoDoesNotMaskThirdPartyGatewaysAsOfficialProtocolVendors() {
+        val anthropicProxy = AnthropicProviderSetting(
+            id = "custom-msg-proxy",
+            name = "Relay",
+            baseUrl = "https://relay.example.com/v1",
+            sourceType = ProviderSourceTypes.ANTHROPIC,
+        )
+        val deepseekAnthropic = AnthropicProviderSetting(
+            id = "custom-ds-msg",
+            name = "DeepSeek Messages",
+            baseUrl = "https://api.deepseek.com/anthropic",
+            sourceType = ProviderSourceTypes.ANTHROPIC,
+        )
+        val geminiProxy = GeminiProviderSetting(
+            id = "custom-gemini-proxy",
+            name = "Gemini Relay",
+            baseUrl = "https://relay.example.com/v1beta",
+            sourceType = ProviderSourceTypes.GEMINI,
+        )
+        val builtInAnthropic = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.ANTHROPIC_ID))
+
+        assertNull(providerDisplayBrandLogoRes(anthropicProxy))
+        assertNull(providerDisplayBrandLogoRes(geminiProxy))
+        assertEquals(R.drawable.provider_logo_deepseek, providerDisplayBrandLogoRes(deepseekAnthropic))
+        assertEquals(R.drawable.provider_logo_anthropic, providerDisplayBrandLogoRes(builtInAnthropic))
+    }
+
+    @Test
+    fun switchingProtocolConvertsProviderSettingAndPreservesIdentity() {
+        val builtIn = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.DEEPSEEK_ID))
+        val asMessages = ProviderConfigDraft.from(builtIn)
+            .withProtocol(ApiProtocol.ANTHROPIC_MESSAGES)
+            .copy(baseUrl = "https://api.deepseek.com/anthropic")
+            .toProvider(builtIn)
+        assertTrue(asMessages is AnthropicProviderSetting)
+        assertEquals(builtIn.id, asMessages.id)
+        assertTrue(asMessages.isBuiltIn)
+        assertEquals(ApiProtocol.ANTHROPIC_MESSAGES, asMessages.effectiveProtocol())
+
+        val backToResponses = ProviderConfigDraft.from(asMessages)
+            .withProtocol(ApiProtocol.OPENAI_RESPONSES)
+            .copy(baseUrl = "https://api.deepseek.com/v1")
+            .toProvider(asMessages)
+        assertTrue(backToResponses is OpenAiCompatibleProviderSetting)
+        assertEquals(ApiProtocol.OPENAI_RESPONSES, backToResponses.effectiveProtocol())
     }
 
     @Test
