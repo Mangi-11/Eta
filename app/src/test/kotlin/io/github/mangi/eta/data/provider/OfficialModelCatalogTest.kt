@@ -10,10 +10,11 @@ import org.junit.Test
 
 class OfficialModelCatalogTest {
     @Test
-    fun otherCatalogWindowsRemainMetadataUntilTheUserConfiguresAWindow() {
+    fun catalogWindowAppliesByDefaultAndYieldsToUserOverride() {
         val model = OfficialModelCatalog.modelsForProvider(BuiltinProviders.providerById(BuiltinProviders.DEEPSEEK_ID)!!).first()
         assertTrue(model.contextWindow!! > 0)
-        assertNull(model.effectiveContextWindow)
+        assertNull(model.contextWindowOverride)
+        assertEquals(model.contextWindow, model.effectiveContextWindow)
         assertEquals(64_000, model.copy(contextWindowOverride = 64_000).effectiveContextWindow)
     }
 
