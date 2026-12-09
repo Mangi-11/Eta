@@ -7,6 +7,7 @@ import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.ProjectEntity
 import io.github.mangi.eta.data.db.ProviderEntity
 import io.github.mangi.eta.data.db.ProviderModelEntity
 import io.github.mangi.eta.data.db.ProviderWithModelsSeed
@@ -51,6 +52,7 @@ internal data class EtaBackupDocument(
     val conversationState: ConversationStateEntity? = null,
     val memoryMd: String = "",
     val roleplay: CharacterBackupData? = null,
+    val projects: List<ProjectEntity> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "eta-backup"
@@ -72,6 +74,7 @@ internal data class EtaBackupSummary(
     val messageCount: Int,
     val memoryBytes: Int,
     val characterCount: Int = 0,
+    val projectCount: Int = 0,
 )
 
 internal class EtaBackupException(message: String, cause: Throwable? = null) :
@@ -95,6 +98,7 @@ internal object EtaBackupRepository {
                         EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
                     }
                     val memory = AgentMemoryRepository.snapshot().content
+                    val projects = database.projectDao().projects()
                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
                     writer.value("schemaVersion", Int.serializer(), EtaBackupDocument.SCHEMA_VERSION)
                     writer.value("exportedAt", Long.serializer(), System.currentTimeMillis())
@@ -104,6 +108,7 @@ internal object EtaBackupRepository {
                     writer.value("selectedModelId", String.serializer().nullable, settings.selectedModelId)
                     writer.value("conversationState", ConversationStateEntity.serializer().nullable, dao.state())
                     writer.value("memoryMd", String.serializer(), memory)
+                    writer.value("projects", ListSerializer(ProjectEntity.serializer()), projects)
                     val boundAvatars = linkedMapOf<String, String?>()
                     var conversationCount = 0
                     var messageCount = 0
@@ -135,7 +140,7 @@ internal object EtaBackupRepository {
                     val roleplay = CharacterBackupTransfer.snapshot(appContext, boundAvatars)
                     writer.value("roleplay", CharacterBackupData.serializer().nullable, roleplay)
                     EtaBackupSummary(providers.size, providers.sumOf { it.models.size }, conversationCount,
-                        messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size)
+                        messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size, projects.size)
                 }
             }
         } catch (failure: Throwable) {
@@ -180,15 +185,27 @@ internal object EtaBackupRepository {
                                 ProviderWithModelsSeed(it.provider.awaitingCredentialCleanup(), it.models)
                             })
                             val dao = database.conversationDao()
+                            val projectDao = database.projectDao()
                             phase = "clear_conversations"
                             dao.deleteMessages()
                             dao.deleteContextCheckpoints()
                             dao.deleteConversations()
                             dao.deleteState()
+                            projectDao.deleteAll()
+                            if (document.projects.isNotEmpty()) {
+                                phase = "restore_projects"
+                                projectDao.insertAll(document.projects)
+                            }
+                            val validProjectIds = document.projects.mapTo(mutableSetOf()) { it.id }
                             phase = "restore_conversations"
                             staged.conversations { row ->
                                 cancellation.ensureActive()
-                                dao.insertConversations(listOf(CharacterBackupTransfer.remapConversation(row, avatarPaths)))
+                                val normalized = if (row.projectId != null && row.projectId !in validProjectIds) {
+                                    row.copy(projectId = null)
+                                } else {
+                                    row
+                                }
+                                dao.insertConversations(listOf(CharacterBackupTransfer.remapConversation(normalized, avatarPaths)))
                             }
                             phase = "restore_messages"
                             staged.messages {

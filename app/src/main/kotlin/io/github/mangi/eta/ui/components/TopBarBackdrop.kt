@@ -8,6 +8,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.layout.BottomBarBackdropLayout
@@ -33,8 +34,14 @@ internal fun TopBarBackdrop(
     fallbackBrush: Brush,
     modifier: Modifier = Modifier,
     captureModifier: Modifier = Modifier,
+    backdropAlpha: (() -> Float)? = null,
     content: @Composable () -> Unit,
 ) {
+    val alphaModifier = if (backdropAlpha != null) {
+        Modifier.graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) }
+    } else {
+        Modifier
+    }
     val background = if (progressiveBackdrop != null) {
         val tint = remember(backgroundColor) { listOf(BlendColorEntry(backgroundColor.copy(alpha = 0.2f))) }
         val scrimBrush = remember(backgroundColor) {
@@ -48,6 +55,7 @@ internal fun TopBarBackdrop(
             )
         }
         captureModifier
+            .then(alphaModifier)
             .progressiveTextureBlur(
                 backdrop = progressiveBackdrop,
                 shape = RectangleShape,
@@ -60,7 +68,7 @@ internal fun TopBarBackdrop(
                 drawRect(brush = scrimBrush)
             }
     } else {
-        Modifier.background(fallbackBrush)
+        alphaModifier.background(fallbackBrush)
     }
     TopBarBackdropLayout(
         modifier = modifier,
@@ -80,8 +88,14 @@ internal fun BottomBarBackdrop(
     fallbackBrush: Brush,
     modifier: Modifier = Modifier,
     captureModifier: Modifier = Modifier,
+    backdropAlpha: (() -> Float)? = null,
     content: @Composable () -> Unit,
 ) {
+    val alphaModifier = if (backdropAlpha != null) {
+        Modifier.graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) }
+    } else {
+        Modifier
+    }
     val background = if (progressiveBackdrop != null) {
         val tint = remember(backgroundColor) { listOf(BlendColorEntry(backgroundColor.copy(alpha = 0.2f))) }
         val scrimBrush = remember(backgroundColor) {
@@ -95,6 +109,7 @@ internal fun BottomBarBackdrop(
             )
         }
         captureModifier
+            .then(alphaModifier)
             .progressiveTextureBlur(
                 backdrop = progressiveBackdrop,
                 shape = RectangleShape,
@@ -107,7 +122,7 @@ internal fun BottomBarBackdrop(
                 drawRect(brush = scrimBrush)
             }
     } else {
-        Modifier.background(fallbackBrush)
+        alphaModifier.background(fallbackBrush)
     }
     BottomBarBackdropLayout(
         modifier = modifier,

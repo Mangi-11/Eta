@@ -18,7 +18,9 @@ import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.ConversationMemoryPins
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
+import io.github.mangi.eta.agent.project.ProjectRunContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
+import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
@@ -139,6 +141,11 @@ internal class AgentRuntimeRunExecutor(
             val roleplayContext = conversationId?.let { id ->
                 runBlocking { RoleplayRunContext.resolve(appContext, id, contextWindow, memoryEnabled) }
             }
+            val baseTerminalContext = TerminalExecutionContext.capture(appContext)
+            val projectContext = conversationId?.let { id ->
+                runBlocking { ProjectRunContext.resolve(appContext, id, baseTerminalContext) }
+            }
+            val effectiveTerminalContext = projectContext?.applyTo(baseTerminalContext) ?: baseTerminalContext
             if (request.operation == AgentRuntimeWire.OP_REWRITE_REPLY) {
                 require(roleplayContext != null) {
                     AppStrings.get(R.string.runtime_err_rewrite_roleplay_only, "只有角色会话可以改写角色回复")
@@ -274,6 +281,7 @@ internal class AgentRuntimeRunExecutor(
                 runAvailableSkillIds = skillContext.installedSkills.mapTo(mutableSetOf()) { it.id },
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
+                terminalExecutionContextOverride = effectiveTerminalContext,
             )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
@@ -463,7 +471,10 @@ internal class AgentRuntimeRunExecutor(
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 prompt = request.prompt,
                 assistantScreenContext = request.assistantScreenContext,
-                extraSystemContext = scheduledRunContext?.buildSystemGuidance().orEmpty(),
+                extraSystemContext = listOfNotNull(
+                    projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                    scheduledRunContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                ).joinToString("\n\n"),
                 toolFilter = scheduledToolFilter,
                 toolExecutor = runToolExecutor,
                 images = request.images,

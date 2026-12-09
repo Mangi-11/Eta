@@ -167,6 +167,7 @@ internal fun AgentChatInputBar(
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
     glassBackdrop: Backdrop? = null,
+    placeholderOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -422,6 +423,7 @@ internal fun AgentChatInputBar(
                                     stringResource(R.string.chat_character_typing, character.characterName)
                                 character != null -> stringResource(R.string.chat_character_input_hint, character.characterName)
                                 isStreaming -> stringResource(R.string.chat_eta_working)
+                                !placeholderOverride.isNullOrBlank() -> placeholderOverride
                                 else -> stringResource(R.string.chat_input_hint)
                             },
                             style = inputTextStyle,

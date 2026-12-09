@@ -36,13 +36,14 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         branchId: String,
         title: String,
         now: Long,
+        projectId: String? = null,
     ): AgentChatHomeUiState = mutex.withLock {
         val database = EtaDatabase.get(context)
         val state = database.withTransaction {
             ConversationBranchRepository.create(database, sourceId, targetMessageId, branchId, title, now)
             checkNotNull(AgentConversationStore.loadConversation(context, branchId))
         }
-        val content = Content(state, title, now)
+        val content = Content(state, title, now, projectId = projectId)
         saved = saved + (branchId to content)
         unpublishedBranches = unpublishedBranches + (branchId to content)
         state
@@ -54,8 +55,9 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         title: String,
         updatedAt: Long,
         isPinned: Boolean = false,
+        projectId: String? = null,
     ) = mutex.withLock {
-        saved = saved + (id to Content(state, title, updatedAt, isPinned))
+        saved = saved + (id to Content(state, title, updatedAt, isPinned, projectId))
     }
 
     suspend fun forgetConversation(id: String) = mutex.withLock {
@@ -64,13 +66,20 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
 
     private fun project(snapshot: AgentConversationStore.Snapshot): Map<String, Content> =
         snapshot.conversationsById.mapValues { (id, state) ->
-            Content(state, snapshot.titles[id].orEmpty(), snapshot.updatedAt[id] ?: 0L, id in snapshot.pinnedIds)
+            Content(
+                state = state,
+                title = snapshot.titles[id].orEmpty(),
+                updatedAt = snapshot.updatedAt[id] ?: 0L,
+                isPinned = id in snapshot.pinnedIds,
+                projectId = snapshot.projectIds[id],
+            )
         }
 
     internal data class Content(
         val title: String,
         val updatedAt: Long,
         val isPinned: Boolean,
+        val projectId: String?,
         val reasoningEffort: ReasoningEffort,
         val appliedRuntimeRunIds: List<String>,
         val roleplay: RoleplayBinding?,
@@ -87,8 +96,9 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
             title: String,
             updatedAt: Long,
             isPinned: Boolean = false,
+            projectId: String? = null,
         ) : this(
-            title, updatedAt, isPinned, state.reasoningEffort, state.appliedRuntimeRunIds,
+            title, updatedAt, isPinned, projectId, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
             state.modelId, state.messages, state.history, state.journal.ifEmpty { state.history },
             state.isConversationLoaded, state.messageStartIndex,
@@ -96,6 +106,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
 
         fun sameMetadata(other: Content): Boolean =
             title == other.title && updatedAt == other.updatedAt && isPinned == other.isPinned &&
+                projectId == other.projectId &&
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
                 roleplayMessages == other.roleplayMessages && modelId == other.modelId

@@ -7,6 +7,17 @@ data class ConversationPaneUiState(
     val conversations: List<ConversationSummaryUi>,
     val selectedConversationId: String?,
     val searchQuery: String,
+    val projects: List<ProjectSummaryUi> = emptyList(),
+    val activeProjectId: String? = null,
+)
+
+@Immutable
+data class ProjectSummaryUi(
+    val id: String,
+    val name: String,
+    val workingDirLabel: String? = null,
+    val hasInstructions: Boolean = false,
+    val conversationCount: Int = 0,
 )
 
 @Immutable
@@ -22,6 +33,8 @@ data class ConversationSummaryUi(
     val runStatus: String? = null,
     val characterName: String? = null,
     val characterAvatarPath: String? = null,
+    val projectId: String? = null,
+    val projectName: String? = null,
 )
 
 @Immutable

@@ -98,6 +98,7 @@ internal object EtaBackupValidation {
                 messageCount = messageCount,
                 memoryBytes = header.memoryMd.toByteArray(Charsets.UTF_8).size,
                 characterCount = header.roleplay?.characters?.size ?: 0,
+                projectCount = header.projects.size,
             )
         } catch (failure: IllegalArgumentException) {
             if (failure is EtaBackupException) throw failure
@@ -131,6 +132,17 @@ internal object EtaBackupValidation {
                 AppStrings.get(
                     R.string.backup_err_invalid_catalog_revision,
                     "备份中的模型目录版本无效",
+                ),
+            )
+        }
+        val projectIds = document.projects.map { it.id }
+        if (projectIds.size != projectIds.toSet().size || projectIds.any(String::isBlank) ||
+            document.projects.any { it.name.isBlank() }
+        ) {
+            throw EtaBackupException(
+                AppStrings.get(
+                    R.string.backup_err_invalid_records_or_characters,
+                    "备份中的记录或角色数据无效",
                 ),
             )
         }

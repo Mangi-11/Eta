@@ -6,6 +6,7 @@ import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.ProjectEntity
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
@@ -424,5 +425,56 @@ class EtaBackupRepositoryTest {
             assertTrue(failed)
             assertEquals(listOf("original"), dao.conversationEntities().map { it.id })
         }
+    }
+
+    @Test
+    fun backupRoundTripPreservesProjectsAndConversationProjectAssignments() = runBlocking {
+        val database = EtaDatabase.get(context)
+        val project = ProjectEntity(
+            id = "proj-roundtrip",
+            name = "移动端开发",
+            instructions = "偏向 Kotlin 与 Compose",
+            workingDirKind = "workspace",
+            workingDirPath = "mobile-app",
+            createdAt = 100L,
+            updatedAt = 200L,
+        )
+        database.projectDao().upsert(project)
+        database.conversationDao().insertConversations(
+            listOf(
+                ConversationEntity(
+                    id = "conv-in-project",
+                    title = "重构项目页面",
+                    thinkingEnabled = false,
+                    createdAt = 110L,
+                    updatedAt = 210L,
+                    projectId = project.id,
+                ),
+                ConversationEntity(
+                    id = "conv-standalone",
+                    title = "日常问答",
+                    thinkingEnabled = false,
+                    createdAt = 120L,
+                    updatedAt = 220L,
+                    projectId = null,
+                ),
+            ),
+        )
+        val output = ByteArrayOutputStream()
+        val exportedSummary = EtaBackupRepository.export(context, output)
+        assertEquals(1, exportedSummary.projectCount)
+
+        database.projectDao().deleteAndDetach(project.id)
+        database.conversationDao().deleteConversations()
+        assertTrue(database.projectDao().projects().isEmpty())
+
+        val importedSummary = EtaBackupRepository.import(
+            context,
+            ByteArrayInputStream(output.toByteArray()),
+        )
+        assertEquals(1, importedSummary.projectCount)
+        assertEquals(listOf(project), database.projectDao().projects())
+        assertEquals(project.id, database.conversationDao().conversationProjectId("conv-in-project"))
+        assertEquals(null, database.conversationDao().conversationProjectId("conv-standalone"))
     }
 }

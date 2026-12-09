@@ -28,6 +28,7 @@ import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.model.ConversationModeUi
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
+import io.github.mangi.eta.ui.model.ProjectSummaryUi
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -651,6 +652,139 @@ class ConversationPanePanelTest {
             assertEquals(listOf("conv-1", "conv-2"), deletedIds)
             assertEquals(0, paneDismissCount)
             assertFalse("Should exit selection mode after confirm", collectAllTexts(activity).any { it == selectAllLabel })
+        } finally {
+            recomposer.cancel()
+            recomposeScope.cancel()
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            controller.pause().stop().destroy()
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
+    fun projectSectionExpandsInlineChatsSupportsNewChatAndBatchMove() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        val frameClock = BroadcastFrameClock()
+        val recomposeScope = CoroutineScope(SupervisorJob() + frameClock)
+        val recomposer = Recomposer(recomposeScope.coroutineContext)
+
+        val conversations = listOf(
+            ConversationSummaryUi(
+                id = "conv-project",
+                title = "项目内开发讨论",
+                preview = "编写 Kotlin 模块",
+                timeLabel = "今天",
+                updatedAtMillis = System.currentTimeMillis(),
+                mode = ConversationModeUi.Chat,
+                projectId = "proj-1",
+                projectName = "Eta 客户端",
+            ),
+            ConversationSummaryUi(
+                id = "conv-plain",
+                title = "日常随手问",
+                preview = "今天天气",
+                timeLabel = "今天",
+                updatedAtMillis = System.currentTimeMillis() - 1_000L,
+                mode = ConversationModeUi.Chat,
+            ),
+        )
+        var paneState by mutableStateOf(
+            ConversationPaneUiState(
+                conversations = conversations,
+                selectedConversationId = "conv-plain",
+                searchQuery = "",
+                projects = listOf(
+                    ProjectSummaryUi(
+                        id = "proj-1",
+                        name = "Eta 客户端",
+                        workingDirLabel = "/workspace/eta",
+                        conversationCount = 1,
+                    ),
+                ),
+            ),
+        )
+        var selectedConversationId: String? = null
+        var newProjectChatId: String? = null
+        var createProjectClicked = false
+        var batchMovedIds: List<String> = emptyList()
+
+        try {
+            mountWithDeterministicRecomposer(activity, recomposeScope, recomposer) {
+                AgentAppTheme(appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)) {
+                    ConversationSidePaneScaffold(
+                        state = paneState,
+                        visible = true,
+                        backHandlerEnabled = true,
+                        onOpen = {},
+                        onDismiss = {},
+                        onSearchChange = {},
+                        onNewConversation = {},
+                        onConversationSelected = { selectedConversationId = it },
+                        onConversationTogglePin = {},
+                        onConversationRename = {},
+                        onConversationExport = {},
+                        onConversationDelete = {},
+                        onCreateProject = { createProjectClicked = true },
+                        onProjectNewConversation = { newProjectChatId = it },
+                        onConversationsMoveToProject = { targets, onDone ->
+                            batchMovedIds = targets.map { it.id }
+                            onDone()
+                        },
+                        onOpenSettings = {},
+                        onOpenModelProviders = {},
+                        onOpenTools = {},
+                        onOpenSkills = {},
+                        onOpenCharacters = {},
+                        onOpenPermissions = {},
+                    ) {
+                        Box(Modifier.fillMaxSize())
+                    }
+                }
+            }
+            repeat(6) { pumpFrames(activity, frameClock) }
+
+            val initialTexts = collectAllTexts(activity)
+            assertTrue("Expected project section", initialTexts.contains(activity.getString(R.string.project_section_title)))
+            assertTrue("Expected project item", initialTexts.contains("Eta 客户端"))
+            assertTrue("Expected standalone chat in history", initialTexts.contains("日常随手问"))
+            assertFalse("Collapsed project chat should stay hidden until expanded", initialTexts.contains("项目内开发讨论"))
+
+            // 标题右侧新建项目按钮
+            clickByLabel(activity, activity.getString(R.string.project_create))
+            assertEquals(true, createProjectClicked)
+
+            // 点击项目行右侧 + 直接在该项目下新建对话
+            clickByLabel(activity, activity.getString(R.string.project_new_chat_desc, "Eta 客户端"))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            assertEquals("proj-1", newProjectChatId)
+
+            // 项目已展开，子对话直接可见且点击直达对话
+            val expandedTexts = collectAllTexts(activity)
+            assertTrue("Expanded project chat must appear inline", expandedTexts.contains("项目内开发讨论"))
+            clickByLabel(activity, "项目内开发讨论")
+            assertEquals("conv-project", selectedConversationId)
+
+            // 再次点击项目行折叠子对话
+            clickByLabel(activity, "Eta 客户端")
+            repeat(6) { pumpFrames(activity, frameClock) }
+            assertFalse("Re-collapsed project chat should hide again", collectAllTexts(activity).contains("项目内开发讨论"))
+
+            // 进入多选模式并触发底部「移动」
+            clickByLabel(activity, activity.getString(R.string.action_more))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            clickByLabel(activity, activity.getString(R.string.action_multi_select))
+            repeat(10) { pumpFrames(activity, frameClock) }
+            clickByLabel(activity, activity.getString(R.string.project_move_batch_action))
+            repeat(4) { pumpFrames(activity, frameClock) }
+            assertEquals(listOf("conv-plain"), batchMovedIds)
+
+            // 搜索态下项目内对话应当可见并带出项目名
+            paneState = paneState.copy(searchQuery = "项目")
+            repeat(6) { pumpFrames(activity, frameClock) }
+            val searchTexts = collectAllTexts(activity)
+            assertTrue("Project chat must appear in search results", searchTexts.contains("项目内开发讨论"))
+            assertTrue("Project label must appear in search results", searchTexts.contains("Eta 客户端"))
         } finally {
             recomposer.cancel()
             recomposeScope.cancel()

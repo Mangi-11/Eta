@@ -50,6 +50,7 @@ import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
@@ -88,6 +89,9 @@ import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
+import io.github.mangi.eta.ui.screens.projects.MoveToProjectSheet
+import io.github.mangi.eta.ui.screens.projects.ProjectEditorSheet
+import io.github.mangi.eta.ui.screens.projects.ProjectEmptyChatState
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
@@ -201,6 +205,9 @@ fun AgentAppRoot(
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationBatchDeleteTarget by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
     var conversationExportTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    var projectEditorRequest by remember { mutableStateOf<ProjectEditorRequest?>(null) }
+    var moveToProjectRequest by remember { mutableStateOf<MoveToProjectRequest?>(null) }
+    var projectDeleteTarget by remember { mutableStateOf<Project?>(null) }
     var messageDeleteTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     var messageRegenerateTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     val conversationExportLauncher = rememberLauncherForActivityResult(
@@ -238,14 +245,6 @@ fun AgentAppRoot(
 
     LaunchedEffect(Unit) {
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
-    }
-
-    LaunchedEffect(requestedConversationId) {
-        val conversationId = requestedConversationId ?: return@LaunchedEffect
-        agentState.selectConversation(conversationId)
-        conversationPaneOpen = false
-        navigator.popToHome()
-        onRequestedConversationOpened()
     }
 
     LaunchedEffect(requestedArchivedConversation) {
@@ -309,11 +308,26 @@ fun AgentAppRoot(
         conversationPaneOpen = false
     }
 
-    fun createConversation() {
+    LaunchedEffect(requestedConversationId) {
+        val conversationId = requestedConversationId ?: return@LaunchedEffect
+        selectConversation(conversationId)
+        onRequestedConversationOpened()
+    }
+
+    fun createConversation(projectId: String? = null) {
         focusManager.clearFocus()
-        agentState.createConversation()
+        agentState.createConversation(projectId = projectId)
         navigator.popToHome()
         conversationPaneOpen = false
+    }
+
+    fun removeConversationFromProject(conversation: ConversationSummaryUi) {
+        agentState.moveConversationsToProject(listOf(conversation.id), null)
+        Toast.makeText(
+            context,
+            resources.getString(R.string.project_removed_toast),
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     fun openConversationBrowser() {
@@ -330,6 +344,7 @@ fun AgentAppRoot(
         content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
     ) {
         val isHome = route is AppRoute.Home
+        val currentProject = if (isHome) agentState.currentConversationProject else null
         val hasPermissionAttention = permissionHealth.permissionHealthState.items.any { item ->
             item.id in CorePermissionAttentionIds &&
                 (item.status == PermissionStatusUi.Missing || item.status == PermissionStatusUi.Warning)
@@ -373,6 +388,44 @@ fun AgentAppRoot(
                     )
                 }
             },
+            onCreateProject = {
+                projectEditorRequest = ProjectEditorRequest(
+                    editingProject = null,
+                    openAfterCreate = true,
+                )
+            },
+            onProjectNewConversation = { projectId -> createConversation(projectId = projectId) },
+            onProjectEdit = { projectId ->
+                agentState.projects.firstOrNull { it.id == projectId }?.let { project ->
+                    projectEditorRequest = ProjectEditorRequest(
+                        editingProject = project,
+                        openAfterCreate = false,
+                    )
+                }
+            },
+            onProjectDelete = { projectId ->
+                agentState.projects.firstOrNull { it.id == projectId }?.let { project ->
+                    projectDeleteTarget = project
+                }
+            },
+            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+            onConversationMoveToProject = { conversation ->
+                moveToProjectRequest = MoveToProjectRequest(
+                    conversations = listOf(conversation),
+                    onCompleted = {},
+                )
+            },
+            onConversationRemoveFromProject = { conversation ->
+                removeConversationFromProject(conversation)
+            },
+            onConversationsMoveToProject = { conversations, onCompleted ->
+                if (conversations.isNotEmpty()) {
+                    moveToProjectRequest = MoveToProjectRequest(
+                        conversations = conversations,
+                        onCompleted = onCompleted,
+                    )
+                }
+            },
             onOpenTools = { pushRoute(AppRoute.Tools) },
             onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
@@ -388,6 +441,17 @@ fun AgentAppRoot(
             onHomeModelSelected = agentState::selectModel,
             onOpenCharacter = {
                 agentState.homeState.roleplay?.let { pushRoute(AppRoute.CharacterDetail(it.characterId)) }
+            },
+            onHomeNewConversationInContext = if (isHome) {
+                { createConversation(projectId = currentProject?.id) }
+            } else null,
+            onEditCurrentProject = currentProject?.let { project ->
+                {
+                    projectEditorRequest = ProjectEditorRequest(
+                        editingProject = project,
+                        openAfterCreate = false,
+                    )
+                }
             },
         ) { padding ->
             Box(
@@ -424,67 +488,91 @@ fun AgentAppRoot(
                     cornerClipRadius = rememberNavSystemCornerRadius(),
                 ),
             ) {
+                    val handleChatAction: (AgentHomeAction) -> Unit = { action ->
+                        when (action) {
+                            is AgentHomeAction.ReasoningEffortChanged ->
+                                agentState.updateReasoningEffort(action.effort)
+                            AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
+                            AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
+                            is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
+                            AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
+                            is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
+                            is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
+                            is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
+                            is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
+                            is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
+                            is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
+                            AgentHomeAction.StopRun -> agentState.stopCurrentRun()
+                            is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
+                            is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
+                            is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
+                            is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
+                            is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
+                            is AgentHomeAction.RemoveFileReference ->
+                                agentState.removePendingFileReference(action.id)
+                            is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
+                            AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
+                            is AgentHomeAction.DeleteMessage -> {
+                                agentState.messageRevisionImpact(action.id)?.let { impact ->
+                                    messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                }
+                            }
+                            is AgentHomeAction.RegenerateMessage -> {
+                                val impact = agentState.messageRevisionImpact(action.id)
+                                if (agentState.homeState.roleplay != null || impact?.laterTurnCount == 0) {
+                                    agentState.regenerateMessage(action.id)
+                                } else if (impact != null) {
+                                    messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                }
+                            }
+                            is AgentHomeAction.BranchConversation ->
+                                agentState.branchConversation(action.conversationId, action.messageId)
+                            is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
+                            AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
+                            AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
+                            AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
+                            AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
+                            AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
+                            AgentHomeAction.OpenBrowser -> openConversationBrowser()
+                            AgentHomeAction.ExpandRunTrace -> Unit
+                        }
+                    }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
                         RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
+                            val activeProject = agentState.currentConversationProject
+                            val isBlankProjectDraft = activeProject != null &&
+                                agentState.homeState.messages.isEmpty() &&
+                                !agentState.homeState.hasEarlierMessages
                             AgentHomeScreen(
                                 state = agentState.homeState,
                                 modelPickerState = agentState.modelPickerState,
                                 isBranching = agentState.isBranchingCurrentConversation,
                                 conversationKey = agentState.conversationPaneState.selectedConversationId,
                                 topInset = shellPadding.calculateTopPadding(),
-                                onAction = { action ->
-                                    when (action) {
-                                        is AgentHomeAction.ReasoningEffortChanged ->
-                                            agentState.updateReasoningEffort(action.effort)
-                                        AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
-                                        AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
-                                        is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
-                                        AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
-                                        is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
-                                        is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
-                                        is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
-                                        is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
-                                        is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
-                                        is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
-                                        AgentHomeAction.StopRun -> agentState.stopCurrentRun()
-                                        is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
-                                        is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
-                                        is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
-                                        is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
-                                        is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
-                                        is AgentHomeAction.RemoveFileReference ->
-                                            agentState.removePendingFileReference(action.id)
-                                        is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
-                                        AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
-                                        is AgentHomeAction.DeleteMessage -> {
-                                            agentState.messageRevisionImpact(action.id)?.let { impact ->
-                                                messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                            }
-                                        }
-                                        is AgentHomeAction.RegenerateMessage -> {
-                                            val impact = agentState.messageRevisionImpact(action.id)
-                                            if (agentState.homeState.roleplay != null || impact?.laterTurnCount == 0) {
-                                                agentState.regenerateMessage(action.id)
-                                            } else if (impact != null) {
-                                                messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                            }
-                                        }
-                                        is AgentHomeAction.BranchConversation ->
-                                            agentState.branchConversation(action.conversationId, action.messageId)
-                                        is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
-                                        AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
-                                        AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
-                                        AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
-                                        AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
-                                        AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
-                                        AgentHomeAction.OpenBrowser -> openConversationBrowser()
-                                        AgentHomeAction.ExpandRunTrace -> Unit
-                                    }
-                                },
+                                onAction = handleChatAction,
                                 isLoadingConversation = agentState.isLoadingConversation,
                                 conversationLoadFailed = agentState.conversationLoadFailed,
                                 historyLoadState = agentState.historyLoadState,
                                 isDrawerOpen = conversationPaneOpen,
+                                emptyContent = activeProject?.let { project ->
+                                    { emptyModifier ->
+                                        ProjectEmptyChatState(
+                                            project = project,
+                                            onEditProject = {
+                                                projectEditorRequest = ProjectEditorRequest(
+                                                    editingProject = project,
+                                                    openAfterCreate = false,
+                                                )
+                                            },
+                                            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+                                            onOpenTerminal = { pushRoute(AppRoute.Terminal) },
+                                            modifier = emptyModifier,
+                                        )
+                                    }
+                                },
+                                inputPlaceholderOverride = if (isBlankProjectDraft) {
+                                    stringResource(R.string.project_hub_input_placeholder, activeProject.name)
+                                } else null,
                             )
                         }
                     }
@@ -1121,6 +1209,132 @@ fun AgentAppRoot(
             },
         )
     }
+
+    val activeEditor = projectEditorRequest
+    ProjectEditorSheet(
+        show = activeEditor != null,
+        editingProject = activeEditor?.editingProject,
+        onDismiss = { projectEditorRequest = null },
+        onSave = { draft ->
+            val request = projectEditorRequest
+            projectEditorRequest = null
+            if (request == null) return@ProjectEditorSheet
+            val editing = request.editingProject
+            if (editing == null) {
+                agentState.createProject(
+                    name = draft.name,
+                    workingDirKind = draft.workingDirKind,
+                    workingDirPath = draft.workingDirPath,
+                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                    openAfterCreate = request.openAfterCreate,
+                    moveConversationIds = request.moveConversationIdsAfterCreate,
+                    onCreated = { created ->
+                        if (request.openAfterCreate) {
+                            navigator.popToHome()
+                            conversationPaneOpen = false
+                        }
+                        if (request.moveConversationIdsAfterCreate.isNotEmpty()) {
+                            Toast.makeText(
+                                context,
+                                resources.getString(R.string.project_moved_toast, created.name),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        request.onCompleted()
+                    },
+                )
+            } else {
+                agentState.updateProject(
+                    project = editing.copy(
+                        name = draft.name,
+                        workingDirKind = draft.workingDirKind,
+                        workingDirPath = draft.workingDirPath,
+                    ),
+                    createWorkspaceDirIfMissing = draft.createWorkspaceDirIfMissing,
+                )
+                request.onCompleted()
+            }
+        },
+    )
+
+    val activeMove = moveToProjectRequest
+    val moveCurrentProjectId = activeMove?.conversations
+        ?.map { it.projectId }
+        ?.distinct()
+        ?.singleOrNull()
+    val moveCanRemove = activeMove?.conversations?.any { it.projectId != null } == true
+    MoveToProjectSheet(
+        show = activeMove != null,
+        projects = agentState.conversationPaneState.projects,
+        currentProjectId = moveCurrentProjectId,
+        canRemoveFromProject = moveCanRemove,
+        onDismiss = { moveToProjectRequest = null },
+        onSelectProject = { targetProjectId ->
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            val ids = request.conversations.map { it.id }
+            agentState.moveConversationsToProject(ids, targetProjectId)
+            val targetName = agentState.projects.firstOrNull { it.id == targetProjectId }?.name
+            if (!targetName.isNullOrBlank()) {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.project_moved_toast, targetName),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            request.onCompleted()
+        },
+        onRemoveFromProject = {
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            val ids = request.conversations.map { it.id }
+            agentState.moveConversationsToProject(ids, null)
+            Toast.makeText(
+                context,
+                resources.getString(R.string.project_removed_toast),
+                Toast.LENGTH_SHORT,
+            ).show()
+            request.onCompleted()
+        },
+        onCreateProjectAndMove = {
+            val request = moveToProjectRequest
+            moveToProjectRequest = null
+            if (request == null) return@MoveToProjectSheet
+            projectEditorRequest = ProjectEditorRequest(
+                editingProject = null,
+                openAfterCreate = false,
+                moveConversationIdsAfterCreate = request.conversations.map { it.id },
+                onCompleted = request.onCompleted,
+            )
+        },
+    )
+
+    var retainedProjectDelete by remember { mutableStateOf<Project?>(null) }
+    projectDeleteTarget?.let { retainedProjectDelete = it }
+    GlassDialog(
+        show = projectDeleteTarget != null,
+        backdrop = sceneBackdrop,
+        title = retainedProjectDelete?.let {
+            stringResource(R.string.project_delete_confirm_title, it.name)
+        }.orEmpty(),
+        summary = stringResource(R.string.project_delete_confirm_message),
+        onDismissRequest = { projectDeleteTarget = null },
+        onDismissFinished = { if (projectDeleteTarget == null) retainedProjectDelete = null },
+    ) {
+        DialogActions(
+            confirmText = stringResource(R.string.action_delete),
+            destructive = true,
+            onCancel = { projectDeleteTarget = null },
+            onConfirm = {
+                retainedProjectDelete?.let { project ->
+                    agentState.deleteProject(project.id)
+                }
+                projectDeleteTarget = null
+            },
+        )
+    }
 }
 
 private val CorePermissionAttentionIds = setOf(
@@ -1133,6 +1347,18 @@ private val CorePermissionAttentionIds = setOf(
 private data class BatchConversationDeleteRequest(
     val conversations: List<ConversationSummaryUi>,
     val onConfirmed: () -> Unit,
+)
+
+private data class ProjectEditorRequest(
+    val editingProject: Project?,
+    val openAfterCreate: Boolean = true,
+    val moveConversationIdsAfterCreate: List<String> = emptyList(),
+    val onCompleted: () -> Unit = {},
+)
+
+private data class MoveToProjectRequest(
+    val conversations: List<ConversationSummaryUi>,
+    val onCompleted: () -> Unit,
 )
 
 private data class MessageMutationTarget(

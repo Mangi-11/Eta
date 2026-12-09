@@ -83,6 +83,7 @@ import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.NewMessage
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
@@ -178,6 +179,7 @@ internal fun ConversationPaneTopBar(
     backdrop: LayerBackdrop?,
     onNewConversation: () -> Unit,
     modifier: Modifier = Modifier,
+    backdropAlpha: (() -> Float)? = null,
     selectionMode: Boolean = false,
     keepBothBarsMounted: Boolean = selectionMode,
     selectionProgress: () -> Float = { if (selectionMode) 1f else 0f },
@@ -199,6 +201,7 @@ internal fun ConversationPaneTopBar(
         progressiveBackdrop = progressiveTopBarBackdrop(backdrop),
         backgroundColor = containerColor,
         fallbackBrush = fallbackBandBrush,
+        backdropAlpha = backdropAlpha,
         modifier = modifier.fillMaxWidth(),
     ) {
         Box(
@@ -407,10 +410,12 @@ internal fun ConversationPaneBottomDock(
     onOpenPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    backdropAlpha: (() -> Float)? = null,
     selectionMode: Boolean = false,
     keepBothBarsMounted: Boolean = selectionMode,
     selectionProgress: () -> Float = { if (selectionMode) 1f else 0f },
     selectedCount: Int = 0,
+    onBatchMove: () -> Unit = {},
     onBatchDelete: () -> Unit = {},
 ) {
     // 仅在侧边栏实际展开且当前窗口持有焦点时避让 IME，防止弹窗或主聊天页键盘触发侧栏重排。
@@ -474,6 +479,7 @@ internal fun ConversationPaneBottomDock(
         progressiveBackdrop = progressiveTopBarBackdrop(backdrop),
         backgroundColor = containerColor,
         fallbackBrush = fallbackBandBrush,
+        backdropAlpha = backdropAlpha,
         modifier = modifier.fillMaxWidth(),
     ) {
         Box(
@@ -646,6 +652,7 @@ internal fun ConversationPaneBottomDock(
                             pillShape = pillShape,
                             fallbackBg = fallbackBg,
                             isDark = isDark,
+                            onBatchMove = { if (selectionMode) onBatchMove() },
                             onBatchDelete = { if (selectionMode) onBatchDelete() },
                         )
                     }
@@ -662,22 +669,26 @@ private fun PaneSelectionBottomBar(
     pillShape: GlassShape,
     fallbackBg: Color,
     isDark: Boolean,
+    onBatchMove: () -> Unit,
     onBatchDelete: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val enabled = selectedCount > 0
-    val interactionSource = remember { MutableInteractionSource() }
-    val contentColor = if (enabled) colors.error else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
-    val tintOverlay = if (enabled) {
+    val moveInteraction = remember { MutableInteractionSource() }
+    val deleteInteraction = remember { MutableInteractionSource() }
+    val moveContentColor = if (enabled) colors.onSurface else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
+    val deleteContentColor = if (enabled) colors.error else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
+    val deleteOverlay = if (enabled) {
         colors.error.copy(alpha = if (isDark) 0.16f else 0.08f)
     } else {
         Color.Transparent
     }
-    val tintBorder = if (enabled) {
+    val deleteBorder = if (enabled) {
         colors.error.copy(alpha = if (isDark) 0.30f else 0.18f)
     } else {
         Color.Transparent
     }
+    val moveLabel = stringResource(R.string.project_move_batch_action)
     val deleteLabel = if (selectedCount > 0) {
         pluralStringResource(R.plurals.conversation_batch_delete_action, selectedCount, selectedCount)
     } else {
@@ -687,48 +698,99 @@ private fun PaneSelectionBottomBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding + 4.dp)
-            .height(ConversationPanelMetrics.BottomDockHeight)
-            .glassPress(interactionSource, enabled = enabled)
-            .glassPanel(
-                backdrop = backdrop,
-                shape = pillShape,
-                style = GlassDefaults.style(isDark),
-                material = GlassTopAppBarDefaults.buttonMaterial(),
-                stroke = GlassTopAppBarDefaults.buttonStroke(),
-                shadow = GlassShadows.Regular,
-                shading = false,
-                fallback = Modifier
-                    .clip(CircleShape)
-                    .background(fallbackBg),
-            )
-            .clip(CircleShape)
-            .background(tintOverlay)
-            .border(width = 0.5.dp, color = tintBorder, shape = CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onBatchDelete,
-            ),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding + 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
-            contentDescription = null,
-            modifier = Modifier.size(19.dp),
-            tint = contentColor,
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = deleteLabel,
-            style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
-            fontWeight = FontWeight.SemiBold,
-            color = contentColor,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(ConversationPanelMetrics.BottomDockHeight)
+                .glassPress(moveInteraction, enabled = enabled)
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = pillShape,
+                    style = GlassDefaults.style(isDark),
+                    material = GlassTopAppBarDefaults.buttonMaterial(),
+                    stroke = GlassTopAppBarDefaults.buttonStroke(),
+                    shadow = GlassShadows.Regular,
+                    shading = false,
+                    fallback = Modifier
+                        .clip(CircleShape)
+                        .background(fallbackBg),
+                )
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = moveInteraction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onBatchMove,
+                ),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.MoveFile),
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                tint = moveContentColor,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = moveLabel,
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = moveContentColor,
+                maxLines = 1,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(ConversationPanelMetrics.BottomDockHeight)
+                .glassPress(deleteInteraction, enabled = enabled)
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = pillShape,
+                    style = GlassDefaults.style(isDark),
+                    material = GlassTopAppBarDefaults.buttonMaterial(),
+                    stroke = GlassTopAppBarDefaults.buttonStroke(),
+                    shadow = GlassShadows.Regular,
+                    shading = false,
+                    fallback = Modifier
+                        .clip(CircleShape)
+                        .background(fallbackBg),
+                )
+                .clip(CircleShape)
+                .background(deleteOverlay)
+                .border(width = 0.5.dp, color = deleteBorder, shape = CircleShape)
+                .clickable(
+                    interactionSource = deleteInteraction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onBatchDelete,
+                ),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                tint = deleteContentColor,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = deleteLabel,
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = deleteContentColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 

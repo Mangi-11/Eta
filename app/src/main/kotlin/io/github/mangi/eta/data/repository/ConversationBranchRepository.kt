@@ -82,6 +82,7 @@ internal object ConversationBranchRepository {
             roleplayJson = source.roleplayJson,
             revisionsJson = if (source.roleplayJson.isBlank()) "" else json.encodeToString(remappedRoleplay),
             createdAt = now, updatedAt = now,
+            projectId = source.projectId,
         )))
         dao.updateContextCheckpoint(
             branchId,
