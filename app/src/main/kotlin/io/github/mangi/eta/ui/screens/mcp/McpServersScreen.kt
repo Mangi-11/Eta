@@ -255,7 +255,6 @@ internal fun McpServersScreen(
     ) {
         item(key = "host") {
             val hostStatus by EtaMcpServerHost.status.collectAsStateWithLifecycle()
-            val runningPort = hostStatus.port?.takeIf { hostStatus.running }
             SmallTitle(stringResource(R.string.mcp_group_local_service))
             Card(
                 modifier = Modifier
@@ -267,13 +266,13 @@ internal fun McpServersScreen(
                     summary = stringResource(R.string.mcp_host_entry_summary),
                     endActions = {
                         Text(
-                            text = if (runningPort != null) {
-                                stringResource(R.string.mcp_host_status_port, runningPort)
+                            text = if (hostStatus.running) {
+                                stringResource(R.string.mcp_host_status_running)
                             } else {
                                 stringResource(R.string.status_disabled)
                             },
                             fontSize = MiuixTheme.textStyles.body2.fontSize,
-                            color = if (runningPort != null) {
+                            color = if (hostStatus.running) {
                                 MiuixTheme.colorScheme.primary
                             } else {
                                 MiuixTheme.colorScheme.onSurfaceVariantActions
