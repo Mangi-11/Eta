@@ -307,6 +307,9 @@
   <string name="voice_tap_to_speak">点击说话</string>
   <string name="overlay_supplement">补充</string>
   <string name="overlay_capsule_toggle">%1$s，点击展开控制</string>
+  <string name="overlay_peek_restore">%1$s，点击呼出浮窗</string>
+  <string name="overlay_tuck_edge">贴边收起</string>
+  <string name="overlay_restore_top_capsule">恢复顶部胶囊</string>
   <string name="overlay_supplement_hint">补充指令，Eta 会继续当前任务</string>
   <string name="overlay_send">发送</string>
   <string name="overlay_stopping">停止中</string>

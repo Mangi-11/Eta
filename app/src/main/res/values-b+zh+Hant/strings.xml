@@ -295,6 +295,9 @@
   <string name="voice_tap_to_speak">點按以說話</string>
   <string name="overlay_supplement">補充</string>
   <string name="overlay_capsule_toggle">%1$s，點擊展開控制</string>
+  <string name="overlay_peek_restore">%1$s，點擊呼出浮窗</string>
+  <string name="overlay_tuck_edge">貼邊收起</string>
+  <string name="overlay_restore_top_capsule">恢復頂部膠囊</string>
   <string name="overlay_supplement_hint">補充指令，Eta 會繼續目前任務</string>
   <string name="overlay_send">傳送</string>
   <string name="overlay_stopping">停止中</string>

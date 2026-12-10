@@ -280,6 +280,9 @@
   <string name="overlay_resume">Resume</string>
   <string name="overlay_supplement">Add input</string>
   <string name="overlay_capsule_toggle">%1$s. Tap to show controls</string>
+  <string name="overlay_peek_restore">%1$s. Tap to restore floating window</string>
+  <string name="overlay_tuck_edge">Dock to edge</string>
+  <string name="overlay_restore_top_capsule">Restore top capsule</string>
   <string name="overlay_supplement_hint">Add instructions; Eta continues the current task</string>
   <string name="overlay_send">Send</string>
   <string name="overlay_stopping">Stopping</string>

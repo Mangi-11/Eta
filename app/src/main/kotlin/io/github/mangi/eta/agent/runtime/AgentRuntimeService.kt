@@ -156,6 +156,13 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return false
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!destroyed) {
+            mainHandler.post { overlayHost.onConfigurationChanged() }
+        }
+    }
+
     override fun onDestroy() {
         // 须在取消本服务的运行之前判断，取消后注册表里查不到自己的运行
         val keepVirtualDisplay = guiOwnedOutsideRuntime()
