@@ -209,8 +209,9 @@ internal fun ConversationPaneTopBar(
                 .fillMaxWidth()
                 // 吸收顶栏空白区域的点击，避免穿透误触背后滚动上来的对话项，同时放行侧滑手势。
                 .pointerInput(Unit) { detectTapGestures { } }
+                // 会话侧栏恒居物理左侧，水平方向仅避让左侧缺口与系统栏，避免横屏右侧三键导航在分栏边界制造空白。
                 .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Left),
                 )
                 .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding + 4.dp)
                 .height(ConversationPanelMetrics.TopBarHeight),
@@ -421,7 +422,7 @@ internal fun ConversationPaneBottomDock(
     // 仅在侧边栏实际展开且当前窗口持有焦点时避让 IME，防止弹窗或主聊天页键盘触发侧栏重排。
     val applyIme = isRevealed && !selectionMode && LocalWindowInfo.current.isWindowFocused
     val safeDockInsets = rememberFloatingBottomBarInsets(
-        baseInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        baseInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Left),
         fixedBottomPadding = ConversationPanelMetrics.BottomDockVerticalPadding,
     )
     val dockInsets = if (applyIme) safeDockInsets.union(WindowInsets.ime) else safeDockInsets

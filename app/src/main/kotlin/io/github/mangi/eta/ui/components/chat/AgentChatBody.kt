@@ -17,27 +17,34 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +84,8 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ConversationBranchBoundary
 import io.github.mangi.eta.ui.state.AgentConversationRevisionReducer
+import io.github.mangi.eta.ui.layout.MaxChatContentWidth
+import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownStateCache
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -789,7 +798,17 @@ internal fun AgentConversationMessages(
     // afterContentPadding，确保跟到底部时最后一行停在输入器上方。
     val messagesBackdrop = if (assistantOverlay) null else rememberGlassBackdrop()
     CompositionLocalProvider(LocalOnChatItemExpand provides onExpandItem) {
-        Box(modifier = modifier.clipToBounds()) {
+        BoxWithConstraints(
+            modifier = modifier
+                .clipToBounds()
+                .then(if (!assistantOverlay) Modifier.horizontalCutoutPadding() else Modifier),
+        ) {
+            // 列表本身保持全宽接收滚动手势，仅通过 contentPadding 将宽屏消息流收敛在居中列内。
+            val sidePadding = if (assistantOverlay) {
+                0.dp
+            } else {
+                ((maxWidth - MaxChatContentWidth) / 2).coerceAtLeast(0.dp)
+            }
             LazyColumn(
                 state = scrollState,
                 verticalArrangement = Arrangement.Top,
@@ -800,7 +819,9 @@ internal fun AgentConversationMessages(
                     .nestedScroll(historyPaging.scrollConnection)
                     .overScrollVertical(),
                 contentPadding = PaddingValues(
+                    start = sidePadding,
                     top = topInset + if (assistantOverlay) 8.dp else 10.dp,
+                    end = sidePadding,
                     bottom = bottomInset + 14.dp,
                 ),
                 overscrollEffect = null,
@@ -1116,8 +1137,9 @@ internal fun AgentChatBottomBar(
     placeholderOverride: String? = null,
 ) {
     val surface = MiuixTheme.colorScheme.surface
+    // 横向安全区统一由内层 horizontalCutoutPadding 按当前窗格归属侧消费，底部 Insets 仅取底边以避免三键横屏重复留白。
     val bottomBarInsets = rememberFloatingBottomBarInsets(
-        baseInsets = WindowInsets.navigationBars,
+        baseInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
         fixedBottomPadding = 10.dp,
     )
     Box(
@@ -1138,48 +1160,56 @@ internal fun AgentChatBottomBar(
                     ),
                 ),
         )
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(bottomBarInsets)
-                .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+                .horizontalCutoutPadding(),
         ) {
-            AgentChatInputBar(
-                input = input,
-                isCompacting = isCompacting,
-                contextUsage = contextUsage,
-                showContextUsage = showContextUsage,
-                isStreaming = isStreaming,
-                reasoningEffort = reasoningEffort,
-                availableReasoningEfforts = availableReasoningEfforts,
-                pendingImages = pendingImages,
-                pendingFileReferences = pendingFileReferences,
-                queuedMessages = queuedMessages,
-                inputSyncVersion = inputSyncVersion,
-                focusInputOnSync = focusInputOnSync,
-                isEditingMessage = messageEdit != null,
-                editHasLaterTurns = messageEdit?.hasLaterTurns == true,
-                preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
-                onSubmit = onSubmit,
-                onInterruptAndSubmit = onInterruptAndSubmit,
-                onSteerQueuedMessage = onSteerQueuedMessage,
-                onRecallQueuedMessage = onRecallQueuedMessage,
-                onRemoveQueuedMessage = onRemoveQueuedMessage,
-                onReasoningEffortChange = onReasoningEffortChange,
-                onCompactContext = onCompactContext,
-                canCompactContext = canCompactContext,
-                onStop = onStop,
-                onAttachImage = onAttachImage,
-                onRemoveImage = onRemoveImage,
-                onAttachFiles = onAttachFiles,
-                onAttachFolder = onAttachFolder,
-                onAttachFilePath = onAttachFilePath,
-                onRemoveFileReference = onRemoveFileReference,
-                onCancelMessageEdit = onCancelMessageEdit,
-                glassBackdrop = glassBackdrop,
-                placeholderOverride = placeholderOverride,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier
+                    .widthIn(max = MaxChatContentWidth)
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(bottomBarInsets)
+                    .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+            ) {
+                AgentChatInputBar(
+                    input = input,
+                    isCompacting = isCompacting,
+                    contextUsage = contextUsage,
+                    showContextUsage = showContextUsage,
+                    isStreaming = isStreaming,
+                    reasoningEffort = reasoningEffort,
+                    availableReasoningEfforts = availableReasoningEfforts,
+                    pendingImages = pendingImages,
+                    pendingFileReferences = pendingFileReferences,
+                    queuedMessages = queuedMessages,
+                    inputSyncVersion = inputSyncVersion,
+                    focusInputOnSync = focusInputOnSync,
+                    isEditingMessage = messageEdit != null,
+                    editHasLaterTurns = messageEdit?.hasLaterTurns == true,
+                    preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
+                    onSubmit = onSubmit,
+                    onInterruptAndSubmit = onInterruptAndSubmit,
+                    onSteerQueuedMessage = onSteerQueuedMessage,
+                    onRecallQueuedMessage = onRecallQueuedMessage,
+                    onRemoveQueuedMessage = onRemoveQueuedMessage,
+                    onReasoningEffortChange = onReasoningEffortChange,
+                    onCompactContext = onCompactContext,
+                    canCompactContext = canCompactContext,
+                    onStop = onStop,
+                    onAttachImage = onAttachImage,
+                    onRemoveImage = onRemoveImage,
+                    onAttachFiles = onAttachFiles,
+                    onAttachFolder = onAttachFolder,
+                    onAttachFilePath = onAttachFilePath,
+                    onRemoveFileReference = onRemoveFileReference,
+                    onCancelMessageEdit = onCancelMessageEdit,
+                    glassBackdrop = glassBackdrop,
+                    placeholderOverride = placeholderOverride,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -1221,6 +1251,9 @@ internal fun shouldRequestInitialBottom(
     isUserDragging: Boolean,
 ): Boolean = isStreaming && keepBottomAnchored && !isUserDragging
 
+private val EmptyChatMaxContentWidth = 620.dp
+private val EmptyChatCompactHeightThreshold = 420.dp
+
 @Composable
 private fun EmptyChatState(
     showSuggestions: Boolean,
@@ -1252,86 +1285,107 @@ private fun EmptyChatState(
         ),
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .horizontalCutoutPadding(),
+    ) {
+        val isCompactHeight = maxHeight < EmptyChatCompactHeightThreshold
+        // 内容矮于视口时垂直居中，横屏矮视口或软键盘抬起超出高度时自动转为纵向可滚动，防止标题顶穿顶栏。
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = 56.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(vertical = if (isCompactHeight) 12.dp else 20.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            if (character != null) {
-                val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-                CharacterAvatar(
-                    name = character.characterName,
-                    avatarPath = character.avatarPath,
-                    size = 68.dp,
-                    shape = CircleShape,
-                    borderWidth = 0.5.dp,
-                    borderColor = if (isDark) {
-                        Color.White.copy(alpha = 0.14f)
-                    } else {
-                        Color.Black.copy(alpha = 0.08f)
-                    },
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = character.characterName,
-                    style = MiuixTheme.textStyles.title2.copy(
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp,
-                    ),
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.chat_character_story_start),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.ui_how_can_i_help_you_e75391),
-                    style = MiuixTheme.textStyles.title2.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.2).sp,
-                    ),
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(26.dp))
-            }
-
-            AnimatedVisibility(
-                visible = showSuggestions && !isCharacterConversation,
-                enter = fadeIn(
-                    animationSpec = tween(durationMillis = 220)
-                ) + slideInVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                    initialOffsetY = { it / 3 },
-                ),
-                exit = fadeOut(
-                    animationSpec = tween(durationMillis = 130)
-                ) + slideOutVertically(
-                    animationSpec = tween(durationMillis = 180),
-                    targetOffsetY = { it / 4 },
-                ),
+            Column(
+                modifier = Modifier
+                    .widthIn(max = EmptyChatMaxContentWidth)
+                    .fillMaxWidth()
+                    .padding(bottom = if (isCompactHeight) 0.dp else 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                if (character != null) {
+                    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+                    CharacterAvatar(
+                        name = character.characterName,
+                        avatarPath = character.avatarPath,
+                        size = if (isCompactHeight) 52.dp else 68.dp,
+                        shape = CircleShape,
+                        borderWidth = 0.5.dp,
+                        borderColor = if (isDark) {
+                            Color.White.copy(alpha = 0.14f)
+                        } else {
+                            Color.Black.copy(alpha = 0.08f)
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 14.dp))
+                    Text(
+                        text = character.characterName,
+                        style = MiuixTheme.textStyles.title2.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
+                    Text(
+                        text = stringResource(R.string.chat_character_story_start),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.ui_how_can_i_help_you_e75391),
+                        style = MiuixTheme.textStyles.title2.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                        ),
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showSuggestions && !isCharacterConversation,
+                    enter = fadeIn(
+                        animationSpec = tween(durationMillis = 220)
+                    ) + slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        initialOffsetY = { it / 3 },
+                    ),
+                    exit = fadeOut(
+                        animationSpec = tween(durationMillis = 130)
+                    ) + slideOutVertically(
+                        animationSpec = tween(durationMillis = 180),
+                        targetOffsetY = { it / 4 },
+                    ),
                 ) {
-                    suggestions.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rowItems.forEach { item ->
-                                SuggestionCard(
-                                    item = item,
-                                    onClick = { onSuggestionClick(item.prompt) },
-                                    modifier = Modifier.weight(1f),
-                                )
+                    val cardSpacing = if (isCompactHeight) 8.dp else 10.dp
+                    Column(
+                        modifier = Modifier.padding(
+                            top = if (isCompactHeight) 14.dp else 26.dp,
+                            start = 20.dp,
+                            end = 20.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(cardSpacing),
+                    ) {
+                        suggestions.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowItems.forEach { item ->
+                                    SuggestionCard(
+                                        item = item,
+                                        compact = isCompactHeight,
+                                        onClick = { onSuggestionClick(item.prompt) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1346,6 +1400,7 @@ private fun SuggestionCard(
     item: SuggestionItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val ink = MiuixTheme.colorScheme.onSurface.copy(alpha = 1f)
@@ -1364,7 +1419,7 @@ private fun SuggestionCard(
     Row(
         modifier = modifier
             .then(shapeModifier)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 10.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

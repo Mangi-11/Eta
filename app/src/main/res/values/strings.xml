@@ -921,6 +921,7 @@
   <string name="settings_open_assistant_failed">Couldn\'t open default assistant settings</string>
   <string name="settings_model_not_selected">No model selected</string>
   <string name="settings_not_configured">Not configured</string>
+  <string name="settings_select_item_hint">Select a setting</string>
   <string name="status_authorized">Authorized</string>
   <string name="status_unauthorized">Not authorized</string>
   <string name="status_enabled">Enabled</string>

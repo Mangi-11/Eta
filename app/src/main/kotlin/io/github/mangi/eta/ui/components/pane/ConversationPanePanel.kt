@@ -162,6 +162,7 @@ internal fun ConversationPanePanel(
     onOpenScheduledTasks: () -> Unit = {},
     onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
+    showEdgeBorder: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     // 兼容上层接口保留的跳转参数；角色、工具与 Skills 统一收口到设置页。
@@ -337,7 +338,7 @@ internal fun ConversationPanePanel(
                                 .fillMaxSize()
                                 .clipToBounds()
                                 .windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Left),
                                 )
                                 .then(listScrollModifier),
                             contentPadding = PaddingValues(
@@ -679,14 +680,16 @@ internal fun ConversationPanePanel(
                 }
             }
 
-            // 侧栏物理右侧细微收边，保证浅/深/纯黑模式下与右侧聊天舞台始终保持利落边界。
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(0.5.dp)
-                    .background(conversationPaneEdgeBorderColor()),
-            )
+            if (showEdgeBorder) {
+                // 侧栏物理右侧细微收边，保证浅/深/纯黑模式下与右侧聊天舞台始终保持利落边界。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(0.5.dp)
+                        .background(conversationPaneEdgeBorderColor()),
+                )
+            }
         }
     }
 }

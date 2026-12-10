@@ -83,6 +83,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
 import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.markdown.StaticMarkdown
@@ -509,9 +510,10 @@ private fun UserMessageBubble(
                 }
                 if (hasTextBubble) {
                     val bubbleShape = if (assistantOverlay) OverlayUserBubbleShape else UserBubbleShape
+                    val maxBubbleWidth = if (assistantOverlay) 248.dp else if (rememberIsWideScreen()) 520.dp else 316.dp
                     Column(
                         modifier = Modifier
-                            .widthIn(max = 316.dp)
+                            .widthIn(max = maxBubbleWidth)
                             .clip(bubbleShape)
                             .background(
                                 color = if (assistantOverlay) {
@@ -644,9 +646,10 @@ private fun UserMessageImages(
         twoUp -> 148.dp
         else -> 124.dp
     }
+    val maxBubbleWidth = if (assistantOverlay) 248.dp else if (rememberIsWideScreen()) 520.dp else 316.dp
     val rowModifier = if (images.size > 2) {
         Modifier
-            .widthIn(max = if (assistantOverlay) 248.dp else 316.dp)
+            .widthIn(max = maxBubbleWidth)
             .horizontalScroll(rememberScrollState())
     } else {
         Modifier

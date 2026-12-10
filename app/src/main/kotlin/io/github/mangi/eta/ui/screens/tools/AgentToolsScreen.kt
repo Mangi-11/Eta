@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,6 +48,7 @@ import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.components.PageBottomSpacer
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
+import io.github.mangi.eta.ui.layout.MaxPageContentWidth
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.AgentToolsUiState
@@ -157,23 +159,29 @@ fun AgentToolsScreen(
         isContentScrolled = isContentScrolled,
         topBarBottomContent = { backdrop ->
             val fallbackBackdrop = rememberLayerBackdrop()
-            GlassSegmentedTabRow(
-                tabs = listOf(
-                    stringResource(R.string.capability_current_device),
-                    stringResource(R.string.capability_all),
-                ),
-                selectedIndex = pagerState.targetPage,
-                onSelect = { index ->
-                    showAll = index == 1
-                    coroutineScope.launch { pagerState.springAnimateToPage(index) }
-                },
-                backdrop = backdrop ?: fallbackBackdrop,
-                surfaceAlpha = if (backdrop != null && contentUnderTopBar) 1f else 0f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = GlassTopAppBarDefaults.HorizontalPadding)
-                    .padding(top = 6.dp, bottom = 12.dp),
-            )
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                GlassSegmentedTabRow(
+                    tabs = listOf(
+                        stringResource(R.string.capability_current_device),
+                        stringResource(R.string.capability_all),
+                    ),
+                    selectedIndex = pagerState.targetPage,
+                    onSelect = { index ->
+                        showAll = index == 1
+                        coroutineScope.launch { pagerState.springAnimateToPage(index) }
+                    },
+                    backdrop = backdrop ?: fallbackBackdrop,
+                    surfaceAlpha = if (backdrop != null && contentUnderTopBar) 1f else 0f,
+                    modifier = Modifier
+                        .widthIn(max = MaxPageContentWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = GlassTopAppBarDefaults.HorizontalPadding)
+                        .padding(top = 6.dp, bottom = 12.dp),
+                )
+            }
         },
     ) { innerPadding, activeScrollBehavior, sidePadding ->
         HorizontalPager(

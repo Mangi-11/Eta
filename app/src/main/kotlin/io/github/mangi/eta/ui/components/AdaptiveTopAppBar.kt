@@ -1,10 +1,13 @@
 package io.github.mangi.eta.ui.components
 
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
+import io.github.mangi.eta.ui.app.LocalHorizontalCutoutSides
+import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -33,17 +36,22 @@ fun AdaptiveTopAppBar(
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
+    val horizontalCutoutSides = LocalHorizontalCutoutSides.current
+    val overrideHorizontalInsets = horizontalCutoutSides != WindowInsetsSides.Horizontal
+    val barContentModifier = if (overrideHorizontalInsets) Modifier.horizontalCutoutPadding() else Modifier
     if (isContentScrolled != null) {
         GlassTopAppBar(
             title = title,
             isContentScrolled = isContentScrolled,
             modifier = modifier,
+            contentModifier = barContentModifier,
             expandable = expandable,
             progressiveBlur = progressiveBlur,
             backdrop = backdrop,
             subtitle = subtitle,
             scrollBehavior = scrollBehavior,
             bandBrush = bandBrush,
+            defaultWindowInsetsPadding = !overrideHorizontalInsets,
             navigationIcon = navigationIcon,
             actions = actions,
             bottomContent = bottomContent,
@@ -52,12 +60,14 @@ fun AdaptiveTopAppBar(
         GlassTopAppBar(
             title = title,
             modifier = modifier,
+            contentModifier = barContentModifier,
             expandable = expandable,
             progressiveBlur = progressiveBlur,
             backdrop = backdrop,
             subtitle = subtitle,
             scrollBehavior = scrollBehavior,
             bandBrush = bandBrush,
+            defaultWindowInsetsPadding = !overrideHorizontalInsets,
             navigationIcon = navigationIcon,
             actions = actions,
             bottomContent = bottomContent,

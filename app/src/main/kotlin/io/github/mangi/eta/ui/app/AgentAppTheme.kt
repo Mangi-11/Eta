@@ -95,6 +95,7 @@ fun AgentAppTheme(
                 LocalContentColor provides themedColors.onBackground,
                 LocalAppearanceSettings provides appearance,
                 LocalResolvedDarkMode provides isDark,
+                LocalPlatformDensity provides baseDensity,
                 LocalDensity provides appDensity,
             ) {
                 if (provideGlassHost) {

@@ -907,6 +907,7 @@
   <string name="settings_open_assistant_failed">无法打开默认助理设置</string>
   <string name="settings_model_not_selected">未选择模型</string>
   <string name="settings_not_configured">未配置</string>
+  <string name="settings_select_item_hint">选择一个设置项</string>
   <string name="status_authorized">已授权</string>
   <string name="status_unauthorized">未授权</string>
   <string name="status_enabled">已启用</string>

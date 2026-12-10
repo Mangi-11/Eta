@@ -895,6 +895,7 @@
   <string name="settings_open_assistant_failed">無法開啟預設助理設定</string>
   <string name="settings_model_not_selected">尚未選擇模型</string>
   <string name="settings_not_configured">尚未設定</string>
+  <string name="settings_select_item_hint">選擇一個設定項</string>
   <string name="status_authorized">已授權</string>
   <string name="status_unauthorized">未授權</string>
   <string name="status_enabled">已啟用</string>

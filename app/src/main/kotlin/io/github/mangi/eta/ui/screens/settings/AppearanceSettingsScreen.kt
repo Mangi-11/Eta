@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.screens.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -62,7 +65,6 @@ import io.github.mangi.eta.ui.app.rememberAppearanceThemeColors
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
@@ -86,12 +88,12 @@ private const val MIN_DENSITY_PERCENT = (MIN_APPEARANCE_DENSITY_SCALE * 100f)
 private const val MAX_DENSITY_PERCENT = (MAX_APPEARANCE_DENSITY_SCALE * 100f)
 private val DENSITY_KEY_POINTS = listOf(80f, 90f, 100f, 110f)
 private val DEFAULT_ILLUSTRATION_GRADIENT = listOf(Color(0xFF406EFF), Color(0xFF55B9FA))
+private val PREVIEW_WIDE_MIN_WIDTH = 560.dp
 
 @Composable
 internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val appearance = LocalAppearanceSettings.current
     val isDark = LocalResolvedDarkMode.current
-    val isWideScreen = rememberIsWideScreen()
     val isBlurSupported = isRuntimeShaderSupported()
     val coroutineScope = rememberCoroutineScope()
 
@@ -169,31 +171,35 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
         },
     ) {
         item(key = "appearance_preview") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ThemeModePreview(
-                    title = stringResource(R.string.appearance_theme_light),
-                    appearance = appearance,
-                    dark = false,
-                    wide = isWideScreen,
-                    isSelected = !isDark,
-                    onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.LIGHT) } },
-                    modifier = Modifier.weight(1f),
-                )
-                ThemeModePreview(
-                    title = stringResource(R.string.appearance_theme_dark),
-                    appearance = appearance,
-                    dark = true,
-                    wide = isWideScreen,
-                    isSelected = isDark,
-                    onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.DARK) } },
-                    modifier = Modifier.weight(1f),
-                )
+            // 双栏设置右侧详情窗格在中等平板上可能窄于 560.dp，按实际容器宽度决定插画比例而非全局窗口宽度。
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isWideContainer = maxWidth >= PREVIEW_WIDE_MIN_WIDTH
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ThemeModePreview(
+                        title = stringResource(R.string.appearance_theme_light),
+                        appearance = appearance,
+                        dark = false,
+                        wide = isWideContainer,
+                        isSelected = !isDark,
+                        onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.LIGHT) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeModePreview(
+                        title = stringResource(R.string.appearance_theme_dark),
+                        appearance = appearance,
+                        dark = true,
+                        wide = isWideContainer,
+                        isSelected = isDark,
+                        onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.DARK) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
 
@@ -388,6 +394,17 @@ private fun ThemeModePreview(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val primaryColor = MiuixTheme.colorScheme.primary
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) primaryColor else primaryColor.copy(alpha = 0f),
+        animationSpec = tween(durationMillis = 180),
+        label = "themePreviewBorder",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isSelected) primaryColor else MiuixTheme.colorScheme.onSurfaceSecondary,
+        animationSpec = tween(durationMillis = 180),
+        label = "themePreviewLabel",
+    )
     Card(
         modifier = modifier.semantics(mergeDescendants = true) {
             role = Role.RadioButton
@@ -403,7 +420,7 @@ private fun ThemeModePreview(
                 .fillMaxWidth()
                 .squircleBorder(
                     width = 3.dp,
-                    color = if (isSelected) MiuixTheme.colorScheme.primary else Color.Transparent,
+                    color = borderColor,
                     cornerRadius = 26.dp,
                 )
                 .padding(6.dp),
@@ -424,11 +441,7 @@ private fun ThemeModePreview(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp),
-            color = if (isSelected) {
-                MiuixTheme.colorScheme.primary
-            } else {
-                MiuixTheme.colorScheme.onSurfaceSecondary
-            },
+            color = labelColor,
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,

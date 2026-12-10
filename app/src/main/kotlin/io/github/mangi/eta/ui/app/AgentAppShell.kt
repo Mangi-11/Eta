@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,7 +50,9 @@ import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.progressiveTopBarBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
+import io.github.mangi.eta.ui.layout.DockedConversationPaneMinWidth
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
+import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
@@ -136,16 +140,32 @@ internal fun AgentAppShell(
     onOpenCharacter: () -> Unit = {},
     onHomeNewConversationInContext: (() -> Unit)? = null,
     onEditCurrentProject: (() -> Unit)? = null,
+    isDockedPaneExpanded: Boolean = true,
+    onToggleDockedPane: (() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val isDockedMode = conversationPaneState != null &&
+        currentRoute is AppRoute.Home &&
+        rememberWindowWidthDp() >= DockedConversationPaneMinWidth
+    val handleToggleConversationPane: () -> Unit = {
+        if (isDockedMode && onToggleDockedPane != null) {
+            onToggleDockedPane()
+        } else if (isConversationPaneOpen) {
+            onDismissConversationPane()
+        } else {
+            onOpenConversationPane()
+        }
+    }
+
     val pageContent: @Composable () -> Unit = {
         // 首页顶栏高度固定，不参与折叠；未绑定顶栏的滚动行为会吞掉聊天列表的单向滑动。
         val scrollBehavior = if (currentRoute is AppRoute.Home) null else MiuixScrollBehavior()
         val pageBackdrop = rememberGlassBackdrop()
+        val horizontalCutoutSides = LocalHorizontalCutoutSides.current
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets.safeDrawing.only(
-                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                WindowInsetsSides.Top + horizontalCutoutSides,
             ),
             topBar = {
                 if (currentRoute !is AppRoute.Settings) {
@@ -155,7 +175,8 @@ internal fun AgentAppShell(
                         scrollBehavior = scrollBehavior,
                         backdrop = pageBackdrop,
                         onBack = onBack,
-                        onOpenConversationPane = onOpenConversationPane,
+                        onOpenConversationPane = handleToggleConversationPane,
+                        isDockedSidebarExpanded = isDockedMode && isDockedPaneExpanded,
                         onNewConversation = onHomeNewConversationInContext ?: onNewConversation,
                         onOpenTerminal = onOpenTerminal,
                         onOpenBrowser = onOpenBrowser,
@@ -220,6 +241,8 @@ internal fun AgentAppShell(
                 onOpenPermissions = onOpenPermissions,
                 activeModelLabel = homeModelPickerState?.selectedModel?.displayName,
                 hasPermissionAttention = hasPermissionAttention,
+                dockedExpanded = isDockedPaneExpanded,
+                onToggleDocked = onToggleDockedPane,
             ) {
                 pageContent()
             }
@@ -247,6 +270,7 @@ private fun AgentTopBar(
     backdrop: Backdrop?,
     onBack: () -> Unit,
     onOpenConversationPane: () -> Unit,
+    isDockedSidebarExpanded: Boolean,
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -264,6 +288,7 @@ private fun AgentTopBar(
             backdrop = backdrop,
             isCurrentRoute = isCurrentRoute,
             onOpenConversationPane = onOpenConversationPane,
+            isDockedSidebarExpanded = isDockedSidebarExpanded,
             onNewConversation = onNewConversation,
             onOpenTerminal = onOpenTerminal,
             onOpenBrowser = onOpenBrowser,
@@ -296,6 +321,7 @@ private fun HomeTopBar(
     backdrop: Backdrop?,
     isCurrentRoute: Boolean,
     onOpenConversationPane: () -> Unit,
+    isDockedSidebarExpanded: Boolean,
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -303,6 +329,16 @@ private fun HomeTopBar(
     centerContent: @Composable () -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
+    val horizontalCutoutSides = LocalHorizontalCutoutSides.current
+    val sidebarIconTint by animateColorAsState(
+        targetValue = if (isDockedSidebarExpanded) {
+            MiuixTheme.colorScheme.primary
+        } else {
+            MiuixTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "HomeSidebarButtonTint",
+    )
     val progressiveSource = progressiveTopBarBackdrop(backdrop)
     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
     var backgroundCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -333,8 +369,8 @@ private fun HomeTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                .windowInsetsPadding(WindowInsets.displayCutout.only(horizontalCutoutSides))
+                .windowInsetsPadding(WindowInsets.navigationBars.only(horizontalCutoutSides))
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
                 .height(60.dp)
                 .pointerInput(Unit) {
@@ -350,7 +386,7 @@ private fun HomeTopBar(
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Sidebar),
                     modifier = Modifier.size(28.dp),
-                    tint = MiuixTheme.colorScheme.onSurface,
+                    tint = sidebarIconTint,
                     contentDescription = stringResource(R.string.action_conversation_history),
                 )
             }

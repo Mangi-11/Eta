@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.app.LocalShowTopBarBackButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
@@ -19,7 +20,7 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 二级页面统一 OS4 玻璃返回按钮，保持图标、语义、RTL 方向与点击区域一致。
+ * 二级页面统一 OS4 玻璃返回按钮，保持图标、语义、RTL 方向与点击区域一致；双栏详情根页可按需隐藏。
  */
 @Composable
 fun TopBarBackButton(
@@ -27,6 +28,7 @@ fun TopBarBackButton(
     modifier: Modifier = Modifier,
     backdrop: Backdrop? = null,
 ) {
+    if (!LocalShowTopBarBackButton.current) return
     GlassIconButton(
         onClick = onClick,
         backdrop = backdrop,

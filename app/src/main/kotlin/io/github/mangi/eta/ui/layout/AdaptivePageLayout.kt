@@ -5,6 +5,9 @@ import android.view.View
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -13,34 +16,80 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.ui.app.LocalHorizontalCutoutSides
+import io.github.mangi.eta.ui.app.LocalPlatformDensity
 import kotlin.math.roundToInt
 
-private val WideScreenMinWidth = 600.dp
-private val MaxPageContentWidth = 800.dp
-private const val FLOATING_BOTTOM_CORNER_LIFT_RATIO = 0.42f
-private val FloatingBottomMinTotalPadding = 12.dp
-private val FloatingBottomMaxCornerTotalPadding = 26.dp
+internal val WideScreenMinWidth = 600.dp
+internal val DockedConversationPaneMinWidth = 840.dp
+internal val MaxPageContentWidth = 840.dp
+internal val MaxChatContentWidth = 820.dp
+
+internal val DualPaneMasterMinWidth = 340.dp
+internal val DualPaneMasterMaxWidth = 380.dp
+internal val DualPaneDetailMinWidth = 420.dp
+internal val DualPaneDividerWidth = 1.dp
+internal val DualPaneMinWidth = DualPaneMasterMinWidth + DualPaneDividerWidth + DualPaneDetailMinWidth
+
+@Immutable
+internal data class HorizontalSafeInsets(
+    val start: Dp,
+    val end: Dp,
+)
+
+@Composable
+internal fun rememberHorizontalSafeInsets(): HorizontalSafeInsets {
+    val layoutDirection = LocalLayoutDirection.current
+    val padding = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
+    return HorizontalSafeInsets(
+        start = padding.calculateStartPadding(layoutDirection),
+        end = padding.calculateEndPadding(layoutDirection),
+    )
+}
+
+internal fun calculateDualPaneMasterWidth(availableWidth: Dp): Dp =
+    (availableWidth * 0.36f).coerceIn(DualPaneMasterMinWidth, DualPaneMasterMaxWidth)
+
+internal fun adaptiveGridColumnCount(
+    availableWidth: Dp,
+    minColumnWidth: Dp = 180.dp,
+    minColumns: Int = 2,
+    maxColumns: Int = 4,
+): Int {
+    if (availableWidth <= 0.dp) return minColumns
+    val raw = (availableWidth / minColumnWidth).toInt()
+    return raw.coerceIn(minColumns, maxColumns)
+}
+
+@Composable
+fun rememberWindowWidthDp(): Dp {
+    val containerSize = LocalWindowInfo.current.containerSize
+    val density = LocalPlatformDensity.current ?: LocalDensity.current
+    return with(density) { containerSize.width.toDp() }
+}
 
 @Composable
 fun rememberIsWideScreen(): Boolean {
     val containerSize = LocalWindowInfo.current.containerSize
-    val density = LocalDensity.current
+    val density = LocalPlatformDensity.current ?: LocalDensity.current
     return isWideScreen(containerSize.width, density)
 }
 
-internal fun isWideScreen(containerWidthPx: Int, density: androidx.compose.ui.unit.Density): Boolean =
+internal fun isWideScreen(containerWidthPx: Int, density: Density): Boolean =
     with(density) { containerWidthPx.toDp() >= WideScreenMinWidth }
 
 /**
@@ -49,12 +98,12 @@ internal fun isWideScreen(containerWidthPx: Int, density: androidx.compose.ui.un
 @Composable
 fun WidePageContent(
     modifier: Modifier = Modifier,
+    maxContentWidth: Dp = MaxPageContentWidth,
     content: @Composable (sidePadding: Dp) -> Unit,
 ) {
-    val isWideScreen = rememberIsWideScreen()
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val sidePadding = if (isWideScreen) {
-            ((maxWidth - MaxPageContentWidth) / 2).coerceAtLeast(0.dp)
+        val sidePadding = if (maxWidth > maxContentWidth) {
+            ((maxWidth - maxContentWidth) / 2).coerceAtLeast(0.dp)
         } else {
             0.dp
         }
@@ -63,14 +112,18 @@ fun WidePageContent(
 }
 
 /**
- * 二级页内容只补水平方向的屏幕缺口与手势区；顶部由 TopAppBar、底部由页面末尾留白负责。
+ * 二级页与舞台内容只补当前窗格归属侧的水平屏幕缺口与手势区；双栏模式下左右窗格仅各自避让外侧边缘。
  */
 @Composable
 fun Modifier.horizontalCutoutPadding(): Modifier = windowInsetsPadding(
     WindowInsets.displayCutout
         .union(WindowInsets.navigationBars)
-        .only(WindowInsetsSides.Horizontal),
+        .only(LocalHorizontalCutoutSides.current),
 )
+
+private const val FLOATING_BOTTOM_CORNER_LIFT_RATIO = 0.42f
+private val FloatingBottomMinTotalPadding = 12.dp
+private val FloatingBottomMaxCornerTotalPadding = 26.dp
 
 /**
  * 为贴底悬浮胶囊计算安全 WindowInsets（不含外层自持的 [fixedBottomPadding]）：
