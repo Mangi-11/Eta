@@ -416,6 +416,7 @@ internal class AgentRuntimeOverlayHost(
                     .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
                 AgentAppTheme(
                     appearance = appearance,
+                    applyDensityScale = false,
                 ) {
                     // 部分 ROM 会给 TYPE_ACCESSIBILITY_OVERLAY 分配软件 Canvas；Miuix 的
                     // RuntimeShader 只检查系统版本，因此系统浮层统一使用无 RuntimeShader 的圆角回退。

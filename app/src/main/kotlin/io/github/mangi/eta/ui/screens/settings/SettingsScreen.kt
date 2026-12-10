@@ -513,6 +513,7 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.appearance_title),
+                    summary = stringResource(R.string.appearance_summary),
                     onClick = { onNavigate(AppRoute.AppearanceSettings) },
                 )
                 ArrowPreference(

@@ -15,10 +15,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.data.model.DEFAULT_APPEARANCE_DENSITY_SCALE
+import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.ui.components.DemandSceneBackdrop
 import io.github.mangi.eta.ui.components.TopLayerHost
 import io.github.mangi.eta.ui.components.TopLayerState
@@ -27,6 +31,7 @@ import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
@@ -39,6 +44,7 @@ import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.MiuixPopupHost
 fun AgentAppTheme(
     appearance: AppearanceSettings,
     provideGlassHost: Boolean = false,
+    applyDensityScale: Boolean = true,
     onResolvedDarkModeChange: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -48,51 +54,39 @@ fun AgentAppTheme(
         AppearanceThemeMode.LIGHT -> false
         AppearanceThemeMode.DARK -> true
     }
-    val colorSchemeMode = when {
-        !appearance.monetEnabled && appearance.themeMode == AppearanceThemeMode.LIGHT -> ColorSchemeMode.Light
-        !appearance.monetEnabled && appearance.themeMode == AppearanceThemeMode.DARK -> ColorSchemeMode.Dark
-        !appearance.monetEnabled -> ColorSchemeMode.System
-        appearance.themeMode == AppearanceThemeMode.LIGHT -> ColorSchemeMode.MonetLight
-        appearance.themeMode == AppearanceThemeMode.DARK -> ColorSchemeMode.MonetDark
-        else -> ColorSchemeMode.MonetSystem
-    }
-    val systemSeedColor = if (
-        appearance.monetEnabled &&
-        appearance.accentColor == AppearanceAccentColor.SYSTEM &&
-        appearance.paletteStyle != AppearancePaletteStyle.TONAL_SPOT
-    ) {
-        platformDynamicColors(isDark).primary
-    } else {
-        null
-    }
-    val keyColor = when {
-        !appearance.monetEnabled -> null
-        appearance.accentColor == AppearanceAccentColor.SYSTEM -> systemSeedColor
-        else -> appearance.accentColor.seedColor()
-    }
-    val controller = remember(appearance, colorSchemeMode, keyColor, isDark) {
-        ThemeController(
-            colorSchemeMode = colorSchemeMode,
-            keyColor = keyColor,
-            colorSpec = ThemeColorSpec.Spec2025,
-            paletteStyle = appearance.paletteStyle.toMiuixPaletteStyle(),
-            isDark = isDark,
-        )
-    }
+    val controller = rememberAppearanceThemeController(
+        appearance = appearance,
+        isDark = isDark,
+        preserveSystemMode = true,
+    )
 
-    LaunchedEffect(isDark) { onResolvedDarkModeChange(isDark) }
+    var lastNotifiedDarkMode by remember { mutableStateOf<Boolean?>(null) }
+    SideEffect {
+        if (lastNotifiedDarkMode != isDark) {
+            lastNotifiedDarkMode = isDark
+            onResolvedDarkModeChange(isDark)
+        }
+    }
 
     MiuixTheme(controller = controller) {
         val baseColors = MiuixTheme.colorScheme
-        val pureBlack = appearance.monetEnabled && appearance.pureBlackEnabled && isDark
-        val themedColors = remember(baseColors, pureBlack) {
-            if (pureBlack) {
-                baseColors.copy(
-                    background = Color.Black,
-                    surface = Color.Black,
-                )
+        val themedColors = remember(baseColors, appearance.monetEnabled, appearance.pureBlackEnabled, isDark) {
+            applyPureBlackBackground(baseColors, appearance, isDark)
+        }
+        val baseDensity = LocalDensity.current
+        val effectiveScale = if (applyDensityScale) {
+            normalizeAppearanceDensityScale(appearance.densityScale)
+        } else {
+            DEFAULT_APPEARANCE_DENSITY_SCALE
+        }
+        val appDensity = remember(baseDensity, effectiveScale) {
+            if (effectiveScale == DEFAULT_APPEARANCE_DENSITY_SCALE) {
+                baseDensity
             } else {
-                baseColors
+                Density(
+                    density = baseDensity.density * effectiveScale,
+                    fontScale = baseDensity.fontScale,
+                )
             }
         }
 
@@ -100,11 +94,13 @@ fun AgentAppTheme(
             CompositionLocalProvider(
                 LocalContentColor provides themedColors.onBackground,
                 LocalAppearanceSettings provides appearance,
+                LocalResolvedDarkMode provides isDark,
+                LocalDensity provides appDensity,
             ) {
                 if (provideGlassHost) {
                     val surfaceColor = themedColors.surface
                     val delegateBackdrop = rememberGlassBackdrop(surfaceColor)
-                    val sceneBackdrop = remember(delegateBackdrop, surfaceColor) {
+                    val sceneBackdrop = remember(delegateBackdrop) {
                         delegateBackdrop?.let { DemandSceneBackdrop(it, fallbackColor = surfaceColor) }
                     }
                     val topLayer = remember { TopLayerState() }
@@ -114,6 +110,7 @@ fun AgentAppTheme(
                     val captureActive = hasActiveOverlay || sceneBackdrop?.isActive == true
                     if (sceneBackdrop != null) {
                         SideEffect {
+                            sceneBackdrop.fallbackColor = surfaceColor
                             sceneBackdrop.setDelegateAttached(captureActive)
                         }
                         LaunchedEffect(sceneBackdrop.isActive, hasActiveOverlay) {
@@ -165,6 +162,77 @@ fun AgentAppTheme(
             }
         }
     }
+}
+
+@Composable
+internal fun rememberAppearanceThemeColors(
+    appearance: AppearanceSettings,
+    isDark: Boolean,
+): Colors {
+    val rawColors = rememberAppearanceThemeController(
+        appearance = appearance,
+        isDark = isDark,
+        preserveSystemMode = false,
+    ).currentColors()
+    return remember(rawColors, appearance.monetEnabled, appearance.pureBlackEnabled, isDark) {
+        applyPureBlackBackground(rawColors, appearance, isDark)
+    }
+}
+
+@Composable
+private fun rememberAppearanceThemeController(
+    appearance: AppearanceSettings,
+    isDark: Boolean,
+    preserveSystemMode: Boolean,
+): ThemeController {
+    val colorSchemeMode = when {
+        !preserveSystemMode && appearance.monetEnabled && isDark -> ColorSchemeMode.MonetDark
+        !preserveSystemMode && appearance.monetEnabled -> ColorSchemeMode.MonetLight
+        !preserveSystemMode && isDark -> ColorSchemeMode.Dark
+        !preserveSystemMode -> ColorSchemeMode.Light
+        !appearance.monetEnabled && appearance.themeMode == AppearanceThemeMode.LIGHT -> ColorSchemeMode.Light
+        !appearance.monetEnabled && appearance.themeMode == AppearanceThemeMode.DARK -> ColorSchemeMode.Dark
+        !appearance.monetEnabled -> ColorSchemeMode.System
+        appearance.themeMode == AppearanceThemeMode.LIGHT -> ColorSchemeMode.MonetLight
+        appearance.themeMode == AppearanceThemeMode.DARK -> ColorSchemeMode.MonetDark
+        else -> ColorSchemeMode.MonetSystem
+    }
+    val systemSeedColor = if (
+        appearance.monetEnabled &&
+        appearance.accentColor == AppearanceAccentColor.SYSTEM &&
+        appearance.paletteStyle != AppearancePaletteStyle.TONAL_SPOT
+    ) {
+        platformDynamicColors(isDark).primary
+    } else {
+        null
+    }
+    val keyColor = when {
+        !appearance.monetEnabled -> null
+        appearance.accentColor == AppearanceAccentColor.SYSTEM -> systemSeedColor
+        else -> appearance.accentColor.seedColor()
+    }
+    return remember(colorSchemeMode, keyColor, appearance.paletteStyle, isDark) {
+        ThemeController(
+            colorSchemeMode = colorSchemeMode,
+            keyColor = keyColor,
+            colorSpec = ThemeColorSpec.Spec2025,
+            paletteStyle = appearance.paletteStyle.toMiuixPaletteStyle(),
+            isDark = isDark,
+        )
+    }
+}
+
+private fun applyPureBlackBackground(
+    colors: Colors,
+    appearance: AppearanceSettings,
+    isDark: Boolean,
+): Colors = if (appearance.monetEnabled && appearance.pureBlackEnabled && isDark) {
+    colors.copy(
+        background = Color.Black,
+        surface = Color.Black,
+    )
+} else {
+    colors
 }
 
 private fun AppearancePaletteStyle.toMiuixPaletteStyle(): ThemePaletteStyle = when (this) {

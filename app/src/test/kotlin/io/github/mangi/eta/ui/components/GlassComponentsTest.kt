@@ -364,17 +364,31 @@ class GlassComponentsTest {
             clickByText(activity, activity.getString(R.string.appearance_palette_cmf))
             repeat(4) { pumpFrames(activity, frameClock) }
 
-            // 验证主题模式切换
-            clickByText(activity, activity.getString(R.string.appearance_theme_mode))
-            repeat(4) { pumpFrames(activity, frameClock) }
-            val afterClickTexts = collectAllTexts(activity)
+            // 验证顶部浅色/深色预览卡片与跟随系统开关可见并可点击切换
+            val visibleTexts = collectAllTexts(activity)
             assertTrue(
-                "Expected Dark after clicking Theme mode. Available: $afterClickTexts",
-                afterClickTexts.any { it == activity.getString(R.string.appearance_theme_dark) },
+                "Expected Light and Dark preview cards. Available: $visibleTexts",
+                visibleTexts.contains(activity.getString(R.string.appearance_theme_light)) &&
+                    visibleTexts.contains(activity.getString(R.string.appearance_theme_dark)) &&
+                    visibleTexts.contains(activity.getString(R.string.appearance_theme_system)),
             )
-            appearance = appearance.copy(themeMode = AppearanceThemeMode.DARK)
-            pumpFrames(activity, frameClock)
+            clickByText(activity, activity.getString(R.string.appearance_theme_dark))
+            repeat(2) { pumpFrames(activity, frameClock) }
+            appearance = appearance.copy(themeMode = AppearanceThemeMode.DARK, monetEnabled = false)
+            repeat(4) { pumpFrames(activity, frameClock) }
             assertTrue(collectAllTexts(activity).any { it == activity.getString(R.string.appearance_title) })
+
+            // 收起 Monet 子项后验证界面缩放入口可点击弹出输入对话框
+            assertTrue(
+                "Expected Interface Scale item after collapsing Monet options",
+                collectAllTexts(activity).any { it == activity.getString(R.string.appearance_density_scale) },
+            )
+            clickByText(activity, activity.getString(R.string.appearance_density_scale))
+            repeat(4) { pumpFrames(activity, frameClock) }
+            assertTrue(
+                "Expected Confirm action inside DensityScaleDialog",
+                collectAllTexts(activity).any { it == activity.getString(R.string.action_confirm) },
+            )
         } finally {
             recomposer.cancel()
             scope.cancel()
