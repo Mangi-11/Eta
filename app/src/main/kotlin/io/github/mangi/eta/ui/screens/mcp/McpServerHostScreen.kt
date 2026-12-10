@@ -115,7 +115,6 @@ internal fun McpServerHostScreen(
             if (--McpHostTouchGuard.screens == 0) view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
         }
     }
-    remember { McpServerHostSettingsRepository.init(context) }
     val settings by McpServerHostSettingsRepository.settings.collectAsStateWithLifecycle()
     val status by EtaMcpServerHost.status.collectAsStateWithLifecycle()
     val calls by EtaMcpServerHost.recentCalls.collectAsStateWithLifecycle()
