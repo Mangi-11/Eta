@@ -42,6 +42,9 @@ class RootlessDeviceToolsTest {
             assertEquals("ACCESSIBILITY_UNAVAILABLE", JSONObject(result).getString("code"))
         }
         assertEquals("ROOT_REQUIRED", JSONObject(controller.pressKey("PASTE")).getString("code"))
+        listOf("", "MENU").forEach { button ->
+            assertEquals("INVALID_ARGUMENT", JSONObject(controller.pressKey(button)).getString("code"))
+        }
     }
 
     @Test
