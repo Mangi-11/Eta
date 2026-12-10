@@ -30,7 +30,11 @@ internal fun McpServerCallsScreen(onBack: () -> Unit) {
         onBack = onBack,
     ) {
         item(key = "calls") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 8.dp, bottom = 12.dp),
+            ) {
                 if (visible.isEmpty()) {
                     ListEmptyState(title = stringResource(R.string.mcp_host_calls_empty))
                 } else {

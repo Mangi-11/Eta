@@ -111,6 +111,15 @@ class LocaleResourcesTest {
         assertEquals("Breeno Memory", localizedString("en-US", R.string.capability_hook_breeno_memory))
         assertEquals("小布记忆", localizedString("zh-CN", R.string.capability_hook_breeno_memory))
         assertEquals("小布記憶", localizedString("zh-TW", R.string.capability_hook_breeno_memory))
+        assertEquals("Host on device", localizedString("en-US", R.string.mcp_group_local_service))
+        assertEquals("对外开放", localizedString("zh-CN", R.string.mcp_group_local_service))
+        assertEquals("對外開放", localizedString("zh-TW", R.string.mcp_group_local_service))
+        assertEquals("Local MCP server", localizedString("en-US", R.string.mcp_host_title))
+        assertEquals("本地 MCP 服务", localizedString("zh-CN", R.string.mcp_host_title))
+        assertEquals("本機 MCP 服務", localizedString("zh-TW", R.string.mcp_host_title))
+        assertEquals("External servers", localizedString("en-US", R.string.mcp_group_external_servers))
+        assertEquals("外部服务器", localizedString("zh-CN", R.string.mcp_group_external_servers))
+        assertEquals("外部伺服器", localizedString("zh-TW", R.string.mcp_group_external_servers))
     }
 
     @Test

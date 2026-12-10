@@ -53,6 +53,7 @@ import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.agent.mcp.server.McpServerToolBridge
 import io.github.mangi.eta.ui.app.rememberLocalNetworkPermissionRequest
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -78,6 +79,7 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Key
 import top.yukonga.miuix.kmp.icon.symbol.More
@@ -275,7 +277,11 @@ internal fun McpServerHostScreen(
         },
     ) {
         item(key = "switch") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 8.dp, bottom = 12.dp),
+            ) {
                 SwitchPreference(
                     title = stringResource(R.string.mcp_host_enable),
                     summary = when {
@@ -284,10 +290,16 @@ internal fun McpServerHostScreen(
                             stringResource(R.string.mcp_host_status_foreground_rejected)
                         status.error == EtaMcpServerHost.StatusError.BIND_FAILED ->
                             stringResource(R.string.mcp_host_status_bind_failed)
-                        else -> stringResource(R.string.mcp_host_entry_summary_stopped)
+                        else -> stringResource(R.string.mcp_host_entry_summary)
                     },
                     checked = settings.enabled,
                     onCheckedChange = { enabled -> update { it.copy(enabled = enabled) } },
+                )
+            }
+            if (!settings.enabled) {
+                FooterHint(
+                    text = stringResource(R.string.mcp_host_disabled_hint),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
         }
@@ -297,9 +309,19 @@ internal fun McpServerHostScreen(
         item(key = "connection") {
             SmallTitle(stringResource(R.string.mcp_host_group_connection))
             Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                ArrowPreference(
+                BasicComponent(
                     title = stringResource(R.string.mcp_host_url),
                     summary = urls.joinToString("\n"),
+                    endActions = {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .size(18.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        )
+                    },
                     onClick = { copyToClipboard(primaryUrl, sensitive = false) },
                 )
                 TokenRow(
@@ -322,7 +344,13 @@ internal fun McpServerHostScreen(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.mcp_host_port),
-                    summary = settings.port.toString(),
+                    endActions = {
+                        Text(
+                            text = settings.port.toString(),
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        )
+                    },
                     onClick = {
                         portState.setTextAndPlaceCursorAtEnd(settings.port.toString())
                         portError = false
@@ -355,14 +383,13 @@ internal fun McpServerHostScreen(
                         },
                     )
                 }
-                SwitchPreference(
-                    title = stringResource(R.string.mcp_host_allow_root),
-                    checked = settings.allowRoot && rootGranted,
-                    enabled = rootGranted,
-                    onCheckedChange = { enabled ->
-                        if (enabled) confirmRoot = true else update { it.copy(allowRoot = false) }
-                    },
-                )
+            }
+        }
+
+        item(key = "security") {
+            val since = System.currentTimeMillis() - MCP_CALLS_WINDOW_MS
+            SmallTitle(stringResource(R.string.mcp_host_group_security))
+            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 // 确认依赖通知：未授权时开关置灰显示为关闭，点按跳转系统通知设置
                 Box {
                     SwitchPreference(
@@ -387,12 +414,15 @@ internal fun McpServerHostScreen(
                         )
                     }
                 }
-            }
-        }
-
-        item(key = "calls") {
-            val since = System.currentTimeMillis() - MCP_CALLS_WINDOW_MS
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                SwitchPreference(
+                    title = stringResource(R.string.mcp_host_allow_root),
+                    summary = stringResource(R.string.mcp_host_allow_root_summary),
+                    checked = settings.allowRoot && rootGranted,
+                    enabled = rootGranted,
+                    onCheckedChange = { enabled ->
+                        if (enabled) confirmRoot = true else update { it.copy(allowRoot = false) }
+                    },
+                )
                 ArrowPreference(
                     title = stringResource(R.string.mcp_host_calls),
                     summary = stringResource(R.string.mcp_host_calls_summary, calls.count { it.atEpochMs >= since }),

@@ -255,6 +255,8 @@ internal fun McpServersScreen(
     ) {
         item(key = "host") {
             val hostStatus by EtaMcpServerHost.status.collectAsStateWithLifecycle()
+            val runningPort = hostStatus.port?.takeIf { hostStatus.running }
+            SmallTitle(stringResource(R.string.mcp_group_local_service))
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
@@ -262,9 +264,22 @@ internal fun McpServersScreen(
             ) {
                 ArrowPreference(
                     title = stringResource(R.string.mcp_host_title),
-                    summary = hostStatus.port?.takeIf { hostStatus.running }
-                        ?.let { stringResource(R.string.mcp_host_status_running, it) }
-                        ?: stringResource(R.string.mcp_host_entry_summary_stopped),
+                    summary = stringResource(R.string.mcp_host_entry_summary),
+                    endActions = {
+                        Text(
+                            text = if (runningPort != null) {
+                                stringResource(R.string.mcp_host_status_port, runningPort)
+                            } else {
+                                stringResource(R.string.status_disabled)
+                            },
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            color = if (runningPort != null) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantActions
+                            },
+                        )
+                    },
                     onClick = { onNavigate(AppRoute.McpServerHost) },
                 )
             }
@@ -277,7 +292,13 @@ internal fun McpServersScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
-                    SmallTitle(stringResource(R.string.mcp_configured_servers, servers.size))
+                    SmallTitle(
+                        if (servers.isEmpty()) {
+                            stringResource(R.string.mcp_group_external_servers)
+                        } else {
+                            stringResource(R.string.mcp_configured_servers, servers.size)
+                        },
+                    )
                 }
                 if (totalTools > 0) {
                     GroupBatchTogglePill(

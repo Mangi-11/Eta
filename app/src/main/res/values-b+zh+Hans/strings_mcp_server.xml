@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="mcp_host_title">Eta MCP 服务</string>
-    <string name="mcp_host_entry_summary_stopped">未开启 · 让其他 AI Agent 通过 Eta 使用这台手机</string>
-    <string name="mcp_host_enable">启用 Eta MCP 服务</string>
+    <string name="mcp_group_local_service">对外开放</string>
+    <string name="mcp_host_title">本地 MCP 服务</string>
+    <string name="mcp_host_entry_summary">向外部 AI Agent 开放这台手机的工具</string>
+    <string name="mcp_host_status_port">端口 %1$d</string>
+    <string name="mcp_host_enable">启用服务</string>
+    <string name="mcp_host_disabled_hint">开启后可供 Claude Code、Codex 等外部客户端通过本地或局域网调用手机工具，所有请求均需访问令牌校验</string>
     <string name="mcp_host_status_running">运行中 · 端口 %1$d</string>
     <string name="mcp_host_status_foreground_rejected">启动失败：系统拒绝了前台服务，请在 Eta 前台重试</string>
     <string name="mcp_host_status_bind_failed">启动失败：无法监听端口</string>
@@ -43,7 +46,9 @@
     <string name="mcp_host_tier_enable_title">开放「%1$s」？</string>
     <string name="mcp_host_tier_enable_message">持有访问令牌的程序将可以使用：%1$s</string>
     <string name="mcp_host_enable_action">开启</string>
+    <string name="mcp_host_group_security">安全与记录</string>
     <string name="mcp_host_allow_root">允许使用 Root</string>
+    <string name="mcp_host_allow_root_summary">允许外部客户端使用 Root Shell 与读取私有数据</string>
     <string name="mcp_host_allow_root_message">外部 Agent 将可以使用 Root Shell 并读取应用私有数据。</string>
     <string name="mcp_host_confirm_sensitive">敏感调用需在手机上确认</string>
     <string name="mcp_host_confirm_sensitive_summary">个人数据、验证码与凭据、系统修改每次都需在通知中批准</string>

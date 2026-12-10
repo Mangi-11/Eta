@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="mcp_host_title">Eta MCP server</string>
-    <string name="mcp_host_entry_summary_stopped">Off · Let other AI agents use this phone through Eta</string>
-    <string name="mcp_host_enable">Enable Eta MCP server</string>
+    <string name="mcp_group_local_service">Host on device</string>
+    <string name="mcp_host_title">Local MCP server</string>
+    <string name="mcp_host_entry_summary">Expose phone tools to external AI agents</string>
+    <string name="mcp_host_status_port">Port %1$d</string>
+    <string name="mcp_host_enable">Enable server</string>
+    <string name="mcp_host_disabled_hint">Allow external clients such as Claude Code or Codex to call phone tools over localhost or LAN; all requests require an access token</string>
     <string name="mcp_host_status_running">Running · port %1$d</string>
     <string name="mcp_host_status_foreground_rejected">Could not start: Android rejected the foreground service. Retry with Eta in the foreground.</string>
     <string name="mcp_host_status_bind_failed">Could not start: unable to listen on a port</string>
@@ -43,7 +46,9 @@
     <string name="mcp_host_tier_enable_title">Expose “%1$s”?</string>
     <string name="mcp_host_tier_enable_message">Any program holding the access token will be able to use: %1$s</string>
     <string name="mcp_host_enable_action">Enable</string>
+    <string name="mcp_host_group_security">Security &amp; activity</string>
     <string name="mcp_host_allow_root">Allow Root</string>
+    <string name="mcp_host_allow_root_summary">Allow external clients to use root shell and read private data</string>
     <string name="mcp_host_allow_root_message">External agents will be able to run root shells and read private app data.</string>
     <string name="mcp_host_confirm_sensitive">Confirm sensitive calls on the phone</string>
     <string name="mcp_host_confirm_sensitive_summary">Personal data, credentials and system changes need approval in a notification every time</string>

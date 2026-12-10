@@ -1157,7 +1157,8 @@
   <string name="route_mcp_servers" translatable="false">MCP</string>
   <string name="route_mcp_server_detail">MCP server</string>
   <string name="mcp_add_server">Add server</string>
-  <string name="mcp_configured_servers">Servers · %1$d</string>
+  <string name="mcp_group_external_servers">External servers</string>
+  <string name="mcp_configured_servers">External servers · %1$d</string>
   <string name="mcp_empty_title">No MCP servers</string>
   <string name="mcp_empty_summary">Tap to add a server</string>
   <string name="mcp_server_row_summary">%1$d of %2$d tools enabled</string>
