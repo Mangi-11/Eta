@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
@@ -72,7 +74,7 @@ internal object EtaMcpServerHost {
             return
         }
         if (current != null && current.lanEnabled == settings.lanEnabled && current.port == settings.port) {
-            mutableStatus.value = mutableStatus.value.copy(lanAddresses = if (settings.lanEnabled) lanAddresses() else emptyList())
+            mutableStatus.value = mutableStatus.value.copy(lanAddresses = if (settings.lanEnabled) lanAddresses(appContext) else emptyList())
             McpServerForegroundService.refresh()
             return
         }
@@ -140,8 +142,16 @@ internal object EtaMcpServerHost {
         mutableStatus.value = Status(
             running = true,
             port = server.port,
-            lanAddresses = if (settings.lanEnabled) lanAddresses() else emptyList(),
+            lanAddresses = if (settings.lanEnabled) lanAddresses(context) else emptyList(),
         )
+        if (settings.lanEnabled) {
+            val owner = running
+            // 开机后 Wi-Fi 常晚于服务就绪，热点开关也没有网络回调：随空闲检查轮询，地址变化时刷新状态与通知
+            idleChecker.scheduleWithFixedDelay(
+                { refreshLanAddresses(context, owner) },
+                IDLE_CHECK_SECONDS, IDLE_CHECK_SECONDS, TimeUnit.SECONDS,
+            )
+        }
         if (!McpServerForegroundService.start(context)) {
             stopLocked(context, refreshService = false)
             mutableStatus.value = Status(error = StatusError.FOREGROUND_REJECTED)
@@ -181,6 +191,15 @@ internal object EtaMcpServerHost {
         context.getSystemService(NotificationManager::class.java).cancel(GUI_NOTIFICATION_ID)
         mutableStatus.value = Status()
         if (refreshService) McpServerForegroundService.refresh()
+    }
+
+    @Synchronized
+    private fun refreshLanAddresses(context: Context, owner: Running?) {
+        if (running !== owner) return
+        val addresses = lanAddresses(context)
+        if (addresses == mutableStatus.value.lanAddresses) return
+        mutableStatus.value = mutableStatus.value.copy(lanAddresses = addresses)
+        McpServerForegroundService.refresh()
     }
 
     private fun record(call: McpServerCallRecord) {
@@ -232,10 +251,24 @@ internal object EtaMcpServerHost {
         )
     }
 
-    /** 当前可供局域网访问的 IPv4 地址（私有网段与 100.64/10）。 */
-    fun lanAddresses(): List<String> = runCatching {
+    /**
+     * 当前可供局域网访问的 IPv4 地址（私有网段与 100.64/10）。移动数据网卡的内网地址只通向运营商网络，不算局域网；
+     * 热点、USB 共享不在 ConnectivityManager 的网络列表里，按排除法保留。
+     */
+    fun lanAddresses(context: Context): List<String> = runCatching {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        // 逐个网络读取能力与链路即可，无需为一次性查询注册回调
+        @Suppress("DEPRECATION")
+        val cellular = connectivity.allNetworks.mapNotNullTo(mutableSetOf()) { network ->
+            val capabilities = connectivity.getNetworkCapabilities(network)
+            // VPN 的能力会带上底层网络的传输类型，经移动数据连接的 Tailscale 等组网仍属局域网
+            if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            ) return@mapNotNullTo null
+            connectivity.getLinkProperties(network)?.interfaceName
+        }
         NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
+            .filter { it.isUp && !it.isLoopback && it.name !in cellular }
             .flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
             .filter { McpServerAccess.isPrivateNetwork(it) }

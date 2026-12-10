@@ -53,7 +53,6 @@ import io.github.mangi.eta.agent.mcp.server.McpServerHostSettingsRepository
 import io.github.mangi.eta.agent.mcp.server.McpServerToolBridge
 import io.github.mangi.eta.ui.app.rememberLocalNetworkPermissionRequest
 import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -285,7 +284,6 @@ internal fun McpServerHostScreen(
                 SwitchPreference(
                     title = stringResource(R.string.mcp_host_enable),
                     summary = when {
-                        status.running -> stringResource(R.string.mcp_host_status_running, port)
                         status.error == EtaMcpServerHost.StatusError.FOREGROUND_REJECTED ->
                             stringResource(R.string.mcp_host_status_foreground_rejected)
                         status.error == EtaMcpServerHost.StatusError.BIND_FAILED ->
@@ -294,12 +292,6 @@ internal fun McpServerHostScreen(
                     },
                     checked = settings.enabled,
                     onCheckedChange = { enabled -> update { it.copy(enabled = enabled) } },
-                )
-            }
-            if (!settings.enabled) {
-                FooterHint(
-                    text = stringResource(R.string.mcp_host_disabled_hint),
-                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
         }
