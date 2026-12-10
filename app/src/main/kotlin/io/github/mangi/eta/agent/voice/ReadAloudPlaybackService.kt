@@ -8,7 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -19,12 +21,25 @@ import io.github.mangi.eta.ui.MainActivity
  * 播放本身仍由聊天页的控制器持有；通知上的“停止”经 [onStopRequested] 交回控制器。
  */
 internal class ReadAloudPlaybackService : Service() {
+    private var lastStartId = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
             onStopRequested?.invoke()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         try {
@@ -32,8 +47,11 @@ internal class ReadAloudPlaybackService : Service() {
         } catch (failure: RuntimeException) {
             // 前台资格被拒时朗读仍在前台继续，只是退到后台可能被系统暂停。
             AndroidAgentLogger.warn("Read-aloud foreground failed: type=${failure.safeLogType()}")
-            stopSelf()
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
+        // 朗读在本次启动送达前已经结束：先满足前台承诺再退出
+        if (onStopRequested == null) stopSelf(startId)
         return START_NOT_STICKY
     }
 
@@ -70,6 +88,8 @@ internal class ReadAloudPlaybackService : Service() {
 
         /** 当前朗读的停止入口；同一时间只有一个朗读，后开始的会替换前一个。 */
         @Volatile private var onStopRequested: (() -> Unit)? = null
+        @Volatile private var instance: ReadAloudPlaybackService? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         /** 在用户点击朗读后的出声时刻调用，此时 App 仍在前台，可以启动前台服务。 */
         fun start(context: Context, onStop: () -> Unit) {
@@ -81,9 +101,17 @@ internal class ReadAloudPlaybackService : Service() {
             }
         }
 
-        fun stop(context: Context) {
+        /**
+         * stopService 会无视尚未送达的 startForegroundService，在服务调用 startForeground 前将其销毁并触发系统超时崩溃；
+         * 改为按 startId 停止，尚未创建的服务由其 onStartCommand 在进入前台后自行退出。
+         */
+        fun stop() {
             onStopRequested = null
-            context.stopService(Intent(context, ReadAloudPlaybackService::class.java))
+            mainHandler.post {
+                val service = instance ?: return@post
+                // 期间又开始了新的朗读时保留服务
+                if (onStopRequested == null) service.stopSelf(service.lastStartId)
+            }
         }
     }
 }

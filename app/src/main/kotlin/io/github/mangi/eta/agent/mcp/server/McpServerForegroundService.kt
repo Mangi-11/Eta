@@ -23,6 +23,7 @@ import io.github.mangi.eta.ui.MainActivity
  */
 internal class McpServerForegroundService : Service() {
     private var foregroundActive = false
+    private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +40,7 @@ internal class McpServerForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         ensureForeground()
         refreshOrStop()
         return START_NOT_STICKY
@@ -76,7 +78,9 @@ internal class McpServerForegroundService : Service() {
                 foregroundActive = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
             }
-            stopSelf()
+            // 启动在 IO 线程：退出前台后若已有新的 startForegroundService，无条件 stopSelf 会让系统判定未及时 startForeground 而崩溃；
+            // 按 startId 停止时有新启动就保留服务，由随后的 onStartCommand 重新进入前台
+            stopSelf(lastStartId)
         } else if (foregroundActive) {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildNotification(this, status))
