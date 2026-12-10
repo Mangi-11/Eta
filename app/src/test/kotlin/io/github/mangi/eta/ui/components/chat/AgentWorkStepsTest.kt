@@ -45,6 +45,23 @@ class AgentWorkStepsTest {
     }
 
     @Test
+    fun parallelSubagentCallsFormGroupWhileSingleStaysIndividual() {
+        val singleSteps = listOf(tool("s1", "subagent")).toWorkSteps()
+        assertEquals(1, singleSteps.size)
+        assertTrue(singleSteps.single() is AgentWorkStep.Single)
+
+        val parallelSteps = listOf(
+            tool("s1", "subagent", status = ToolActivityStatusUi.Running),
+            tool("s2", "subagent", status = ToolActivityStatusUi.Running),
+        ).toWorkSteps()
+        assertEquals(1, parallelSteps.size)
+        val group = parallelSteps.single() as AgentWorkStep.ToolGroup
+        assertEquals("subagent", group.toolName)
+        assertEquals(listOf("s1", "s2"), group.calls.map { it.id })
+        assertTrue(group.running)
+    }
+
+    @Test
     fun groupKeyStaysStableWhileCallsAppend() {
         val first = listOf(tool("t1", "read_file"), tool("t2", "read_file")).toWorkSteps()
         val next = listOf(tool("t1", "read_file"), tool("t2", "read_file"), tool("t3", "read_file")).toWorkSteps()

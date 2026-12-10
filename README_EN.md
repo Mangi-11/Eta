@@ -61,7 +61,7 @@ Bring your own **API key (BYOK)** or sign in with a **Codex (ChatGPT) / Grok sub
 
 ### Autonomous Orchestration & Mobile Toolbox
 
-- **Parallel Subagents**: Runs multiple isolated Subagents concurrently (built-in `explore`, `coder`, `plan`, plus custom templates), with optional lighter Secondary Model selection and live step inspection in chat.
+- **Parallel Subagents**: Dispatches multiple subtasks concurrently in isolated contexts—supporting read-only sandboxing, prompt-cache-preserving `fork` cloning, and cross-turn resumption—with an optional fast lightweight worker model for parallel research and coding, plus live inspection and individual stop controls in chat.
 - **Scheduled Tasks**: Supports one-time, recurring, and Cron background execution with change-only alerts or silent archiving—creatable and manageable directly in conversation.
 - **Mobile Terminal, Linux & Vibe Coding**: Delivers full desktop-grade Coding Agent capabilities—file editing, search, and shell execution—backed by a complete Alpine / Debian Linux environment (rootless PRoot or root chroot) so you can write code and build projects freely on your phone; also includes a PTY console independently redesigned and built for mobile touch devices that runs TUIs such as Claude Code and Codex, alongside background daemons and file management.
 - **Web Browser & AI Image Generation**: Web search plus a takeover-ready built-in browser; native text-to-image and image editing across 6 providers (Gemini, OpenAI, xAI, Doubao, Qwen, SiliconFlow) with chat cards and a gallery.

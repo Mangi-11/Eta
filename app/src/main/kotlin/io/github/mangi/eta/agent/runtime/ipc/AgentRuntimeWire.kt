@@ -105,6 +105,9 @@ internal object AgentRuntimeWire {
     /** service -> client：返回 steering 是否已被当前活跃 run 接纳及分配的补充序号。 */
     const val MSG_STEER_RESPONSE = 19
 
+    /** client -> service：单独取消当前活跃 run 中的某一个子智能体实例，不中断父运行或兄弟实例。 */
+    const val MSG_CANCEL_SUBAGENT = 20
+
     private const val MODULE_PACKAGE = "io.github.mangi.eta"
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
 
@@ -178,6 +181,7 @@ internal object AgentRuntimeWire {
     private const val KEY_RESULTS = "results"
     private const val KEY_STEER_TEXT = "steer_text"
     private const val KEY_SUPPLEMENT_INDEX = "supplement_index"
+    private const val KEY_SUBAGENT_ID = "subagent_id"
     private const val MAX_RESULT_CONTENT_CHARS = 64_000
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
@@ -726,6 +730,22 @@ internal object AgentRuntimeWire {
     fun steerAcceptedFromBundle(bundle: Bundle): Boolean = bundle.getBoolean(KEY_OK)
 
     fun steerSupplementIndexFromBundle(bundle: Bundle): Int = bundle.getInt(KEY_SUPPLEMENT_INDEX)
+
+    fun cancelSubagentBundle(
+        runId: String,
+        toolCallId: String,
+        subagentId: String,
+    ): Bundle = Bundle().apply {
+        putString(KEY_RUN_ID, runId.take(128))
+        putString(KEY_TOOL_CALL_ID, toolCallId.take(128))
+        putString(KEY_SUBAGENT_ID, subagentId.take(128))
+    }
+
+    fun cancelSubagentTargetFromBundle(bundle: Bundle): Triple<String, String, String> = Triple(
+        bundle.getString(KEY_RUN_ID).orEmpty().take(128),
+        bundle.getString(KEY_TOOL_CALL_ID).orEmpty().take(128),
+        bundle.getString(KEY_SUBAGENT_ID).orEmpty().take(128),
+    )
 
     fun runIdFromBundle(bundle: Bundle): String =
         bundle.getString(KEY_RUN_ID).orEmpty()

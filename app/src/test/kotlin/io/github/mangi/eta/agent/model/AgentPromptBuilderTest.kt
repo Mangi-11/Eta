@@ -213,6 +213,10 @@ class AgentPromptBuilderTest {
         val subagentGuidance = "可调用 subagent 派发子智能体"
         assertFalse(disabled.any { it.contains(subagentGuidance) })
         assertEquals(1, enabled.count { it.contains(subagentGuidance) })
+        val guidanceMessage = enabled.single { it.contains(subagentGuidance) }
+        assertTrue(guidanceMessage.contains("readonly=true"))
+        assertTrue(guidanceMessage.contains("fork=true"))
+        assertTrue(guidanceMessage.contains("resume"))
         assertEquals(disabled, enabled.filterNot { it.contains(subagentGuidance) })
     }
 

@@ -202,10 +202,6 @@
   <string name="stats_duration_min_sec">%1$dm %2$ds</string>
 
   <!-- Subagent -->
-  <string name="subagent_i18n_explore_summary">Read-only exploration and multi-source search</string>
-  <string name="subagent_i18n_coder_summary">Engineering tasks, file editing, and terminal execution</string>
-  <string name="subagent_i18n_plan_summary">Read-only architecture analysis and step-by-step planning</string>
-  <string name="subagent_i18n_ephemeral_summary">Temporary specialized Subagent</string>
   <string name="subagent_i18n_reasoning_auto">Auto</string>
   <string name="subagent_i18n_action_thinking">Thinking…</string>
   <string name="subagent_i18n_action_thinking_round">Thinking (round %1$d)…</string>

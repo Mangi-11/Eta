@@ -192,10 +192,6 @@
   <string name="stats_duration_min_sec">%1$d分%2$d秒</string>
 
   <!-- Subagent -->
-  <string name="subagent_i18n_explore_summary">唯讀探索與多源資訊檢索</string>
-  <string name="subagent_i18n_coder_summary">工程執行、檔案編輯與終端機任務</string>
-  <string name="subagent_i18n_plan_summary">唯讀架構分析與分步方案設計</string>
-  <string name="subagent_i18n_ephemeral_summary">臨時專職 Subagent</string>
   <string name="subagent_i18n_reasoning_auto">自動</string>
   <string name="subagent_i18n_action_thinking">正在思考…</string>
   <string name="subagent_i18n_action_thinking_round">第 %1$d 輪思考…</string>

@@ -260,13 +260,27 @@ internal fun ToolGroupRow(
     onOpenBrowser: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var expanded by rememberSaveable(group.key) { mutableStateOf(false) }
+    val isSubagentGroup = group.toolName == AgentSubagentToolCatalog.TOOL_NAME
+    var manualExpanded by rememberSaveable(group.key) { mutableStateOf<Boolean?>(null) }
     val onExpandItem = LocalOnChatItemExpand.current
     val running = group.running
+    val expanded = manualExpanded ?: (isSubagentGroup && running)
     val latest = group.calls.last()
-    val title = toolDisplayName(group.toolName) + " · " +
-        pluralStringResource(R.plurals.tool_group_calls, group.calls.size, group.calls.size)
+    val title = if (isSubagentGroup) {
+        if (running) {
+            stringResource(R.string.subagent_group_running, group.calls.size)
+        } else {
+            stringResource(R.string.subagent_group_completed, group.calls.size)
+        }
+    } else {
+        toolDisplayName(group.toolName) + " · " +
+            pluralStringResource(R.plurals.tool_group_calls, group.calls.size, group.calls.size)
+    }
     val subtitle = when {
+        isSubagentGroup && running -> stringResource(
+            R.string.subagent_group_active_count,
+            group.calls.count { it.status == ToolActivityStatusUi.Running },
+        )
         running -> latest.argumentsSummary.takeIf(String::isNotBlank)
         group.failedCount > 0 -> pluralStringResource(
             R.plurals.work_summary_failed,
@@ -285,7 +299,7 @@ internal fun ToolGroupRow(
                 .clickable {
                     val nextExpanded = !expanded
                     if (nextExpanded) onExpandItem()
-                    expanded = nextExpanded
+                    manualExpanded = nextExpanded
                 }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

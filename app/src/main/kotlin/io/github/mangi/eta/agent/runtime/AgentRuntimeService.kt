@@ -237,6 +237,18 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     if (runId.isNotBlank()) cancelRun(runId)
                 }
 
+                AgentRuntimeWire.MSG_CANCEL_SUBAGENT -> {
+                    val data = msg.data ?: return
+                    val (runId, toolCallId, subagentId) = AgentRuntimeWire.cancelSubagentTargetFromBundle(data)
+                    if (toolCallId.isNotBlank() || subagentId.isNotBlank()) {
+                        io.github.mangi.eta.agent.subagent.SubagentSessionStore.cancelSubagentByUser(
+                            parentRunId = runId,
+                            toolCallId = toolCallId,
+                            subagentId = subagentId,
+                        )
+                    }
+                }
+
                 AgentRuntimeWire.MSG_STEER -> {
                     steerRun(msg.data, msg.replyTo)
                 }

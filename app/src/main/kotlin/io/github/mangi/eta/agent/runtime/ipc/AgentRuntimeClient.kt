@@ -165,6 +165,15 @@ internal class AgentRuntimeClient(
         }
     }
 
+    fun cancelSubagent(runId: String, toolCallId: String, subagentId: String) {
+        if (toolCallId.isBlank() && subagentId.isBlank()) return
+        withRuntimeMessenger(Unit) { serviceMessenger ->
+            val msg = Message.obtain(null, AgentRuntimeWire.MSG_CANCEL_SUBAGENT)
+            msg.data = AgentRuntimeWire.cancelSubagentBundle(runId, toolCallId, subagentId)
+            serviceMessenger.send(msg)
+        }
+    }
+
     fun steerRun(runId: String, text: String): SteerOutcome {
         val trimmed = text.trim()
         if (runId.isBlank() || trimmed.isBlank()) return SteerOutcome.Rejected

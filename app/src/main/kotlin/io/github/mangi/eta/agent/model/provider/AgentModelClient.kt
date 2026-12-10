@@ -38,6 +38,8 @@ import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
+import io.github.mangi.eta.agent.model.format.CitationSource
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 
 internal object AgentModelClient {
     private val json = Json {
@@ -126,6 +128,10 @@ internal object AgentModelClient {
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
+        maxRounds: Int? = null,
+        repeatToolBreakerEnabled: Boolean = false,
+        subagentsDigestProvider: (() -> String)? = null,
+        onForkHistoryProviderReady: ((() -> List<ConversationMessage>) -> Unit)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
         onEvent: (AgentEvent) -> Unit = {}
@@ -265,7 +271,11 @@ internal object AgentModelClient {
             roleplayContext = roleplayContext,
             initialSupplementIndex = initialSupplementIndex,
             toolsForRound = ::toolsForRound,
+            maxRounds = maxRounds,
+            repeatToolBreakerEnabled = repeatToolBreakerEnabled,
+            subagentsDigestProvider = subagentsDigestProvider,
         )
+        onForkHistoryProviderReady?.invoke(loop::completedHistoryForFork)
         val result = try {
             if (compactOnly) loop.compactOnly() else loop.run()
         } catch (throwable: Throwable) {
@@ -289,6 +299,9 @@ internal object AgentModelClient {
                 0,
                 result.sensitiveToolCallIds,
             ),
+            stopReason = result.stopReason,
+            sources = result.sources,
+            hasSensitiveReads = result.sensitiveToolCallIds.isNotEmpty(),
         )
     }
 
@@ -473,6 +486,9 @@ internal object AgentModelClient {
             val reasoningContent: String = "",
             val transcript: List<ConversationMessage> = emptyList(),
             val contextSnapshot: AgentContextSnapshot? = null,
+            val stopReason: String = SubagentActivitySnapshot.STOP_COMPLETED,
+            val sources: List<CitationSource> = emptyList(),
+            val hasSensitiveReads: Boolean = false,
         ) : ModelResponse
     }
 

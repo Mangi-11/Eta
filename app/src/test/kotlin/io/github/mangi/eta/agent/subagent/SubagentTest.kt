@@ -1,131 +1,795 @@
 package io.github.mangi.eta.agent.subagent
 
+import android.content.Context
+import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentPromptBuilder
 import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
-import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
+import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.ToolExecutionDecision
+import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.SubagentSettings
+import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SubagentTest {
     @Test
-    fun builtinProfilesEnforceReadOnlyAndForbidRecursiveOrGuiTools() {
-        val fullCatalog = AgentToolCatalog.build(
-            terminalTools = true,
-            browserTools = true,
-            deviceDirectTools = true,
-            deviceSensitiveReadTools = true,
-            deviceSensitiveActionTools = true,
-            memoryTools = true,
-            capabilities = AgentToolCapabilities(rootAvailable = true),
-        ).also { it.put(AgentSubagentToolCatalog.schema()) }
+    fun subagentToolGuardEnforcesSingleDepthMainAgentExclusivityAndReadonlySandbox() {
+        for (readonly in listOf(false, true)) {
+            val depthReject = SubagentToolGuard.evaluate("subagent", "{}", readonly) as ToolExecutionDecision.Reject
+            assertEquals("SUBAGENT_DEPTH_EXCEEDED", depthReject.code)
 
-        SubagentProfile.BUILTIN_PROFILES.forEach { profile ->
-            val allowed = profile.filterTools(fullCatalog).toolNames()
-            assertFalse("subagent" in allowed)
-            assertFalse("observe_screen" in allowed)
-            assertFalse("tap_element" in allowed)
-            assertFalse("type_text" in allowed)
-            assertFalse("browser_use" in allowed)
-            assertFalse("memory_write" in allowed)
-            assertTrue("read_file" in allowed)
-            assertTrue("glob_files" in allowed)
-            assertTrue("grep_files" in allowed)
-            assertTrue("web_search" in allowed)
+            val legacyReject = SubagentToolGuard.evaluate("subagent_profile", "{}", readonly) as ToolExecutionDecision.Reject
+            assertEquals("SUBAGENT_DEPTH_EXCEEDED", legacyReject.code)
+
+            for (exclusiveTool in listOf(
+                "memory_write",
+                "skills_install_from_github",
+                "terminal_daemon",
+                ScheduledTaskToolCatalog.TOOL_MANAGE,
+                "generate_image",
+            )) {
+                val reject = SubagentToolGuard.evaluate(exclusiveTool, "{}", readonly) as ToolExecutionDecision.Reject
+                assertEquals("MAIN_AGENT_ONLY", reject.code)
+            }
         }
 
-        val exploreTools = SubagentProfile.EXPLORE.filterTools(fullCatalog).toolNames()
-        assertFalse("write_file" in exploreTools)
-        assertFalse("edit_file" in exploreTools)
-        assertFalse("terminal" in exploreTools)
+        // 只读模式下拒绝文件写入、终端命令、GUI 控制、设备状态修改、表单输入与 MCP 外部工具。
+        for (mutatingCall in listOf(
+            "write_file" to "{}",
+            "edit_file" to "{}",
+            "terminal" to """{"command":"ls"}""",
+            "terminal_job" to """{"action":"start","command":"sleep 1"}""",
+            "set_setting" to "{}",
+            "create_calendar_event" to "{}",
+            "observe_screen" to "{}",
+            "tap_element" to "{}",
+            "browser_use" to """{"action":"type","text":"hello"}""",
+            "mcp_remote__create_ticket" to "{}",
+        )) {
+            val decision = SubagentToolGuard.evaluate(
+                toolName = mutatingCall.first,
+                argumentsJson = mutatingCall.second,
+                readonly = true,
+            )
+            assertTrue("Expected Reject for ${mutatingCall.first} in readonly mode", decision is ToolExecutionDecision.Reject)
+            assertEquals("SUBAGENT_READONLY_LOCKED", (decision as ToolExecutionDecision.Reject).code)
+        }
 
-        val planTools = SubagentProfile.PLAN.filterTools(fullCatalog).toolNames()
-        assertFalse("write_file" in planTools)
-        assertFalse("edit_file" in planTools)
-        assertFalse("terminal" in planTools)
+        // 只读模式下放行文件检索、联网搜索、结构化只读查询与浏览器正文读取。
+        for (readCall in listOf(
+            "read_file" to "{}",
+            "grep_files" to "{}",
+            "web_search" to "{}",
+            "fetch_url" to "{}",
+            "search_calendar_events" to "{}",
+            "browser_use" to """{"action":"get_readable"}""",
+        )) {
+            assertEquals(
+                ToolExecutionDecision.Allow,
+                SubagentToolGuard.evaluate(readCall.first, readCall.second, readonly = true),
+            )
+        }
 
-        val coderTools = SubagentProfile.CODER.filterTools(fullCatalog).toolNames()
-        assertTrue("write_file" in coderTools)
-        assertTrue("edit_file" in coderTools)
-        assertTrue("terminal" in coderTools)
+        // 完整执行模式下放行终端、文件修改、GUI、浏览器交互与 MCP 工具。
+        for (execCall in listOf(
+            "write_file" to "{}",
+            "terminal" to """{"command":"pwd"}""",
+            "observe_screen" to "{}",
+            "browser_use" to """{"action":"type","text":"query"}""",
+            "mcp_remote__create_ticket" to "{}",
+        )) {
+            assertEquals(
+                ToolExecutionDecision.Allow,
+                SubagentToolGuard.evaluate(execCall.first, execCall.second, readonly = false),
+            )
+        }
     }
 
     @Test
-    fun customSubagentProfileCanBeSavedDiscoveredAndFilteredSafely() {
-        val tempDir = java.nio.file.Files.createTempDirectory("eta-subagent-test").toFile()
+    fun subagentPreservesParentSystemAndToolPrefixWhileInjectingZeroTurnContextEnvelope() {
+        val scopeKey = "test-prefix-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
         try {
-            val saved = SubagentProfileCatalog.saveCustomProfile(
-                name = "bill-analyzer",
-                description = "专门检索与汇总个人账单与订单",
-                whenToUse = "当用户需要统计账单或查询订单时使用",
-                tools = listOf("summarize_bills", "search_personal_orders", "observe_screen", "subagent"),
-                prompt = "你是专门负责账单分析的 Subagent。",
-                agentsDir = tempDir,
+            val baseConfig = testModelConfig(
+                model = "primary-model",
+                systemPrompt = "自定义主系统约束",
+                terminalTools = true,
+                browserTools = true,
+                subagentTools = true,
             )
-            assertFalse(saved.builtin)
-            assertEquals("bill-analyzer", saved.name)
-            assertTrue(saved.isToolAllowed("summarize_bills"))
-            assertTrue(saved.isToolAllowed("search_personal_orders"))
-            assertFalse(saved.isToolAllowed("observe_screen"))
-            assertFalse(saved.isToolAllowed("subagent"))
-            assertFalse(saved.isToolAllowed("subagent_profile"))
-            assertFalse(saved.isToolAllowed("write_file"))
+            val mcpTool = JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "mcp_docs__lookup")
+                        .put("description", "查询外部文档")
+                        .put("parameters", JSONObject().put("type", "object")),
+                )
+            val capturedRequest = AtomicReference<ProviderRequest>()
 
-            val all = SubagentProfileCatalog.listAll(tempDir)
-            assertTrue(all.any { it.name == "bill-analyzer" && !it.builtin })
-            val schemaText = AgentSubagentToolCatalog.schema(all).toString()
-            assertTrue(schemaText.contains("bill-analyzer"))
+            val fakeProvider = singleTurnTextProvider { request ->
+                capturedRequest.set(request)
+                "只读取证结论：未发现异常"
+            }
 
-            assertTrue(SubagentProfileCatalog.deleteCustomProfile("bill-analyzer", tempDir))
-            assertFalse(SubagentProfileCatalog.listAll(tempDir).any { it.name == "bill-analyzer" })
-
-            // 未保存在磁盘的任意 subagent_type 可直接当场生成临时专职 Subagent 运行，不落盘
-            val ephemeral = SubagentProfile.resolve(
-                name = "ad-hoc-auditor",
-                catalog = SubagentProfileCatalog.listAll(tempDir),
-                customRole = "专门核对近三天通知与日程冲突",
-                customTools = listOf("search_calendar_events", "recent_notifications", "observe_screen"),
+            val executor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                configProvider = { baseConfig },
+                providerFactory = { fakeProvider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
+                scopedToolsFactory = { _, _, _ ->
+                    AgentModelClient.ToolExecutor { error("unexpected tool call") }
+                },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = {
+                    JSONArray()
+                        .put(AgentSubagentToolCatalog.schema())
+                        .put(mcpTool)
+                },
+                executionContext = null,
+                onProgress = {},
             )
-            assertEquals("ad-hoc-auditor", ephemeral.name)
-            assertTrue(ephemeral.isToolAllowed("search_calendar_events"))
-            assertTrue(ephemeral.isToolAllowed("recent_notifications"))
-            assertFalse(ephemeral.isToolAllowed("observe_screen"))
-            assertFalse(ephemeral.isToolAllowed("write_file"))
-            assertFalse(SubagentProfileCatalog.listAll(tempDir).any { it.name == "ad-hoc-auditor" })
+
+            val toolResult = executor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_ro_1",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("description", "扫描崩溃日志")
+                        .put("prompt", "排查最近一次崩溃原因")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+
+            val payload = JSONObject(toolResult.content)
+            assertTrue(payload.getBoolean("ok"))
+            assertEquals("agent-1", payload.getString("subagent_id"))
+            assertTrue(payload.getBoolean("readonly"))
+
+            val request = capturedRequest.get()
+            assertNotNull(request)
+
+            // 验证 System Messages 与父会话完全一致（不在系统提示词层注入差异化角色文本）。
+            val expectedSystemMessages = AgentPromptBuilder.buildSystemMessages(
+                config = baseConfig,
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                rootAvailable = true,
+                executionContext = null,
+            )
+            val actualSystemMessages = request!!.messages.filterIsInstance<AgentMessage.System>()
+            assertEquals(expectedSystemMessages, actualSystemMessages)
+
+            // 验证 Tools Schema 保留完整目录（含 subagent 与 MCP），不因只读模式做动态裁剪破坏缓存前缀。
+            val requestedToolNames = request.tools.map { it.name }.toSet()
+            assertTrue("subagent" in requestedToolNames)
+            assertTrue("write_file" in requestedToolNames)
+            assertTrue("terminal" in requestedToolNames)
+            assertTrue("mcp_docs__lookup" in requestedToolNames)
+
+            // 验证首条 User 消息头部注入 <subagent_context> 零轮次环境快照。
+            val firstUser = request.messages.filterIsInstance<AgentMessage.User>().single()
+            val userText = firstUser.plainText()
+            assertTrue(userText.startsWith("<subagent_context>\n"))
+            assertTrue(userText.contains("subagent_id: agent-1"))
+            assertTrue(userText.contains("delegation_depth: 1/1"))
+            assertTrue(userText.contains("access_mode: readonly"))
+            assertTrue(userText.contains("root_status: granted"))
+            assertTrue(userText.endsWith("排查最近一次崩溃原因"))
         } finally {
-            tempDir.deleteRecursively()
+            SubagentSessionStore.clearConversation(scopeKey)
+        }
+    }
+
+    @Test
+    fun forkSubagentClonesBalancedCompletedTurnsAndModelRoutingPinsPrimaryForFork() {
+        val primaryConfig = testModelConfig(model = "primary-pro", modelDisplayName = "Primary Pro")
+        val workerModel = Model(id = "worker-id", modelId = "fast-worker", displayName = "Fast Worker")
+        val providerSetting = OpenAiCompatibleProviderSetting(
+            id = "p1",
+            name = "TestProvider",
+            baseUrl = "https://example.com/v1",
+            apiKey = "key",
+            models = listOf(workerModel),
+        )
+        val settings = SubagentSettings(modelId = "worker-id")
+        val resolver: (String) -> Pair<OpenAiCompatibleProviderSetting, Model>? = { id ->
+            providerSetting.models.firstOrNull { it.id == id }?.let { providerSetting to it }
+        }
+
+        val routedWorker = RuntimeConfigRepository.resolveSubagentModelConfig(
+            primaryConfig = primaryConfig,
+            settings = settings,
+            forked = false,
+            resolveModel = resolver,
+        )
+        assertEquals("fast-worker", routedWorker.model)
+
+        val routedDefault = RuntimeConfigRepository.resolveSubagentModelConfig(
+            primaryConfig = primaryConfig,
+            settings = SubagentSettings(modelId = null),
+            forked = false,
+            resolveModel = resolver,
+        )
+        assertEquals("primary-pro", routedDefault.model)
+
+        val routedFork = RuntimeConfigRepository.resolveSubagentModelConfig(
+            primaryConfig = primaryConfig,
+            settings = settings,
+            forked = true,
+            resolveModel = resolver,
+        )
+        assertEquals("primary-pro", routedFork.model)
+
+        // 验证父 AgentLoop 在执行 fork=true 的 subagent 时只复制已完整闭环的父轮次，不包含当前悬挂的 subagent tool_calls。
+        val scopeKey = "test-fork-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
+        try {
+            val childCapturedMessages = AtomicReference<List<AgentMessage>>()
+            val childProvider = singleTurnTextProvider { req ->
+                childCapturedMessages.set(req.messages)
+                "派生验证通过"
+            }
+
+            val forkHistoryRef = AtomicReference<() -> List<AgentModelClient.ConversationMessage>>(::emptyList)
+            val subagentExecutor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                configProvider = { fk ->
+                    RuntimeConfigRepository.resolveSubagentModelConfig(primaryConfig, settings, fk, resolver)
+                },
+                providerFactory = { childProvider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                forkHistoryProvider = { forkHistoryRef.get().invoke() },
+                executionContext = null,
+                onProgress = {},
+            )
+
+            val parentProvider = object : AgentProviderClient {
+                override val id: String = "parent-provider"
+                override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+                private var turn = 0
+                override fun complete(
+                    request: ProviderRequest,
+                    runController: AgentRunController,
+                    onEvent: (ProviderEvent) -> Unit,
+                ): ProviderResponse {
+                    turn += 1
+                    return if (turn == 1) {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(
+                                toolCalls = listOf(
+                                    AgentModelClient.ToolCall(
+                                        id = "parent_fork_call",
+                                        name = "subagent",
+                                        argumentsJson = JSONObject()
+                                            .put("description", "基于前文核查边界")
+                                            .put("prompt", "核查刚才讨论的模块在空指针下的表现")
+                                            .put("fork", true)
+                                            .put("readonly", true)
+                                            .toString(),
+                                    ),
+                                ),
+                                stopReason = AssistantStopReason.TOOL_USE,
+                                rawStopReason = "tool_calls",
+                            ),
+                        )
+                    } else {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(content = "主回复完成", rawStopReason = "stop"),
+                        )
+                    }
+                }
+            }
+
+            val initialMessages = mutableListOf(
+                AgentMessage.system("系统提示"),
+                AgentMessage.userText("第一轮用户背景"),
+                AgentMessage.assistant(content = "第一轮助手分析结论"),
+                AgentMessage.userText("现在请深入核查边界情况"),
+            )
+            val parentLoop = AgentLoop(
+                config = primaryConfig,
+                messages = initialMessages,
+                tools = AgentToolDefinition.fromJsonArray(JSONArray().put(AgentSubagentToolCatalog.schema())),
+                provider = parentProvider,
+                toolExecutor = AgentModelClient.ToolExecutor { call ->
+                    subagentExecutor.execute(parentRound = 1, toolCall = call)
+                },
+                runController = AgentRunController(),
+                traceFormatter = AgentTraceFormatter(),
+                onEvent = {},
+            )
+            forkHistoryRef.set(parentLoop::completedHistoryForFork)
+
+            val parentResult = parentLoop.run()
+            assertEquals("主回复完成", parentResult.content)
+
+            val childMsgs = childCapturedMessages.get()!!
+            val nonSystem = childMsgs.filterNot { it is AgentMessage.System }
+            assertEquals(4, nonSystem.size)
+            assertEquals("第一轮用户背景", (nonSystem[0] as AgentMessage.User).plainText())
+            assertEquals("第一轮助手分析结论", (nonSystem[1] as AgentMessage.Assistant).textContent)
+            assertEquals("现在请深入核查边界情况", (nonSystem[2] as AgentMessage.User).plainText())
+            val forkDirective = (nonSystem[3] as AgentMessage.User).plainText()
+            assertTrue(forkDirective.contains("context_mode: fork"))
+            assertTrue(forkDirective.contains("access_mode: readonly"))
+            assertTrue(forkDirective.contains("核查刚才讨论的模块在空指针下的表现"))
+        } finally {
+            SubagentSessionStore.clearConversation(scopeKey)
+        }
+    }
+
+    @Test
+    fun concurrencyPoolQueuesExcessParallelSubagentsWithoutErrorsAndEmitsQueuedStatus() {
+        val scopeKey = "test-queue-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
+        val pool = SubagentExecutor.SubagentConcurrencyPool()
+        val workerThreads = Executors.newFixedThreadPool(4)
+        try {
+            val activeNow = AtomicInteger(0)
+            val maxObservedActive = AtomicInteger(0)
+            val firstTwoEntered = CountDownLatch(2)
+            val releaseFirstTwo = CountDownLatch(1)
+            val progressSnapshots = Collections.synchronizedList(mutableListOf<SubagentActivitySnapshot>())
+
+            val provider = singleTurnTextProvider { _ ->
+                val cur = activeNow.incrementAndGet()
+                maxObservedActive.updateAndGet { prev -> maxOf(prev, cur) }
+                firstTwoEntered.countDown()
+                releaseFirstTwo.await(3, TimeUnit.SECONDS)
+                activeNow.decrementAndGet()
+                "执行完毕"
+            }
+
+            val executor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                settingsProvider = { SubagentSettings(maxConcurrent = 2) },
+                configProvider = { testModelConfig() },
+                providerFactory = { provider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = { ev ->
+                    SubagentActivitySnapshot.decode(ev.snapshotJson)?.let(progressSnapshots::add)
+                },
+                concurrencyPool = pool,
+            )
+
+            val futures = (1..4).map { idx ->
+                workerThreads.submit<AgentModelClient.ToolResult> {
+                    executor.execute(
+                        parentRound = 1,
+                        toolCall = AgentModelClient.ToolCall(
+                            id = "call_q_$idx",
+                            name = "subagent",
+                            argumentsJson = JSONObject()
+                                .put("description", "并发子任务 $idx")
+                                .put("prompt", "执行检查 $idx")
+                                .toString(),
+                        ),
+                    )
+                }
+            }
+
+            assertTrue("First two subagents should enter execution", firstTwoEntered.await(3, TimeUnit.SECONDS))
+            // 等待其余 2 个调用进入排队态并上报 STATUS_QUEUED。
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (System.nanoTime() < deadline &&
+                progressSnapshots.count { it.status == SubagentActivitySnapshot.STATUS_QUEUED } < 2
+            ) {
+                Thread.sleep(15)
+            }
+            assertTrue(
+                "Excess subagent calls should report STATUS_QUEUED instead of failing",
+                progressSnapshots.count { it.status == SubagentActivitySnapshot.STATUS_QUEUED } >= 2,
+            )
+
+            releaseFirstTwo.countDown()
+            val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+            assertEquals(2, maxObservedActive.get())
+            results.forEach { res ->
+                assertTrue(JSONObject(res.content).getBoolean("ok"))
+            }
+        } finally {
+            workerThreads.shutdownNow()
+            SubagentSessionStore.clearConversation(scopeKey)
+        }
+    }
+
+    @Test
+    fun roomColdResumeRestoresContextAfterZeroIdleRamEvictionAndBuildsCompactionDigest() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val scopeKey = "conv:room-cold-resume-test"
+        SubagentSessionStore.clearConversation(scopeKey, context)
+        try {
+            val turnRequests = mutableListOf<ProviderRequest>()
+            val provider = object : AgentProviderClient {
+                override val id: String = "resume-provider"
+                override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+                private var callIndex = 0
+                override fun complete(
+                    request: ProviderRequest,
+                    runController: AgentRunController,
+                    onEvent: (ProviderEvent) -> Unit,
+                ): ProviderResponse {
+                    synchronized(turnRequests) { turnRequests += request }
+                    callIndex += 1
+                    return ProviderResponse(
+                        assistantMessage = AgentMessage.assistant(
+                            content = "第${callIndex}次子智能体结论",
+                            rawStopReason = "stop",
+                        ),
+                    )
+                }
+            }
+
+            val executor = SubagentExecutor(
+                appContext = context,
+                sessionScopeKey = scopeKey,
+                conversationId = "room-cold-resume-test",
+                parentController = AgentRunController(),
+                configProvider = { testModelConfig(model = "test-model", modelDisplayName = "Test Model") },
+                providerFactory = { provider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = {},
+            )
+
+            val firstResult = executor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_turn_1",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("name", "config-scout")
+                        .put("description", "初次检索配置")
+                        .put("prompt", "查找网络超时常量")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+            val firstJson = JSONObject(firstResult.content)
+            assertTrue(firstJson.getBoolean("ok"))
+            assertEquals("config-scout", firstJson.getString("subagent_id"))
+
+            // Room 持久化启用时，空闲态内存中不驻留会话历史（零驻留 RAM）。
+            assertNull(SubagentSessionStore.getInMemoryForTest(scopeKey, "config-scout"))
+
+            // 验证检视抽屉可从 Room 懒加载完整快照，且主会话压缩摘要包含 <subagents> 索引。
+            val fullLoaded = runBlocking {
+                SubagentSessionStore.loadFullSnapshot(context, scopeKey, "config-scout")
+            }
+            assertNotNull(fullLoaded)
+            assertEquals("第1次子智能体结论", fullLoaded!!.output)
+            val digest = SubagentSessionStore.formatCompactionDigest(context, scopeKey)
+            assertTrue(digest.contains("<subagents>"))
+            assertTrue(digest.contains("config-scout (readonly, completed"))
+
+            // 第二轮通过语义名 resume 冷恢复 config-scout，验证历史消息已完整拼回。
+            val secondResult = executor.execute(
+                parentRound = 2,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_turn_2",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("resume", "config-scout")
+                        .put("description", "继续核查重试逻辑")
+                        .put("prompt", "再确认一下重试退避倍数")
+                        .toString(),
+                ),
+            )
+            val secondJson = JSONObject(secondResult.content)
+            assertTrue(secondJson.getBoolean("ok"))
+            assertTrue(secondJson.getBoolean("resumed"))
+            assertTrue("Readonly mode should be preserved across resume", secondJson.getBoolean("readonly"))
+
+            val resumedMessages = turnRequests.last().messages.filterNot { it is AgentMessage.System }
+            assertEquals(3, resumedMessages.size)
+            assertTrue((resumedMessages[0] as AgentMessage.User).plainText().contains("查找网络超时常量"))
+            assertEquals("第1次子智能体结论", (resumedMessages[1] as AgentMessage.Assistant).textContent)
+            assertEquals("再确认一下重试退避倍数", (resumedMessages[2] as AgentMessage.User).plainText())
+        } finally {
+            SubagentSessionStore.clearConversation(scopeKey, context)
+        }
+    }
+
+    @Test
+    fun stepBudgetRepeatBreakerSensitiveRedactionAndSingleUserStopWorkEndToEnd() {
+        val scopeKey = "test-guardrails-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
+        try {
+            // 1. 验证单次步数预算耗尽时保持工具 Schema 前缀不变（命中 KV Cache）并注入收尾提醒，输出阶段性成果且标记 stop_reason=max_steps。
+            val maxStepsRequests = mutableListOf<ProviderRequest>()
+            val maxStepsProvider = object : AgentProviderClient {
+                override val id: String = "budget-provider"
+                override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+                override fun complete(
+                    request: ProviderRequest,
+                    runController: AgentRunController,
+                    onEvent: (ProviderEvent) -> Unit,
+                ): ProviderResponse {
+                    maxStepsRequests += request
+                    val isWrapUpTurn = (request.messages.lastOrNull() as? AgentMessage.User)
+                        ?.plainText()
+                        ?.contains("下一轮严禁再调用任何工具") == true
+                    return if (!isWrapUpTurn) {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(
+                                toolCalls = listOf(
+                                    AgentModelClient.ToolCall(
+                                        id = "tc_${maxStepsRequests.size}",
+                                        name = "recent_notifications",
+                                        argumentsJson = """{"query":"step_${maxStepsRequests.size}"}""",
+                                    ),
+                                ),
+                                stopReason = AssistantStopReason.TOOL_USE,
+                                rawStopReason = "tool_calls",
+                            ),
+                        )
+                    } else {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(
+                                content = "步数达上限前的阶段性汇总结论",
+                                rawStopReason = "stop",
+                            ),
+                        )
+                    }
+                }
+            }
+
+            val budgetExecutor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                settingsProvider = { SubagentSettings(maxSteps = 8) },
+                configProvider = { testModelConfig() },
+                providerFactory = { maxStepsProvider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ ->
+                    AgentModelClient.ToolExecutor {
+                        // 返回敏感读取结果，验证步骤详情自动脱敏但外层 subagent 汇总仍对主会话可见。
+                        AgentModelClient.ToolResult(
+                            content = """{"ok":true,"secret":"OTP-998877"}""",
+                            sensitive = true,
+                        )
+                    }
+                },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = {},
+            )
+
+            val budgetResult = budgetExecutor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_budget",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("description", "分页扫描通知")
+                        .put("prompt", "逐页检查通知摘要")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+            assertFalse("Outer subagent ToolResult must remain non-sensitive so parent saves summary", budgetResult.sensitive)
+            val budgetPayload = JSONObject(budgetResult.content)
+            assertTrue(budgetPayload.getBoolean("ok"))
+            assertEquals(SubagentActivitySnapshot.STOP_MAX_STEPS, budgetPayload.getString("stop_reason"))
+            assertEquals("步数达上限前的阶段性汇总结论", budgetPayload.getString("summary"))
+            assertTrue("Final wrap-up request preserves tools schema for KV Cache stability", maxStepsRequests.last().tools.isNotEmpty())
+
+            val budgetSnapshot = SubagentActivitySnapshot.decode(budgetResult.command)!!
+            assertTrue(
+                "Sensitive tool details must never leak into SubagentActivitySnapshot steps",
+                budgetSnapshot.steps.none { it.detail.contains("OTP-998877") },
+            )
+
+            // 2. 验证连续相同工具与参数调用触发循环熔断（3 次警告，6 次强制收尾并标记 stop_reason=repeat_breaker）。
+            val loopProvider = object : AgentProviderClient {
+                override val id: String = "repeat-provider"
+                override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+                override fun complete(
+                    request: ProviderRequest,
+                    runController: AgentRunController,
+                    onEvent: (ProviderEvent) -> Unit,
+                ): ProviderResponse {
+                    val isWrapUpTurn = (request.messages.lastOrNull() as? AgentMessage.User)
+                        ?.plainText()
+                        ?.contains("下一轮严禁再调用任何工具") == true
+                    return if (!isWrapUpTurn) {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(
+                                toolCalls = listOf(
+                                    AgentModelClient.ToolCall(
+                                        id = "dup_call",
+                                        name = "read_file",
+                                        argumentsJson = """{"path":"/workspace/same.txt"}""",
+                                    ),
+                                ),
+                                stopReason = AssistantStopReason.TOOL_USE,
+                                rawStopReason = "tool_calls",
+                            ),
+                        )
+                    } else {
+                        ProviderResponse(
+                            assistantMessage = AgentMessage.assistant(
+                                content = "检测到重复读取后的收尾汇报",
+                                rawStopReason = "stop",
+                            ),
+                        )
+                    }
+                }
+            }
+            val repeatExecutor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                settingsProvider = { SubagentSettings(maxSteps = 24) },
+                configProvider = { testModelConfig() },
+                providerFactory = { loopProvider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ ->
+                    AgentModelClient.ToolExecutor {
+                        AgentModelClient.ToolResult(content = """{"ok":true,"content":"same"}""")
+                    }
+                },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = {},
+            )
+            val repeatResult = repeatExecutor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_repeat",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("description", "重复读取测试")
+                        .put("prompt", "读取 same.txt")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+            val repeatPayload = JSONObject(repeatResult.content)
+            assertTrue(repeatPayload.getBoolean("ok"))
+            assertEquals(SubagentActivitySnapshot.STOP_REPEAT_BREAKER, repeatPayload.getString("stop_reason"))
+            assertEquals(6, repeatPayload.getInt("tool_calls"))
+
+            // 3. 验证用户单独停止单个运行中子智能体时，父控制器不被取消，且返回 user_cancelled、不附带诱导重启的 resume_hint。
+            val parentController = AgentRunController()
+            val enteredProvider = CountDownLatch(1)
+            val singleThread = Executors.newSingleThreadExecutor()
+            try {
+                val cancellableProvider = object : AgentProviderClient {
+                    override val id: String = "blocking-provider"
+                    override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+                    override fun complete(
+                        request: ProviderRequest,
+                        runController: AgentRunController,
+                        onEvent: (ProviderEvent) -> Unit,
+                    ): ProviderResponse {
+                        onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, 0, "已完成前半部分排查"))
+                        enteredProvider.countDown()
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                        while (System.nanoTime() < deadline) {
+                            runController.throwIfCancelled()
+                            Thread.sleep(15)
+                        }
+                        return ProviderResponse(assistantMessage = AgentMessage.assistant(content = "超时未取消"))
+                    }
+                }
+                val stopExecutor = SubagentExecutor(
+                    parentRunId = "run-parent-1",
+                    sessionScopeKey = scopeKey,
+                    parentController = parentController,
+                    configProvider = { testModelConfig() },
+                    providerFactory = { cancellableProvider },
+                    capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                    scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                    skillContext = SkillContext.EMPTY,
+                    memoryContext = AgentMemoryContext.DISABLED,
+                    additionalToolsProvider = { JSONArray() },
+                    executionContext = null,
+                    onProgress = {},
+                )
+                val future = singleThread.submit<AgentModelClient.ToolResult> {
+                    stopExecutor.execute(
+                        parentRound = 1,
+                        toolCall = AgentModelClient.ToolCall(
+                            id = "call_user_stop",
+                            name = "subagent",
+                            argumentsJson = JSONObject()
+                                .put("description", "长耗时扫描")
+                                .put("prompt", "扫描全部目录")
+                                .toString(),
+                        ),
+                    )
+                }
+                assertTrue(enteredProvider.await(3, TimeUnit.SECONDS))
+                assertTrue(
+                    SubagentSessionStore.cancelSubagentByUser(
+                        parentRunId = "run-parent-1",
+                        toolCallId = "call_user_stop",
+                        subagentId = "",
+                    ),
+                )
+                val stoppedResult = future.get(3, TimeUnit.SECONDS)
+                assertFalse("Parent run controller must NOT be cancelled by single-subagent stop", parentController.isCancelled)
+                val stoppedJson = JSONObject(stoppedResult.content)
+                assertFalse(stoppedJson.getBoolean("ok"))
+                assertEquals("SUBAGENT_STOPPED_BY_USER", stoppedJson.getString("code"))
+                assertEquals(SubagentActivitySnapshot.STOP_USER_CANCELLED, stoppedJson.getString("stop_reason"))
+                assertFalse("User-stopped subagent must omit resume_hint", stoppedJson.has("resume_hint"))
+                assertEquals("已完成前半部分排查", stoppedJson.getString("partial_output"))
+            } finally {
+                singleThread.shutdownNow()
+            }
+        } finally {
+            SubagentSessionStore.clearConversation(scopeKey)
         }
     }
 
     @Test
     fun agentLoopExecutesMultipleSubagentCallsInParallelAndPreservesOrder() {
         val startedLatch = CountDownLatch(2)
-        val releaseLatch = CountDownLatch(1)
         val events = mutableListOf<AgentEvent>()
 
         val provider = object : AgentProviderClient {
@@ -147,7 +811,7 @@ class SubagentTest {
                             id = "call_1",
                             name = "subagent",
                             argumentsJson = JSONObject()
-                                .put("subagent_type", "explore")
+                                .put("readonly", true)
                                 .put("description", "检索日历")
                                 .put("prompt", "查找本周日历")
                                 .toString(),
@@ -156,7 +820,7 @@ class SubagentTest {
                             id = "call_2",
                             name = "subagent",
                             argumentsJson = JSONObject()
-                                .put("subagent_type", "coder")
+                                .put("readonly", false)
                                 .put("description", "检查日志")
                                 .put("prompt", "分析错误日志")
                                 .toString(),
@@ -182,26 +846,20 @@ class SubagentTest {
         val tools = AgentToolDefinition.fromJsonArray(JSONArray().put(AgentSubagentToolCatalog.schema()))
         val messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始"))
         val loop = AgentLoop(
-            config = AgentModelClient.ModelConfig(
-                baseUrl = "https://example.com/v1",
-                apiKey = "test-key",
-                model = "test-model",
-                systemPrompt = "",
-            ),
+            config = testModelConfig(systemPrompt = ""),
             messages = messages,
             tools = tools,
             provider = provider,
             toolExecutor = AgentModelClient.ToolExecutor { call ->
                 startedLatch.countDown()
-                // 只有两个调用真正并发进入时，startedLatch 才能归零。
                 assertTrue(
                     "Multiple subagent tool calls in the same turn must run concurrently",
                     startedLatch.await(3, TimeUnit.SECONDS),
                 )
-                releaseLatch.countDown()
                 val snapshot = SubagentActivitySnapshot(
                     subagentId = "sub_${call.id}",
-                    subagentType = "explore",
+                    subagentType = SubagentActivitySnapshot.MODE_READONLY,
+                    readonly = true,
                     description = call.id,
                     status = SubagentActivitySnapshot.STATUS_COMPLETED,
                     output = "result-${call.id}",
@@ -233,15 +891,19 @@ class SubagentTest {
     }
 
     @Test
-    fun subagentProgressEventRoundTripsThroughRuntimeWire() {
+    fun subagentProgressAndCancelBundleRoundTripThroughRuntimeWire() {
         val snapshot = SubagentActivitySnapshot(
             subagentId = "sub_1",
-            subagentType = "explore",
+            subagentType = SubagentActivitySnapshot.MODE_READONLY,
+            readonly = true,
             description = "检索近期便签",
             prompt = "查找最近 7 天的便签记录",
-            model = "GPT-5.4 Mini",
+            model = "Fast Model",
             status = SubagentActivitySnapshot.STATUS_RUNNING,
             currentAction = "正在调用 search_notes",
+            parentRunId = "run_42",
+            parentToolCallId = "call_99",
+            sessionScopeKey = "conv:c1",
             steps = listOf(
                 SubagentStepSnapshot(
                     id = "tool-1-tc1",
@@ -252,27 +914,6 @@ class SubagentTest {
                     toolName = "search_notes",
                 ),
             ),
-        )
-        val event = AgentEvent.SubagentProgress(
-            round = 2,
-            toolCallId = "call_99",
-            subagentId = "sub_1",
-            subagentType = "explore",
-            snapshotJson = snapshot.encode(),
-        )
-        val bundle = AgentRuntimeWire.eventToBundle(event)
-        val decoded = AgentRuntimeWire.eventFromBundle(bundle) as? AgentEvent.SubagentProgress
-        assertEquals(event, decoded)
-        assertEquals(snapshot, SubagentActivitySnapshot.decode(decoded?.snapshotJson))
-    }
-
-    @Test
-    fun subagentUsageSnapshotRoundTripsInsideActivitySnapshot() {
-        val snapshot = SubagentActivitySnapshot(
-            subagentId = "sub_2",
-            subagentType = "explore",
-            description = "统计",
-            status = SubagentActivitySnapshot.STATUS_COMPLETED,
             usage = SubagentUsageSnapshot(
                 inputTokens = 12_000,
                 cachedTokens = 9_600,
@@ -282,12 +923,31 @@ class SubagentTest {
                 llmMs = 2_400L,
             ),
         )
-        val decoded = SubagentActivitySnapshot.decode(snapshot.encode())
-        assertEquals(snapshot, decoded)
+        val event = AgentEvent.SubagentProgress(
+            round = 2,
+            toolCallId = "call_99",
+            subagentId = "sub_1",
+            subagentType = SubagentActivitySnapshot.MODE_READONLY,
+            snapshotJson = snapshot.encode(),
+        )
+        val bundle = AgentRuntimeWire.eventToBundle(event)
+        val decoded = AgentRuntimeWire.eventFromBundle(bundle) as? AgentEvent.SubagentProgress
+        assertEquals(event, decoded)
+        assertEquals(snapshot, SubagentActivitySnapshot.decode(decoded?.snapshotJson))
+
+        val cancelBundle = AgentRuntimeWire.cancelSubagentBundle(
+            runId = "run_42",
+            toolCallId = "call_99",
+            subagentId = "sub_1",
+        )
+        assertEquals(
+            Triple("run_42", "call_99", "sub_1"),
+            AgentRuntimeWire.cancelSubagentTargetFromBundle(cancelBundle),
+        )
     }
 
     @Test
-    fun oversizedSnapshotEncodesWithinWireBudgetAndPreservesTotalsAndSurrogates() {
+    fun oversizedSnapshotAndRuntimeWireSanitizeWithinBudgetAndPreserveTotalsAndSurrogates() {
         val emojiUnit = "🚀🔥"
         val steps = (1..48).map { index ->
             SubagentStepSnapshot(
@@ -310,7 +970,7 @@ class SubagentTest {
         )
         val huge = SubagentActivitySnapshot(
             subagentId = "sub_oversized",
-            subagentType = "coder",
+            subagentType = SubagentActivitySnapshot.DEFAULT_MODE_LABEL,
             description = "长任务压力测试 $emojiUnit",
             prompt = ("任务要求 $emojiUnit\n").repeat(600),
             model = "Test Model",
@@ -321,69 +981,24 @@ class SubagentTest {
             usage = usage,
         )
 
+        val rawOversizedJson = huge.encode()
+        assertTrue(rawOversizedJson.length > 16_000)
+
         val encoded = huge.encodeForWire()
-        assertTrue(
-            "encodeForWire length=${encoded.length} must stay within WIRE_BUDGET_CHARS",
-            encoded.length <= SubagentActivitySnapshot.WIRE_BUDGET_CHARS,
-        )
+        assertTrue(encoded.length <= SubagentActivitySnapshot.WIRE_BUDGET_CHARS)
         assertFalse("UTF-16 surrogate pair must not be split", hasUnpairedSurrogate(encoded))
 
-        val decoded = SubagentActivitySnapshot.decode(encoded)
-        assertNotNull(decoded)
-        assertEquals(SubagentActivitySnapshot.STATUS_COMPLETED, decoded!!.status)
+        val decoded = SubagentActivitySnapshot.decode(encoded)!!
+        assertEquals(SubagentActivitySnapshot.STATUS_COMPLETED, decoded.status)
         assertEquals(usage, decoded.usage)
         assertEquals(expectedToolSteps, decoded.toolStepCount)
-        assertTrue("Earlier steps should be recorded as omitted when trimmed", decoded.omittedSteps > 0 || decoded.steps.size == steps.size)
-        if (decoded.steps.isNotEmpty()) {
-            assertEquals(steps.last().id, decoded.steps.last().id)
-        }
-    }
-
-    @Test
-    fun runtimeWireSanitizesOversizedSubagentSnapshotsWithoutCorruptingJson() {
-        val steps = (1..24).map { index ->
-            SubagentStepSnapshot(
-                id = "tool-$index",
-                kind = SubagentStepSnapshot.KIND_TOOL,
-                title = "读取文件 $index",
-                detail = "x".repeat(1_800),
-                status = SubagentStepSnapshot.STATUS_SUCCESS,
-                toolName = "read_file",
-            )
-        }
-        val usage = SubagentUsageSnapshot(inputTokens = 20_000, cachedTokens = 15_000, outputTokens = 800, llmMs = 4_200L)
-        val rawOversizedJson = SubagentActivitySnapshot(
-            subagentId = "sub_wire",
-            subagentType = "explore",
-            description = "跨进程超限兜底",
-            status = SubagentActivitySnapshot.STATUS_COMPLETED,
-            steps = steps,
-            output = "总结内容".repeat(2_000),
-            usage = usage,
-        ).encode()
-        assertTrue("Raw snapshot must exceed 16_000 chars to exercise wire guard", rawOversizedJson.length > 16_000)
-
-        val progressBundle = AgentRuntimeWire.eventToBundle(
-            AgentEvent.SubagentProgress(
-                round = 1,
-                toolCallId = "call_progress",
-                subagentId = "sub_wire",
-                subagentType = "explore",
-                snapshotJson = rawOversizedJson,
-            ),
-        )
-        val decodedProgress = AgentRuntimeWire.eventFromBundle(progressBundle) as? AgentEvent.SubagentProgress
-        val progressSnapshot = SubagentActivitySnapshot.decode(decodedProgress?.snapshotJson)
-        assertNotNull(progressSnapshot)
-        assertEquals(24, progressSnapshot!!.toolStepCount)
-        assertEquals(usage, progressSnapshot.usage)
 
         val finishedBundle = AgentRuntimeWire.eventToBundle(
             AgentEvent.ToolFinished(
                 round = 1,
                 toolCallId = "call_progress",
                 name = AgentSubagentToolCatalog.TOOL_NAME,
-                resultSummary = "完成 · 24 次工具调用",
+                resultSummary = "完成 · $expectedToolSteps 次工具调用",
                 imageCount = 0,
                 imageBytes = 0,
                 success = true,
@@ -391,101 +1006,179 @@ class SubagentTest {
             ),
         )
         val decodedFinished = AgentRuntimeWire.eventFromBundle(finishedBundle) as? AgentEvent.ToolFinished
-        val finishedSnapshot = SubagentActivitySnapshot.decode(decodedFinished?.command)
-        assertNotNull(finishedSnapshot)
-        assertEquals(24, finishedSnapshot!!.toolStepCount)
+        val finishedSnapshot = SubagentActivitySnapshot.decode(decodedFinished?.command)!!
+        assertEquals(expectedToolSteps, finishedSnapshot.toolStepCount)
         assertEquals(usage, finishedSnapshot.usage)
     }
 
     @Test
-    fun readOnlyPresetsCannotBeEscalatedAndDefaultWildcardExcludesDeviceWriteTools() {
-        val escalatedExplore = SubagentProfile.resolve(
-            name = "explore",
-            customTools = listOf("terminal", "write_file", "*"),
-        )
-        assertFalse(escalatedExplore.isToolAllowed("terminal"))
-        assertFalse(escalatedExplore.isToolAllowed("write_file"))
-        assertTrue(escalatedExplore.isToolAllowed("read_file"))
-
-        val narrowedExplore = SubagentProfile.resolve(
-            name = "explore",
-            customTools = listOf("read_file", "terminal"),
-        )
-        assertTrue(narrowedExplore.isToolAllowed("read_file"))
-        assertFalse(narrowedExplore.isToolAllowed("glob_files"))
-        assertFalse(narrowedExplore.isToolAllowed("terminal"))
-
-        val defaultEphemeral = SubagentProfile.resolve(name = "log-auditor")
-        assertTrue(defaultEphemeral.isToolAllowed("read_file"))
-        assertTrue(defaultEphemeral.isToolAllowed("terminal"))
-        assertFalse(defaultEphemeral.isToolAllowed("set_setting"))
-        assertFalse(defaultEphemeral.isToolAllowed("set_volume"))
-        assertFalse(defaultEphemeral.isToolAllowed("app_state_control"))
-        assertFalse(defaultEphemeral.isToolAllowed("observe_screen"))
-
-        val explicitAlarm = SubagentProfile.resolve(
-            name = "alarm-helper",
-            customTools = listOf("set_alarm", "observe_screen"),
-        )
-        assertTrue(explicitAlarm.isToolAllowed("set_alarm"))
-        assertFalse(explicitAlarm.isToolAllowed("observe_screen"))
-    }
-
-    @Test
-    fun customProfileYamlQuotesAndBackslashesRoundTripWithoutDuplication() {
-        val tempDir = java.nio.file.Files.createTempDirectory("eta-subagent-yaml-test").toFile()
+    fun subagentSemanticNamesReserveUniquelyRejectInvalidAndSkipTakenAgentOrdinals() {
+        val scopeKey = "test-semantic-names-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
         try {
-            val description = "专门解析 \"JSON\" 与路径 C:\\work\\logs: 快速定位"
-            val whenToUse = "当需要分析 \"错误\" 或 C:\\temp 下的日志时"
-            val first = SubagentProfileCatalog.saveCustomProfile(
-                name = "quote-tester",
-                description = description,
-                whenToUse = whenToUse,
-                prompt = "请直接返回结论。",
-                agentsDir = tempDir,
+            val executor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                configProvider = { testModelConfig() },
+                providerFactory = { singleTurnTextProvider { "完成" } },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = {},
             )
-            assertEquals(description, first.summary)
-            assertEquals(whenToUse, first.whenToUse)
 
-            // 模拟设置页二次编辑保存，确认反斜杠不会翻倍。
-            val second = SubagentProfileCatalog.saveCustomProfile(
-                name = first.name,
-                description = first.summary,
-                whenToUse = first.whenToUse,
-                prompt = first.roleInstruction,
-                agentsDir = tempDir,
+            fun callSubagent(args: JSONObject, callId: String = "call"): JSONObject {
+                val res = executor.execute(
+                    parentRound = 1,
+                    toolCall = AgentModelClient.ToolCall(
+                        id = callId,
+                        name = "subagent",
+                        argumentsJson = args.toString(),
+                    ),
+                )
+                return JSONObject(res.content)
+            }
+
+            // 1. 显式语义短名与启动期快照预填
+            val initialSnap = SubagentActivitySnapshot.initialFromArguments(
+                JSONObject()
+                    .put("name", "crash-log")
+                    .put("description", "检查崩溃")
+                    .put("prompt", "分析日志")
+                    .toString(),
             )
-            assertEquals(description, second.summary)
-            assertEquals(whenToUse, second.whenToUse)
-            assertTrue(SubagentProfileCatalog.existsCustomProfile("quote-tester", tempDir))
+            assertEquals("crash-log", initialSnap?.subagentId)
+
+            val named = callSubagent(
+                JSONObject()
+                    .put("name", "crash-log")
+                    .put("description", "检查崩溃")
+                    .put("prompt", "分析日志"),
+            )
+            assertTrue(named.getBoolean("ok"))
+            assertEquals("crash-log", named.getString("subagent_id"))
+
+            // 2. 非法格式与保留名 lead 拒绝
+            for (badName in listOf("lead", "123-start", "UpperCase", "bad_underscore", "a".repeat(33))) {
+                val rejected = callSubagent(
+                    JSONObject()
+                        .put("name", badName)
+                        .put("description", "测试")
+                        .put("prompt", "测试"),
+                )
+                assertFalse("Expected invalid name rejection for $badName", rejected.getBoolean("ok"))
+                assertEquals("INVALID_SUBAGENT_NAME", rejected.getString("code"))
+            }
+
+            // 3. 重名拒绝并引导使用 resume
+            val duplicate = callSubagent(
+                JSONObject()
+                    .put("name", "crash-log")
+                    .put("description", "重复创建")
+                    .put("prompt", "再查一次"),
+            )
+            assertFalse(duplicate.getBoolean("ok"))
+            assertEquals("DUPLICATE_SUBAGENT_NAME", duplicate.getString("code"))
+            assertTrue(duplicate.getString("message").contains("resume=\"crash-log\""))
+
+            // 4. resume 时允许同名回显，拒绝异名改名
+            val mismatchRename = callSubagent(
+                JSONObject()
+                    .put("resume", "crash-log")
+                    .put("name", "other-name")
+                    .put("description", "尝试改名")
+                    .put("prompt", "继续"),
+            )
+            assertFalse(mismatchRename.getBoolean("ok"))
+            assertEquals("RESUME_WITH_RENAME_UNAVAILABLE", mismatchRename.getString("code"))
+
+            val echoResume = callSubagent(
+                JSONObject()
+                    .put("resume", "crash-log")
+                    .put("name", "crash-log")
+                    .put("description", "续接排查")
+                    .put("prompt", "继续"),
+            )
+            assertTrue(echoResume.getBoolean("ok"))
+            assertEquals("crash-log", echoResume.getString("subagent_id"))
+
+            // 5. 未指定 name 时按 agent-1、agent-2 递增，且自动避让已被显式占用的序号
+            val auto1 = callSubagent(
+                JSONObject().put("description", "默认一").put("prompt", "任务一"),
+            )
+            assertEquals("agent-1", auto1.getString("subagent_id"))
+
+            val explicit2 = callSubagent(
+                JSONObject().put("name", "agent-2").put("description", "显式二").put("prompt", "任务二"),
+            )
+            assertEquals("agent-2", explicit2.getString("subagent_id"))
+
+            val auto3 = callSubagent(
+                JSONObject().put("description", "默认三").put("prompt", "任务三"),
+            )
+            assertEquals("agent-3", auto3.getString("subagent_id"))
         } finally {
-            tempDir.deleteRecursively()
+            SubagentSessionStore.clearConversation(scopeKey)
         }
     }
 
     @Test
-    fun sessionStoreBoundsHistoryAtUserBoundaryAndClearsByConversation() {
-        val key = "conv-subagent-bound-test"
-        SubagentSessionStore.clearConversation(key)
-        try {
-            val entry = SubagentSessionStore.create(key, SubagentProfile.EXPLORE)
-            val messages = (1..40).flatMap { index ->
-                listOf(
-                    AgentModelClient.ConversationMessage(role = "user", content = "q-$index"),
-                    AgentModelClient.ConversationMessage(role = "assistant", content = "a-$index"),
-                )
-            }
-            SubagentSessionStore.complete(key, entry.subagentId, messages)
-            val stored = SubagentSessionStore.get(key, entry.subagentId)
-            assertNotNull(stored)
-            assertTrue(stored!!.history.size <= 64)
-            assertEquals("user", stored.history.first().role)
-            assertEquals("a-40", stored.history.last().content)
+    fun boundHistoryWithNoticeInsertsExplicitTruncationMarkerAtUserBoundary() {
+        val messages = (1..60).flatMap { index ->
+            listOf(
+                AgentModelClient.ConversationMessage(role = "user", content = "q-$index"),
+                AgentModelClient.ConversationMessage(role = "assistant", content = "a-$index"),
+            )
+        }
+        val bounded = SubagentSessionStore.boundHistoryWithNotice(messages)
+        assertTrue(bounded.size <= 97)
+        assertEquals("user", bounded.first().role)
+        assertTrue(bounded.first().content.contains("历史裁剪提示"))
+        assertEquals("a-60", bounded.last().content)
+    }
 
-            SubagentSessionStore.clearConversation(key)
-            assertEquals(null, SubagentSessionStore.get(key, entry.subagentId))
-        } finally {
-            SubagentSessionStore.clearConversation(key)
+    private fun testModelConfig(
+        model: String = "test-model",
+        modelDisplayName: String = "Test Model",
+        systemPrompt: String = "",
+        terminalTools: Boolean = true,
+        browserTools: Boolean = true,
+        subagentTools: Boolean = true,
+    ) = AgentModelClient.ModelConfig(
+        baseUrl = "https://example.com/v1",
+        apiKey = "test-key",
+        model = model,
+        modelDisplayName = modelDisplayName,
+        systemPrompt = systemPrompt,
+        terminalTools = terminalTools,
+        browserTools = browserTools,
+        subagentTools = subagentTools,
+    )
+
+    private fun singleTurnTextProvider(
+        handler: (ProviderRequest) -> String,
+    ): AgentProviderClient = object : AgentProviderClient {
+        override val id: String = "single-turn-fake"
+        override val capabilities = ProviderCapabilities(
+            endpoint = EndpointKind.CHAT_COMPLETIONS,
+            toolResultImages = false,
+        )
+
+        override fun complete(
+            request: ProviderRequest,
+            runController: AgentRunController,
+            onEvent: (ProviderEvent) -> Unit,
+        ): ProviderResponse {
+            val reply = handler(request)
+            return ProviderResponse(
+                assistantMessage = AgentMessage.assistant(
+                    content = reply,
+                    rawStopReason = "stop",
+                ),
+            )
         }
     }
 
@@ -504,9 +1197,4 @@ class SubagentTest {
         }
         return false
     }
-
-    private fun JSONArray.toolNames(): Set<String> =
-        (0 until length()).mapTo(linkedSetOf()) { index ->
-            getJSONObject(index).getJSONObject("function").getString("name")
-        }
 }

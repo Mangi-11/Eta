@@ -21,6 +21,7 @@ internal class AgentContextCompactor(
     private val mainSessionId: String? = null,
     private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
     private val enableCacheReuse: Boolean = false,
+    private val subagentsDigestProvider: (() -> String)? = null,
 ) {
     data class CompactionOutcome(
         val messages: List<AgentMessage>,
@@ -139,11 +140,21 @@ internal class AgentContextCompactor(
             append(" 按 query 检索或按 message_index 分页展开。]\n")
         }
 
+        val subagentsBlock = subagentsDigestProvider?.invoke()?.trim().orEmpty()
+        val combinedSummaryContent = buildString {
+            append(archiveHeader)
+            append(summaryResult.summary)
+            if (subagentsBlock.isNotEmpty()) {
+                append("\n\n[当前会话已持久化的子智能体索引（可通过 subagent 的 resume 参数按 ID 续接）：]\n")
+                append(subagentsBlock)
+            }
+        }
+
         val result = buildList {
             for (index in 0 until systemCount) add(messages[index])
             add(
                 AgentMessage.assistant(
-                    content = "$archiveHeader${summaryResult.summary}",
+                    content = combinedSummaryContent,
                     summaryMeta = AgentCompactionSummaryMeta(
                         archiveId = archiveId,
                         compactedUserTurns = covered,

@@ -192,10 +192,6 @@
   <string name="stats_duration_min_sec">%1$d分%2$d秒</string>
 
   <!-- Subagent -->
-  <string name="subagent_i18n_explore_summary">只读探索与多源信息检索</string>
-  <string name="subagent_i18n_coder_summary">工程执行、文件编辑与终端任务</string>
-  <string name="subagent_i18n_plan_summary">只读架构分析与分步方案设计</string>
-  <string name="subagent_i18n_ephemeral_summary">临时专职 Subagent</string>
   <string name="subagent_i18n_reasoning_auto">自动</string>
   <string name="subagent_i18n_action_thinking">正在思考…</string>
   <string name="subagent_i18n_action_thinking_round">第 %1$d 轮思考…</string>

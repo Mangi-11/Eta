@@ -6,7 +6,6 @@ import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
-import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.core.AppStrings
 import java.net.URI
 import java.util.Locale
@@ -100,7 +99,7 @@ internal class AgentTraceFormatter {
             "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_arg_read_history, "读取当前会话历史")
             "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
@@ -402,7 +401,7 @@ internal class AgentTraceFormatter {
                 }
             }
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_res_history_read, "已读取历史分页")
             "observe_screen" -> if (result.images.isNotEmpty()) {
@@ -495,13 +494,15 @@ internal class AgentTraceFormatter {
 
     private fun summarizeSubagentArguments(argumentsJson: String): String = runCatching {
         val args = JSONObject(argumentsJson)
-        val resumeId = sanitizeSummaryValue(args.optString("resume"), 32)
-        val subagentType = sanitizeSummaryValue(args.optString("subagent_type"), 32)
-            .lowercase()
-            .ifBlank { if (resumeId.isNotBlank()) "subagent" else SubagentProfile.DEFAULT_TYPE }
+        val readonly = args.optBoolean("readonly", false)
+        val forked = args.optBoolean("fork", false)
+        val legacyType = sanitizeSummaryValue(args.optString("subagent_type"), 32).lowercase()
+        val modeTag = legacyType.ifBlank {
+            SubagentActivitySnapshot.modeLabel(readonly = readonly, forked = forked)
+        }
         val description = sanitizeSummaryValue(args.optString("description"), MAX_QUERY_SUMMARY_CHARS)
         listOfNotNull(
-            subagentType,
+            modeTag,
             description.takeIf { it.isNotBlank() },
         ).joinToString(" · ").ifBlank { "Subagent" }
     }.getOrDefault("Subagent")

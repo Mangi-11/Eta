@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AppStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -37,21 +39,22 @@ internal data class SubagentUsageSnapshot(
 /**
  * Subagent 实时与持久化的结构化活动快照。
  *
- * 保存在父级 `subagent` 工具消息的 `command` 字段中，既支持运行中点击实时检视，
- * 也支持会话归档与重启后直接点开回看完整内部过程。
- *
- * 所有跨进程或落盘传输必须经由 [encodeForWire] / [boundedForWire]，按序列化后的真实 UTF-16
- * 长度控制在 Wire 预算内，避免底层截断破坏 JSON 结构。
+ * 保存在父级 `subagent` 工具消息的 `command` 字段中供跨进程实时检视与轻量归档；
+ * 完整无裁剪的步骤与汇报另行持久化于 Room `subagent_sessions` 表，本地面板按需恢复。
  */
 @Serializable
 internal data class SubagentActivitySnapshot(
     val subagentId: String = "",
-    val subagentType: String = SubagentProfile.DEFAULT_TYPE,
+    /** 兼容历史归档快照中的角色标识；新一代同构子分身统一标记为 [DEFAULT_MODE_LABEL] 或对应语义模式。 */
+    val subagentType: String = DEFAULT_MODE_LABEL,
     val description: String = "",
     val prompt: String = "",
     val model: String = "",
     val resumed: Boolean = false,
+    val readonly: Boolean = false,
+    val forked: Boolean = false,
     val status: String = STATUS_RUNNING,
+    val stopReason: String = "",
     val currentAction: String = "",
     val steps: List<SubagentStepSnapshot> = emptyList(),
     val output: String = "",
@@ -61,11 +64,24 @@ internal data class SubagentActivitySnapshot(
     val totalToolSteps: Int = 0,
     /** 因步骤上限或 Wire 预算折叠的早期步骤数。 */
     val omittedSteps: Int = 0,
+    /** 父运行 ID，用于运行态检视面板发起单实例独立停止。 */
+    val parentRunId: String = "",
+    /** 父工具调用 ID，用于精准定位单个运行中实例。 */
+    val parentToolCallId: String = "",
+    /** 会话持久化作用域键，供面板从本地 Room 懒加载未折叠完整记录。 */
+    val sessionScopeKey: String = "",
 ) {
     val toolStepCount: Int
         get() = maxOf(totalToolSteps, steps.count { it.kind == SubagentStepSnapshot.KIND_TOOL })
 
+    val isActive: Boolean
+        get() = status == STATUS_RUNNING || status == STATUS_QUEUED
+
     fun encode(): String = json.encodeToString(this)
+
+    fun encodeSteps(): String = json.encodeToString(steps)
+
+    fun encodeUsage(): String = usage?.let { json.encodeToString(it) }.orEmpty()
 
     fun encodeForWire(maxChars: Int = WIRE_BUDGET_CHARS): String =
         boundedForWire(maxChars).encode()
@@ -90,9 +106,13 @@ internal data class SubagentActivitySnapshot(
             description = normalizedBase.description.truncateWithEllipsis(MAX_DESCRIPTION_CHARS),
             prompt = normalizedBase.prompt.truncateWithEllipsis(MAX_PROMPT_CHARS),
             model = normalizedBase.model.takeUtf16Safe(MAX_MODEL_CHARS),
+            stopReason = normalizedBase.stopReason.takeUtf16Safe(MAX_TYPE_CHARS),
             currentAction = normalizedBase.currentAction.truncateWithEllipsis(MAX_ACTION_CHARS),
             output = normalizedBase.output.truncateWithEllipsis(MAX_OUTPUT_CHARS),
             error = normalizedBase.error?.truncateWithEllipsis(MAX_ERROR_CHARS),
+            parentRunId = normalizedBase.parentRunId.takeUtf16Safe(MAX_ID_CHARS),
+            parentToolCallId = normalizedBase.parentToolCallId.takeUtf16Safe(MAX_ID_CHARS),
+            sessionScopeKey = normalizedBase.sessionScopeKey.takeUtf16Safe(MAX_SCOPE_CHARS),
             totalToolSteps = preservedToolSteps,
         )
         if (candidate.encode().length <= budget) return candidate
@@ -149,7 +169,6 @@ internal data class SubagentActivitySnapshot(
                     omittedSteps = baseOmitted + dropCount,
                 )
                 if (shrunk.encode().length <= budget) return shrunk
-                // 步骤较多时步进加速，最后确保能落到清空 steps。
                 val step = ((allSteps.size - dropCount) / 3).coerceAtLeast(1)
                 dropCount = if (dropCount == allSteps.size) {
                     allSteps.size + 1
@@ -169,6 +188,9 @@ internal data class SubagentActivitySnapshot(
             prompt = "",
             output = "",
             steps = emptyList(),
+            parentRunId = "",
+            parentToolCallId = "",
+            sessionScopeKey = "",
         )
         var fieldLimit = 120
         while (candidate.encode().length > budget && fieldLimit > 0) {
@@ -177,6 +199,7 @@ internal data class SubagentActivitySnapshot(
                 subagentType = candidate.subagentType.takeUtf16Safe(fieldLimit.coerceAtMost(MAX_TYPE_CHARS)),
                 description = candidate.description.truncateWithEllipsis(fieldLimit),
                 model = candidate.model.takeUtf16Safe(fieldLimit),
+                stopReason = candidate.stopReason.takeUtf16Safe(fieldLimit.coerceAtMost(MAX_TYPE_CHARS)),
                 currentAction = candidate.currentAction.truncateWithEllipsis(fieldLimit),
                 error = candidate.error?.truncateWithEllipsis(fieldLimit),
             )
@@ -186,8 +209,11 @@ internal data class SubagentActivitySnapshot(
         if (candidate.encode().length > budget) {
             candidate = SubagentActivitySnapshot(
                 subagentId = candidate.subagentId.takeUtf16Safe(24),
-                subagentType = candidate.subagentType.takeUtf16Safe(24).ifBlank { SubagentProfile.DEFAULT_TYPE },
+                subagentType = candidate.subagentType.takeUtf16Safe(24).ifBlank { DEFAULT_MODE_LABEL },
+                readonly = candidate.readonly,
+                forked = candidate.forked,
                 status = candidate.status,
+                stopReason = candidate.stopReason.takeUtf16Safe(24),
                 usage = candidate.usage,
                 totalToolSteps = preservedToolSteps,
                 omittedSteps = candidate.omittedSteps,
@@ -197,10 +223,24 @@ internal data class SubagentActivitySnapshot(
     }
 
     companion object {
+        const val STATUS_QUEUED = "queued"
         const val STATUS_RUNNING = "running"
         const val STATUS_COMPLETED = "completed"
         const val STATUS_FAILED = "failed"
         const val STATUS_CANCELLED = "cancelled"
+
+        const val STOP_COMPLETED = "completed"
+        const val STOP_MAX_STEPS = "max_steps"
+        const val STOP_REPEAT_BREAKER = "repeat_breaker"
+        const val STOP_MAX_TOKENS = "max_tokens"
+        const val STOP_CONTENT_FILTER = "content_filter"
+        const val STOP_PROVIDER_ERROR = "provider_error"
+        const val STOP_USER_CANCELLED = "user_cancelled"
+        const val STOP_PARENT_CANCELLED = "parent_cancelled"
+
+        const val MODE_READONLY = "readonly"
+        const val MODE_FORK = "fork"
+        const val DEFAULT_MODE_LABEL = "subagent"
 
         /** 默认 Wire 序列化上限，留足余量避免触达 IPC 通用 16,000 字符裁剪线。 */
         const val WIRE_BUDGET_CHARS = 12_000
@@ -208,6 +248,7 @@ internal data class SubagentActivitySnapshot(
         private const val MIN_WIRE_BUDGET_CHARS = 512
         private const val RECENT_STEPS_PRIORITY_COUNT = 4
         private const val MAX_ID_CHARS = 64
+        private const val MAX_SCOPE_CHARS = 128
         private const val MAX_TYPE_CHARS = 48
         private const val MAX_DESCRIPTION_CHARS = 120
         private const val MAX_PROMPT_CHARS = 4_000
@@ -221,11 +262,34 @@ internal data class SubagentActivitySnapshot(
             encodeDefaults = true
         }
 
+        fun modeLabel(readonly: Boolean, forked: Boolean): String = when {
+            forked && readonly -> "fork·ro"
+            forked -> MODE_FORK
+            readonly -> MODE_READONLY
+            else -> DEFAULT_MODE_LABEL
+        }
+
         fun decode(raw: String?): SubagentActivitySnapshot? {
             if (raw.isNullOrBlank() || !raw.trimStart().startsWith("{")) return null
             return runCatching { json.decodeFromString<SubagentActivitySnapshot>(raw) }
                 .getOrNull()
-                ?.takeIf { it.subagentType.isNotBlank() || it.description.isNotBlank() || it.prompt.isNotBlank() }
+                ?.takeIf {
+                    it.subagentType.isNotBlank() ||
+                        it.description.isNotBlank() ||
+                        it.prompt.isNotBlank() ||
+                        it.subagentId.isNotBlank()
+                }
+        }
+
+        fun decodeSteps(raw: String?): List<SubagentStepSnapshot> {
+            if (raw.isNullOrBlank() || !raw.trimStart().startsWith("[")) return emptyList()
+            return runCatching { json.decodeFromString<List<SubagentStepSnapshot>>(raw) }
+                .getOrDefault(emptyList())
+        }
+
+        fun decodeUsage(raw: String?): SubagentUsageSnapshot? {
+            if (raw.isNullOrBlank() || !raw.trimStart().startsWith("{")) return null
+            return runCatching { json.decodeFromString<SubagentUsageSnapshot>(raw) }.getOrNull()
         }
 
         /**
@@ -241,24 +305,31 @@ internal data class SubagentActivitySnapshot(
         fun initialFromArguments(argumentsJson: String): SubagentActivitySnapshot? = runCatching {
             val args = JSONObject(argumentsJson)
             val resumeId = args.optString("resume").trim().takeUtf16Safe(MAX_ID_CHARS)
-            val rawType = args.optString("subagent_type").trim().lowercase()
+            val requestedName = args.optString("name").trim()
+                .takeIf(SubagentSessionStore::isValidSubagentName)
+                .orEmpty()
+            val initialId = resumeId.ifEmpty { requestedName }
+            val readonly = args.optBoolean("readonly", false)
+            val forked = args.optBoolean("fork", false)
+            val rawLegacyType = args.optString("subagent_type").trim().lowercase()
             val type = when {
-                rawType.isNotEmpty() -> rawType.takeUtf16Safe(MAX_TYPE_CHARS)
-                resumeId.isNotEmpty() -> "subagent"
-                else -> SubagentProfile.DEFAULT_TYPE
+                rawLegacyType.isNotEmpty() -> rawLegacyType.takeUtf16Safe(MAX_TYPE_CHARS)
+                else -> modeLabel(readonly = readonly, forked = forked)
             }
             val description = args.optString("description").trim()
                 .replace(Regex("\\s+"), " ")
                 .truncateWithEllipsis(80)
             val prompt = args.optString("prompt").trim().truncateWithEllipsis(MAX_PROMPT_CHARS)
             SubagentActivitySnapshot(
-                subagentId = resumeId,
+                subagentId = initialId,
                 subagentType = type,
                 description = description,
                 prompt = prompt,
                 resumed = resumeId.isNotEmpty(),
+                readonly = readonly,
+                forked = forked,
                 status = STATUS_RUNNING,
-                currentAction = "正在启动…",
+                currentAction = AppStrings.get(R.string.subagent_status_running, "正在运行…"),
             )
         }.getOrNull()
     }
