@@ -10,12 +10,20 @@ data class PermissionHealthUiState(
 )
 
 @Immutable
+enum class PermissionGroupUi {
+    Core,
+    Data,
+    Advanced,
+}
+
+@Immutable
 data class PermissionHealthItemUi(
     val id: String,
     val title: String,
     val summary: String,
     val status: PermissionStatusUi,
     val primaryActionLabel: String?,
+    val group: PermissionGroupUi = PermissionGroupUi.Core,
 )
 
 @Immutable

@@ -216,7 +216,7 @@
   <string name="workstep_exec_done_label">Completed</string>
 
   <!-- General UI & misc -->
-  <string name="ui_misc_route_subagents">Subagent</string>
+  <string name="ui_misc_route_subagents">Subagents</string>
   <string name="ui_misc_route_character_detail">Character details</string>
   <string name="ui_misc_route_character_editor">Edit character</string>
   <string name="ui_misc_route_character_persona">My persona</string>
@@ -244,11 +244,11 @@
   <string name="ui_misc_tool_character_memory_get_desc">Character chats only. Read long-term story events and relationships for the current character.</string>
   <string name="ui_misc_tool_character_memory_write">Update story memory</string>
   <string name="ui_misc_tool_character_memory_write_desc">Character chats only. Update the current character’s story memory without writing to MEMORY.md.</string>
-  <string name="ui_misc_perm_calendar_title">Calendar access</string>
-  <string name="ui_misc_perm_calendar_summary">Read schedules and create or edit events and reminders; falls back to Root channel only if Root is granted.</string>
+  <string name="ui_misc_perm_calendar_title">Calendar</string>
+  <string name="ui_misc_perm_calendar_summary">Read, create, and edit events and reminders</string>
   <string name="ui_misc_perm_action_authorize">Grant</string>
-  <string name="ui_misc_perm_dnd_title">Do Not Disturb access</string>
-  <string name="ui_misc_perm_dnd_summary">Allows switching between silent, vibrate, and ring modes without Root.</string>
+  <string name="ui_misc_perm_dnd_title">Do Not Disturb</string>
+  <string name="ui_misc_perm_dnd_summary">Switch silent, vibrate, and ring modes</string>
   <string name="ui_misc_not_enabled">Off</string>
   <string name="ui_misc_enabled_with_value">On · %1$s</string>
   <string name="ui_misc_saving">Saving…</string>

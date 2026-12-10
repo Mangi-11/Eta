@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.permissions
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -9,6 +10,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.label
+import io.github.mangi.eta.ui.model.PermissionGroupUi
 import io.github.mangi.eta.ui.model.PermissionHealthAction
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
 import io.github.mangi.eta.ui.model.PermissionHealthUiState
@@ -29,18 +31,23 @@ fun PermissionHealthScreen(
         onBack = { onAction(PermissionHealthAction.NavigateBack) },
         modifier = modifier,
     ) {
-        item(key = "card") {
-            SmallTitle(stringResource(R.string.ui_permissions_and_status_35f368))
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                state.items.forEach { item ->
-                    PermissionItemRow(
-                        item = item,
-                        onActionClick = { onAction(PermissionHealthAction.OpenItemAction(item.id)) },
-                    )
+        PermissionGroupUi.entries.forEach { group ->
+            val groupItems = state.items.filter { it.group == group }
+            if (groupItems.isNotEmpty()) {
+                item(key = "group_${group.name}") {
+                    SmallTitle(stringResource(group.titleRes()))
+                    Card(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        groupItems.forEach { item ->
+                            PermissionItemRow(
+                                item = item,
+                                onActionClick = { onAction(PermissionHealthAction.OpenItemAction(item.id)) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -64,4 +71,11 @@ private fun PermissionItemRow(
         },
         onClick = onActionClick,
     )
+}
+
+@StringRes
+private fun PermissionGroupUi.titleRes(): Int = when (this) {
+    PermissionGroupUi.Core -> R.string.permissions_group_core
+    PermissionGroupUi.Data -> R.string.permissions_group_data
+    PermissionGroupUi.Advanced -> R.string.permissions_group_advanced
 }

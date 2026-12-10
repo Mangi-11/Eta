@@ -95,7 +95,7 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 ## 快速开始
 
 1. 从 [Releases](https://github.com/Mangi-11/Eta/releases) 下载安装 APK，在「模型提供商」配置 API Key（或登录 Codex / Grok 订阅）并添加模型。
-2. 打开「权限健康」页面按需授予系统与工具权限，并在系统中为 Eta 开启自启动与后台锁定。
+2. 打开「权限管理」页面按需授予系统与工具权限，并在系统中为 Eta 开启自启动与后台锁定。
 3. （可选）进入「Linux 工具环境」安装发行版与常用工具。
 4. （可选，Root / LSPosed 设备）授予 Eta Root 权限，并在 LSPosed 管理器中激活 Eta 模块、勾选对应作用域后重启手机。
 

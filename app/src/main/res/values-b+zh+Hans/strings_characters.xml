@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <resources>
-  <string name="character_library_title">角色</string>
+  <string name="character_library_title">角色扮演</string>
   <string name="character_library_search_hint">搜索名称或标签</string>
   <string name="character_library_empty_title">还没有角色</string>
   <string name="character_library_empty_summary">创建一个角色，或导入 PNG、JSON 角色卡开始对话</string>

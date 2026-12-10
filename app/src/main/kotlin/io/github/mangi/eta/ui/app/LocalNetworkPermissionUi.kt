@@ -21,6 +21,7 @@ import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
+import io.github.mangi.eta.ui.model.PermissionGroupUi
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
 import io.github.mangi.eta.ui.model.PermissionStatusUi
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -37,6 +38,7 @@ internal fun localNetworkPermissionHealthItem(context: Context): PermissionHealt
         primaryActionLabel = context.getString(
             if (granted) R.string.state_ui_go_to_settings_1f2998 else R.string.state_ui_to_authorize_762ec4,
         ),
+        group = PermissionGroupUi.Data,
     )
 }
 

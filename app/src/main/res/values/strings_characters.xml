@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <resources>
-  <string name="character_library_title">Characters</string>
+  <string name="character_library_title">Roleplay</string>
   <string name="character_library_search_hint">Search by name or tag</string>
   <string name="character_library_empty_title">No characters yet</string>
   <string name="character_library_empty_summary">Create a character or import a PNG or JSON character card to start chatting</string>

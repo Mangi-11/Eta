@@ -402,7 +402,6 @@ private fun SettingsPageContent(
                 if (effortOptions.size > 1) {
                     GlassDropdownPreference(
                         title = defaultEffortTitle,
-                        summary = stringResource(R.string.settings_default_reasoning_effort_summary),
                         items = effortLabels,
                         selectedIndex = selectedEffortIndex,
                         backdrop = currentGlassOverlayBackdrop(),
@@ -434,12 +433,10 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
-                    summary = stringResource(R.string.settings_conversation_title_summary),
                     onClick = { onNavigate(AppRoute.ConversationTitleSettings) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_memory_b55ff5),
-                    summary = stringResource(R.string.settings_memory_summary),
                     onClick = { onNavigate(AppRoute.Memory) },
                 )
             }
@@ -472,7 +469,6 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.route_scheduled_tasks),
-                    summary = stringResource(R.string.settings_scheduled_tasks_summary),
                     onClick = { onNavigate(AppRoute.ScheduledTasks) },
                 )
             }
@@ -485,17 +481,14 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.settings_tools_list),
-                    summary = stringResource(R.string.settings_tools_list_summary),
                     onClick = { onNavigate(AppRoute.Tools) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.web_tools_settings_title),
-                    summary = stringResource(R.string.settings_web_tools_summary),
                     onClick = { onNavigate(AppRoute.WebToolsSettings) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.image_gen_settings_title),
-                    summary = stringResource(R.string.settings_image_gen_summary),
                     onClick = { onNavigate(AppRoute.ImageGenSettings) },
                 )
                 SwitchPref(
@@ -508,7 +501,6 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_linux_tool_environment_314d22),
-                    summary = stringResource(R.string.settings_linux_environment_summary),
                     onClick = { onNavigate(AppRoute.LinuxEnvironment) },
                 )
             }
@@ -521,28 +513,22 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.appearance_title),
-                    summary = stringResource(R.string.settings_appearance_summary),
                     onClick = { onNavigate(AppRoute.AppearanceSettings) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.speech_settings_title),
-                    summary = stringResource(R.string.settings_speech_summary),
                     onClick = { onNavigate(AppRoute.SpeechSettings) },
                 )
-                LanguagePreference(
-                    summary = stringResource(R.string.settings_language_summary),
-                )
+                LanguagePreference()
                 SwitchPref(
                     context = context,
                     prefs = agentPrefs,
                     title = stringResource(R.string.settings_keep_screen_on),
-                    summary = stringResource(R.string.settings_keep_screen_on_summary),
                     key = Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED,
                     history = enhancementHistory,
                 )
                 ArrowPreference(
                     title = stringResource(R.string.data_backup_title),
-                    summary = stringResource(R.string.settings_data_backup_summary),
                     onClick = { onNavigate(AppRoute.DataBackup) },
                 )
             }
@@ -555,18 +541,15 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.ui_eta_system_assistant_003e9b),
-                    summary = stringResource(R.string.settings_system_assistant_summary),
                     onClick = openAssistantSettings,
                 )
                 ArrowPreference(
                     title = stringResource(R.string.assistant_overlay_settings_title),
-                    summary = stringResource(R.string.settings_assistant_overlay_summary),
                     onClick = { onNavigate(AppRoute.AssistantOverlaySettings) },
                 )
                 if (prefs != null || hasConnectedFramework) {
                     GlassDropdownPreference(
                         title = stringResource(R.string.ui_long_press_the_power_button_1958d0),
-                        summary = stringResource(R.string.settings_power_button_summary),
                         items = powerAssistantItems,
                         selectedIndex = powerAssistantTargets.indexOf(powerAssistantTarget),
                         backdrop = currentGlassOverlayBackdrop(),
@@ -594,14 +577,12 @@ private fun SettingsPageContent(
                         context = context,
                         prefs = prefs,
                         title = stringResource(R.string.ui_long_press_on_the_gesture_bar_triggers_a_circle_to_s_b80117),
-                        summary = stringResource(R.string.settings_gesture_bar_cts_summary),
                         key = Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH,
                     )
                     SwitchPref(
                         context = context,
                         prefs = prefs,
                         title = stringResource(R.string.ui_long_press_with_two_fingers_to_trigger_a_circle_sear_ab597a),
-                        summary = stringResource(R.string.settings_double_finger_cts_summary),
                         key = Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH,
                     )
                 }
@@ -615,12 +596,10 @@ private fun SettingsPageContent(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.ui_permission_health_3048bb),
-                    summary = stringResource(R.string.settings_permission_health_summary),
                     onClick = { onNavigate(AppRoute.Permissions) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_accessibility_enhancement_tools_8fd257),
-                    summary = stringResource(R.string.settings_accessibility_summary),
                     endActions = {
                         val enabled = accessibilityGranted || AgentAccessibilityService.isAvailable()
                         Text(
@@ -654,7 +633,6 @@ private fun SettingsPageContent(
                 }
                 ArrowPreference(
                     title = stringResource(R.string.capability_enhancements),
-                    summary = stringResource(R.string.capability_enhancements_summary),
                     onClick = { onNavigate(AppRoute.SystemEnhance) },
                 )
             }
@@ -674,14 +652,13 @@ private fun SettingsPageContent(
                     summary = if (checkingUpdate) {
                         stringResource(R.string.ui_about_update_checking)
                     } else {
-                        stringResource(R.string.settings_about_update_summary)
+                        null
                     },
                     enabled = !checkingUpdate,
                     onClick = checkForUpdate,
                 )
                 ArrowPreference(
                     title = stringResource(R.string.ui_about_feedback_title),
-                    summary = stringResource(R.string.settings_about_feedback_summary),
                     onClick = { openUrl("https://github.com/Mangi-11/Eta/issues") },
                 )
                 ArrowPreference(

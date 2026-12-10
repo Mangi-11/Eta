@@ -234,11 +234,11 @@
   <string name="ui_misc_tool_character_memory_get_desc">仅角色会话可用，读取当前角色的长期剧情和关系。</string>
   <string name="ui_misc_tool_character_memory_write">整理剧情记忆</string>
   <string name="ui_misc_tool_character_memory_write_desc">仅角色会话可用，更新当前角色的剧情记忆，不写入现实 MEMORY.md。</string>
-  <string name="ui_misc_perm_calendar_title">日历访问</string>
-  <string name="ui_misc_perm_calendar_summary">读取日程并创建、修改事件与提醒；未授权时只在已有 Root 授权下使用增强通道。</string>
+  <string name="ui_misc_perm_calendar_title">日历</string>
+  <string name="ui_misc_perm_calendar_summary">读取、创建与修改日程和提醒</string>
   <string name="ui_misc_perm_action_authorize">授权</string>
-  <string name="ui_misc_perm_dnd_title">勿扰访问</string>
-  <string name="ui_misc_perm_dnd_summary">允许普通权限下切换静音、振动和响铃模式。</string>
+  <string name="ui_misc_perm_dnd_title">勿扰模式</string>
+  <string name="ui_misc_perm_dnd_summary">切换静音、振动与响铃模式</string>
   <string name="ui_misc_not_enabled">未开启</string>
   <string name="ui_misc_enabled_with_value">已开启 · %1$s</string>
   <string name="ui_misc_saving">保存中…</string>
