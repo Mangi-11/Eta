@@ -22,6 +22,11 @@ internal enum class GuiControlStatus(val wireValue: String) {
 internal class GuiControlCoordinator {
     data class State(val ownerRunId: String? = null, val userPaused: Boolean = false)
 
+    companion object {
+        /** 进程内唯一的手机操作权；Runtime 会话与 Eta MCP 服务的外部调用共用同一把锁。 */
+        val shared = GuiControlCoordinator()
+    }
+
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val waiting = ArrayDeque<RunControl>()
@@ -29,6 +34,9 @@ internal class GuiControlCoordinator {
     private var userPauseRequested = false
     private var pausedController: AgentRunController? = null
     private var generation = 0L
+    /** 最近一次取得操作权的运行；虚拟屏由它负责回收。 */
+    @Volatile var lastOwnerRunId: String? = null
+        private set
     private val mutableState = MutableStateFlow(State())
     val state: StateFlow<State> = mutableState.asStateFlow()
 
@@ -109,6 +117,7 @@ internal class GuiControlCoordinator {
                     if (owner == null && !userPauseRequested && waiting.peekFirst() === this) {
                         waiting.removeFirst()
                         owner = this
+                        lastOwnerRunId = runId
                         generation++
                         acquired = true
                         mutableState.value = State(runId)

@@ -35,6 +35,7 @@ class GuiControlCoordinatorTest {
             cResult.get(2, TimeUnit.SECONDS)
             assertEquals(listOf("b", "c"), order)
             assertNull(coordinator.state.value.ownerRunId)
+            assertEquals("c", coordinator.lastOwnerRunId)
         } finally {
             a.close(); b.close(); c.close()
             pool.shutdownNow()

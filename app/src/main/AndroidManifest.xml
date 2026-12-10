@@ -200,6 +200,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".agent.mcp.server.McpServerActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".agent.scheduler.ScheduledTaskSystemReceiver"
             android:exported="false">
             <intent-filter>
