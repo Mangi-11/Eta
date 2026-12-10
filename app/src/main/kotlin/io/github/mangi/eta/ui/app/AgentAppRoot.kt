@@ -155,8 +155,10 @@ fun AgentAppRoot(
     onSharedContentAccepted: () -> Unit = {},
     openSpeechSettings: Boolean = false,
     openTerminal: Boolean = false,
+    openMcpServerHost: Boolean = false,
     onTerminalOpened: () -> Unit = {},
     onSpeechSettingsOpened: () -> Unit = {},
+    onMcpServerHostOpened: () -> Unit = {},
     onAssistantConversationOpened: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -173,6 +175,12 @@ fun AgentAppRoot(
         if (openTerminal) {
             if (backStack.lastOrNull() != AppRoute.Terminal) backStack.add(AppRoute.Terminal)
             onTerminalOpened()
+        }
+    }
+    LaunchedEffect(openMcpServerHost) {
+        if (openMcpServerHost) {
+            if (backStack.lastOrNull() != AppRoute.McpServerHost) backStack.add(AppRoute.McpServerHost)
+            onMcpServerHostOpened()
         }
     }
     val navigator = remember(backStack) { AgentNavigator(backStack) }

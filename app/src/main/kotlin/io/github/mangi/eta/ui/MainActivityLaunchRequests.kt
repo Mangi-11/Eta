@@ -32,9 +32,11 @@ internal data class MainActivityLaunchRequests(
     val sharedContent: IncomingShareRequest? = null,
     val speechSettings: Boolean = false,
     val terminal: Boolean = false,
+    val mcpServerHost: Boolean = false,
 ) {
     fun accept(intent: Intent?): MainActivityLaunchRequests = when (intent?.action) {
         MainActivity.ACTION_OPEN_TERMINAL -> copy(terminal = true)
+        MainActivity.ACTION_OPEN_MCP_SERVER_HOST -> copy(mcpServerHost = true)
         ACTION_SPEECH_SETTINGS -> copy(speechSettings = true)
         MainActivity.ACTION_OPEN_CONVERSATION_ID -> copy(
             conversationId = intent.nonBlankExtra(MainActivity.EXTRA_CONVERSATION_ID),
@@ -76,6 +78,7 @@ internal data class MainActivityLaunchRequests(
             }
             putBoolean("speech_settings", speechSettings)
             putBoolean("terminal", terminal)
+            putBoolean("mcp_server_host", mcpServerHost)
         })
     }
 
@@ -110,6 +113,7 @@ internal data class MainActivityLaunchRequests(
                 } else null,
                 speechSettings = saved.getBoolean("speech_settings"),
                 terminal = saved.getBoolean("terminal"),
+                mcpServerHost = saved.getBoolean("mcp_server_host"),
             )
         }
     }

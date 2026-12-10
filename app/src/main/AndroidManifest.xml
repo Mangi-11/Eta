@@ -168,6 +168,15 @@
         </service>
 
         <service
+            android:name=".agent.mcp.server.McpServerForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled local HTTP MCP server for authenticated developer tools access" />
+        </service>
+
+        <service
             android:name=".agent.accessibility.AgentAccessibilityService"
             android:exported="true"
             android:label="@string/agent_accessibility_label"

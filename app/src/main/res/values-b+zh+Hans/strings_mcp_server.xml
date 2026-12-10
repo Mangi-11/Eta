@@ -62,9 +62,10 @@
     <string name="mcp_host_confirm_allow">允许</string>
     <string name="mcp_host_confirm_deny">拒绝</string>
     <string name="mcp_host_confirm_allow_tier">10 分钟内同类允许</string>
+    <string name="mcp_host_fg_title">本地 MCP 服务已启动</string>
     <string name="mcp_host_gui_active_title">外部 Agent 正在操作手机</string>
-    <string name="mcp_host_gui_active_text">来自 Eta MCP 服务</string>
+    <string name="mcp_host_gui_active_text">来自本地 MCP 服务</string>
     <string name="mcp_host_action_stop">停止服务</string>
-    <string name="mcp_host_port_changed_title">Eta MCP 服务端口已变更</string>
+    <string name="mcp_host_port_changed_title">本地 MCP 服务端口已变更</string>
     <string name="mcp_host_port_changed_text">端口 %1$d 被占用，已改用 %2$d，请更新客户端配置</string>
 </resources>

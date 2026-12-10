@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.runtime.AgentExecutionService
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -38,7 +37,6 @@ internal object EtaMcpServerHost {
     enum class StatusError { FOREGROUND_REJECTED, BIND_FAILED }
 
     internal const val ACTION_STOP = "io.github.mangi.eta.action.MCP_SERVER_STOP"
-    private const val LEASE_ID = "eta-mcp-server"
     private const val STATUS_CHANNEL = "eta_mcp_server"
     private const val GUI_NOTIFICATION_ID = 21_990
     private const val PORT_NOTIFICATION_ID = 21_991
@@ -75,6 +73,7 @@ internal object EtaMcpServerHost {
         }
         if (current != null && current.lanEnabled == settings.lanEnabled && current.port == settings.port) {
             mutableStatus.value = mutableStatus.value.copy(lanAddresses = if (settings.lanEnabled) lanAddresses() else emptyList())
+            McpServerForegroundService.refresh()
             return
         }
         stopLocked(appContext)
@@ -93,15 +92,6 @@ internal object EtaMcpServerHost {
     }
 
     private fun startLocked(context: Context, settings: McpServerHostSettings) {
-        val leaseHeld = AgentExecutionService.acquire(context, LEASE_ID) {
-            // 用户在执行通知上点了"停止"：同时关闭开关，避免下次回到前台又自动启动
-            McpServerHostSettingsRepository.update(context) { it.copy(enabled = false) }
-            synchronized(this) { stopLocked(context, releaseLease = false) }
-        }
-        if (!leaseHeld) {
-            mutableStatus.value = Status(error = StatusError.FOREGROUND_REJECTED)
-            return
-        }
         McpServerHostSettingsRepository.token(context)
         val session = McpExternalSession(
             context = context,
@@ -135,15 +125,10 @@ internal object EtaMcpServerHost {
         }
         if (server == null) {
             session.close()
-            AgentExecutionService.release(LEASE_ID)
             mutableStatus.value = Status(error = StatusError.BIND_FAILED)
             return
         }
         server.start()
-        if (server.port != settings.port) {
-            McpServerHostSettingsRepository.update(context) { it.copy(port = server.port) }
-            notifyPortChanged(context, settings.port, server.port)
-        }
         val idleChecker = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "eta-mcp-gui-idle").apply { isDaemon = true }
         }
@@ -157,11 +142,35 @@ internal object EtaMcpServerHost {
             port = server.port,
             lanAddresses = if (settings.lanEnabled) lanAddresses() else emptyList(),
         )
+        if (!McpServerForegroundService.start(context)) {
+            stopLocked(context, refreshService = false)
+            mutableStatus.value = Status(error = StatusError.FOREGROUND_REJECTED)
+            return
+        }
+        McpServerForegroundService.refresh()
+        if (server.port != settings.port) {
+            McpServerHostSettingsRepository.update(context) { it.copy(port = server.port) }
+            notifyPortChanged(context, settings.port, server.port)
+        }
     }
 
-    private fun stopLocked(context: Context, releaseLease: Boolean = true) {
+    @Synchronized
+    internal fun onForegroundRejected(context: Context) {
+        stopLocked(context, refreshService = false)
+        mutableStatus.value = Status(error = StatusError.FOREGROUND_REJECTED)
+    }
+
+    @Synchronized
+    internal fun onForegroundDestroyed(context: Context) {
+        if (running != null) {
+            stopLocked(context, refreshService = false)
+        }
+    }
+
+    private fun stopLocked(context: Context, refreshService: Boolean = true) {
         val current = running ?: run {
             if (mutableStatus.value.running || mutableStatus.value.error != null) mutableStatus.value = Status()
+            if (refreshService) McpServerForegroundService.refresh()
             return
         }
         running = null
@@ -169,9 +178,9 @@ internal object EtaMcpServerHost {
         current.server.close()
         McpServerConfirmation.reset()
         current.session.close()
-        if (releaseLease) AgentExecutionService.release(LEASE_ID)
         context.getSystemService(NotificationManager::class.java).cancel(GUI_NOTIFICATION_ID)
         mutableStatus.value = Status()
+        if (refreshService) McpServerForegroundService.refresh()
     }
 
     private fun record(call: McpServerCallRecord) {

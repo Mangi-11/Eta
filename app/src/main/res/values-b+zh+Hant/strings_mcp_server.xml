@@ -62,9 +62,10 @@
     <string name="mcp_host_confirm_allow">允許</string>
     <string name="mcp_host_confirm_deny">拒絕</string>
     <string name="mcp_host_confirm_allow_tier">10 分鐘內同類允許</string>
+    <string name="mcp_host_fg_title">本機 MCP 服務已啟動</string>
     <string name="mcp_host_gui_active_title">外部 Agent 正在操作手機</string>
-    <string name="mcp_host_gui_active_text">來自 Eta MCP 服務</string>
+    <string name="mcp_host_gui_active_text">來自本機 MCP 服務</string>
     <string name="mcp_host_action_stop">停止服務</string>
-    <string name="mcp_host_port_changed_title">Eta MCP 服務連接埠已變更</string>
+    <string name="mcp_host_port_changed_title">本機 MCP 服務連接埠已變更</string>
     <string name="mcp_host_port_changed_text">連接埠 %1$d 被佔用，已改用 %2$d，請更新用戶端設定</string>
 </resources>
