@@ -69,6 +69,14 @@ internal object VirtualDisplayCommandMain {
     const val READY_PREFIX = "ETA_VD_READY:"
     const val RESULT_PREFIX = "ETA_VD_RESULT:"
 
+    /**
+     * 诊断信息专用前缀。
+     *
+     * 宿主把 stderr 合并进 stdout 后按行解析协议，任何以 RESULT_PREFIX 开头的行都会被当成
+     * 创建失败并立刻结束等待（即使 ok=true），因此降级/回退这类"仍然成功"的提示必须走这里。
+     */
+    const val NOTE_PREFIX = "ETA_VD_NOTE:"
+
     // 静态强引用持有 VirtualDisplay 与 Surface，防止 ART 局部栈帧优化在等待期间提前触发 GC finalize 销毁虚拟屏。
     @Volatile
     private var retainedVirtualDisplay: android.hardware.display.VirtualDisplay? = null
@@ -115,6 +123,10 @@ internal object VirtualDisplayCommandMain {
     }
 
     private fun holdVirtualDisplay(request: JSONObject, reader: BufferedReader) {
+        if (!CanvasRoutingPolicy.supportsBackgroundDisplay(android.os.Build.VERSION.SDK_INT)) {
+            println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "DISPLAY_ISOLATION_UNSUPPORTED"))
+            exitProcess(1)
+        }
         val userId = request.optInt("user_id", 0)
         val token = request.optString("surface_token")
         val width = request.optInt("width", 1080).coerceIn(320, 4096)
@@ -148,7 +160,7 @@ internal object VirtualDisplayCommandMain {
         retainedVirtualDisplay = virtualDisplay
         retainedSurface = surface
         val displayFlags = virtualDisplay.display.flags
-        if (!CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags)) {
+        if (!CanvasRoutingPolicy.hasRequiredDisplayFlags(displayFlags, android.os.Build.VERSION.SDK_INT)) {
             releaseRetainedDisplay()
             println(
                 RESULT_PREFIX + JSONObject()
@@ -156,13 +168,18 @@ internal object VirtualDisplayCommandMain {
                     .put("code", "DISPLAY_ISOLATION_UNAVAILABLE")
                     .put("reason", "MISSING_DISPLAY_FLAGS")
                     .put("flags", "0x${Integer.toHexString(displayFlags)}")
-                    .put("missing", CanvasRoutingPolicy.missingDisplayFlagsDescription(displayFlags))
+                    .put(
+                        "missing",
+                        CanvasRoutingPolicy.missingDisplayFlagsDescription(displayFlags, android.os.Build.VERSION.SDK_INT),
+                    )
                     .put("uid", Process.myUid()),
             )
             exitProcess(1)
         }
         val imePolicyResult = applyDisplayImePolicyHide(displayId)
-        if (!imePolicyResult.ok) {
+        // Android 13 没有独立焦点，IME 策略是加固项而非前置条件：拿不到就降级，不释放画布。
+        val imePolicyRequired = CanvasRoutingPolicy.requiresTrustedDisplayFlags(android.os.Build.VERSION.SDK_INT)
+        if (!imePolicyResult.ok && imePolicyRequired) {
             releaseRetainedDisplay()
             val errorJson = JSONObject()
                 .put("ok", false)
@@ -173,6 +190,12 @@ internal object VirtualDisplayCommandMain {
             imePolicyResult.errorType?.let { errorJson.put("error_type", it) }
             println(RESULT_PREFIX + errorJson)
             exitProcess(1)
+        }
+        if (!imePolicyResult.ok) {
+            System.err.println("$NOTE_PREFIX" + JSONObject()
+                .put("ok", true)
+                .put("code", "DISPLAY_IME_POLICY_DEGRADED")
+                .put("reason", imePolicyResult.reason))
         }
 
         println("$READY_PREFIX$displayId")
@@ -216,12 +239,14 @@ internal object VirtualDisplayCommandMain {
     }
 
     private fun exemptHiddenApis() {
-        runCatching {
-            HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/view/",
-                "Landroid/hardware/display/",
-                "Landroid/app/",
-            )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            runCatching {
+                HiddenApiBypass.addHiddenApiExemptions(
+                    "Landroid/view/",
+                    "Landroid/hardware/display/",
+                    "Landroid/app/",
+                )
+            }
         }
     }
 
@@ -352,36 +377,80 @@ internal object VirtualDisplayCommandMain {
         width: Int,
         height: Int,
         densityDpi: Int,
+    ): android.hardware.display.VirtualDisplay? {
+        val sdkInt = android.os.Build.VERSION.SDK_INT
+        val primary = createVirtualDisplayWithFlags(
+            surface,
+            width,
+            height,
+            densityDpi,
+            CanvasRoutingPolicy.interactiveFlags(sdkInt),
+        )
+        if (primary != null) return primary
+        if (CanvasRoutingPolicy.requiresTrustedDisplayFlags(sdkInt)) return null
+        // Android 13：受信公共屏被系统拒绝（缺少 ADD_TRUSTED_DISPLAY 或 ROM 额外收紧）时，
+        // 回退到不受信公共屏保证画布仍可用；但 WMS 会忽略 setDisplayImePolicy，输入法可能落到主屏。
+        System.err.println(
+            "$NOTE_PREFIX" + JSONObject().put("ok", true).put("code", "TRUSTED_DISPLAY_REJECTED"),
+        )
+        return createVirtualDisplayWithFlags(
+            surface,
+            width,
+            height,
+            densityDpi,
+            CanvasRoutingPolicy.legacyInteractiveFlags(),
+        )
+    }
+
+    @android.annotation.SuppressLint("WrongConstant")
+    private fun createVirtualDisplayWithFlags(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+        flags: Int,
     ): android.hardware.display.VirtualDisplay? = runCatching {
         val activityThreadClass = Class.forName("android.app.ActivityThread")
         val thread = activityThreadClass.getMethod("systemMain").invoke(null)
         val systemContext = activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
-        val config = android.hardware.display.VirtualDisplayConfig.Builder(
-            CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
-            width,
-            height,
-            densityDpi,
-        )
-            .setSurface(surface)
-            .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
-            .build()
-        val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
-        val dmg = dmgClass.getMethod("getInstance").invoke(null)
-        val createMethod = dmgClass.methods.firstOrNull {
-            it.name == "createVirtualDisplay" &&
-                it.parameterCount >= 3 &&
-                it.parameterTypes[0] == android.content.Context::class.java &&
-                it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
-        }
-        if (createMethod != null) {
-            val args = arrayOfNulls<Any?>(createMethod.parameterCount)
-            args[0] = systemContext
-            args[1] = null // MediaProjection
-            args[2] = config
-            createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = android.hardware.display.VirtualDisplayConfig.Builder(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+            )
+                .setSurface(surface)
+                .setFlags(flags)
+                .build()
+            val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            val dmg = dmgClass.getMethod("getInstance").invoke(null)
+            val createMethod = dmgClass.methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount >= 3 &&
+                    it.parameterTypes[0] == android.content.Context::class.java &&
+                    it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
+            }
+            if (createMethod != null) {
+                val args = arrayOfNulls<Any?>(createMethod.parameterCount)
+                args[0] = systemContext
+                args[1] = null // MediaProjection
+                args[2] = config
+                createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
+            } else {
+                val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+                dm?.createVirtualDisplay(config)
+            }
         } else {
             val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
-            dm?.createVirtualDisplay(config)
+            dm?.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                flags,
+            )
         }
     }.getOrNull()
 
