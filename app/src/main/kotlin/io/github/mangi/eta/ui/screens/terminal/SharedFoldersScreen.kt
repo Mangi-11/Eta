@@ -41,9 +41,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
-import io.github.mangi.eta.agent.terminal.LinuxDistribution
-import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
@@ -87,13 +84,7 @@ internal fun SharedFoldersScreen(
         onDispose { shellSupervisor.beginClosing() }
     }
     val rootfsPaths = remember(context.applicationContext) {
-        listOf(
-            AlpineEnvironmentPaths.rootfsDir(context.applicationContext).absolutePath,
-            LinuxEnvironmentPaths.rootfsDir(
-                context.applicationContext,
-                LinuxDistribution.DEBIAN,
-            ).absolutePath,
-        )
+        SharedFolderMounts.environmentForbiddenRoots(context.applicationContext)
     }
 
     var mounts by remember { mutableStateOf(SharedFolderMounts.current()) }

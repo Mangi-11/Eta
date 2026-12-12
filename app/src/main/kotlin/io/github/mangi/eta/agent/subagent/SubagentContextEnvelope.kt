@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -40,7 +41,9 @@ internal object SubagentContextEnvelope {
             .appendLine(")")
         append("root_status: ").appendLine(if (rootAvailable) "granted" else "unconfirmed")
         if (executionContext != null) {
-            append("android_cwd: ").appendLine(executionContext.effectiveAndroidCwd)
+            append("android_cwd: ").appendLine(
+                executionContext.androidCwdFor(executionContext.identityFor(TerminalEnvironment.ANDROID, rootAvailable)),
+            )
             if (terminalToolsEnabled && !readonly) {
                 append("linux_cwd: ").append(executionContext.effectiveLinuxCwd)
                     .append(" (env=").append(executionContext.linuxEnvironment.wireName)

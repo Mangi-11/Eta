@@ -2,10 +2,12 @@ package io.github.mangi.eta.agent.project
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
+import io.github.mangi.eta.agent.terminal.androidPathOf
+import io.github.mangi.eta.agent.terminal.isLinuxPrivatePath
+import io.github.mangi.eta.agent.terminal.linuxPathOf
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.runOneShotShell
 import io.github.mangi.eta.agent.terminal.shellQuote
@@ -22,6 +24,8 @@ internal data class ResolvedProjectWorkingDir(
     val androidCwd: String?,
     val linuxCwd: String?,
     val readableHostDir: File?,
+    /** Linux 目录位于 rootfs 内部：Android 侧只能经 rootfs 宿主目录访问，常规操作应在 Linux 中进行。 */
+    val linuxPrivate: Boolean = false,
 )
 
 internal data class LoadedProjectGuide(
@@ -30,12 +34,8 @@ internal data class LoadedProjectGuide(
     val truncated: Boolean,
 )
 
-/** 将项目工作目录配置解析为 Android/Linux 双侧路径，不跨环境假设同一路径。 */
+/** 将项目工作目录配置解析为 Android/Linux 双侧路径；换算规则统一来自 [linuxPathOf] 与 [androidPathOf]。 */
 internal object ProjectWorkingDirResolver {
-    private const val SHARED_STORAGE_PREFIX = "/storage/emulated/0"
-    private const val SDCARD_PREFIX = "/sdcard"
-    private const val CHROOT_TMP_PREFIX = "/data/local/tmp"
-
     fun resolve(
         project: Project,
         executionContext: TerminalExecutionContext,
@@ -43,111 +43,34 @@ internal object ProjectWorkingDirResolver {
         val rawPath = project.workingDirPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return when (project.workingDirKind) {
             ProjectWorkingDirKind.NONE -> null
-            ProjectWorkingDirKind.WORKSPACE -> resolveWorkspace(rawPath, executionContext)
-            ProjectWorkingDirKind.ANDROID -> resolveAndroid(rawPath, executionContext)
+            ProjectWorkingDirKind.WORKSPACE, ProjectWorkingDirKind.LINUX ->
+                ProjectRepository.linuxPathOf(project)?.let { resolveLinux(it, executionContext) }
+            ProjectWorkingDirKind.ANDROID -> {
+                val androidPath = SharedFolderMounts.normalizeSourcePath(rawPath) ?: return null
+                ResolvedProjectWorkingDir(
+                    androidCwd = androidPath,
+                    linuxCwd = executionContext.linuxPathOf(androidPath),
+                    readableHostDir = readableDirectory(androidPath),
+                )
+            }
         }
     }
 
-    /** 预测本地 Android 路径在当前 Linux 后端下的可见路径，供编辑界面实时反馈。 */
-    fun previewLinuxPathForAndroid(
-        rawAndroidPath: String,
+    private fun resolveLinux(
+        linuxPath: String,
         executionContext: TerminalExecutionContext,
-    ): String? {
-        val normalized = SharedFolderMounts.normalizeSourcePath(rawAndroidPath) ?: return null
-        return mapAndroidPathToLinux(normalized, executionContext)
-    }
-
-    private fun resolveWorkspace(
-        rawPath: String,
-        executionContext: TerminalExecutionContext,
-    ): ResolvedProjectWorkingDir? {
-        val relative = ProjectRepository.normalizeWorkspaceRelativePath(rawPath) ?: return null
-        val linuxCwd = if (relative == ".") {
-            executionContext.linuxWorkspacePath
-        } else {
-            "${executionContext.linuxWorkspacePath}/$relative"
-        }
-        // 与 Linux /workspace bind-mount 的同一物理目录：Chroot 已配置时使用 /data/local/tmp/eta，否则回落 App 私有工作区。
-        val hostWorkspace = if (
-            executionContext.linuxBackend == LinuxExecutionBackend.CHROOT &&
-            !executionContext.linuxRootfsPath.isNullOrBlank()
-        ) {
-            executionContext.linuxHostWorkspacePath
-        } else {
-            executionContext.androidWorkspacePath
-        }
-        val androidCwd = if (relative == ".") {
-            hostWorkspace
-        } else {
-            "$hostWorkspace/$relative"
-        }
-        val hostDir = resolveSafeChild(File(hostWorkspace), relative)
-            ?: resolveSafeChild(File(executionContext.androidWorkspacePath), relative)
-        return ResolvedProjectWorkingDir(
-            androidCwd = androidCwd,
-            linuxCwd = linuxCwd,
-            readableHostDir = hostDir,
-        )
-    }
-
-    private fun resolveAndroid(
-        rawPath: String,
-        executionContext: TerminalExecutionContext,
-    ): ResolvedProjectWorkingDir? {
-        val androidPath = SharedFolderMounts.normalizeSourcePath(rawPath) ?: return null
-        val linuxCwd = mapAndroidPathToLinux(androidPath, executionContext)
-        val hostDir = File(androidPath).takeIf { it.isDirectory && it.canRead() }
+    ): ResolvedProjectWorkingDir {
+        val androidPath = executionContext.androidPathOf(linuxPath)
         return ResolvedProjectWorkingDir(
             androidCwd = androidPath,
-            linuxCwd = linuxCwd,
-            readableHostDir = hostDir,
+            linuxCwd = linuxPath,
+            readableHostDir = androidPath?.let(::readableDirectory),
+            linuxPrivate = executionContext.isLinuxPrivatePath(linuxPath),
         )
     }
 
-    private fun mapAndroidPathToLinux(
-        androidPath: String,
-        executionContext: TerminalExecutionContext,
-    ): String? {
-        executionContext.sharedMounts.forEach { mount ->
-            val source = SharedFolderMounts.normalizeSourcePath(mount.sourcePath) ?: return@forEach
-            if (androidPath == source) {
-                return "${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}"
-            }
-            if (androidPath.startsWith("$source/")) {
-                val suffix = androidPath.removePrefix("$source/")
-                return "${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}/$suffix"
-            }
-        }
-        val hostWorkspace = SharedFolderMounts.normalizeSourcePath(executionContext.linuxHostWorkspacePath)
-        if (hostWorkspace != null) {
-            if (androidPath == hostWorkspace) return executionContext.linuxWorkspacePath
-            if (androidPath.startsWith("$hostWorkspace/")) {
-                return "${executionContext.linuxWorkspacePath}/${androidPath.removePrefix("$hostWorkspace/")}"
-            }
-        }
-        if (androidPath == SHARED_STORAGE_PREFIX || androidPath.startsWith("$SHARED_STORAGE_PREFIX/")) {
-            return androidPath
-        }
-        if (androidPath == SDCARD_PREFIX || androidPath.startsWith("$SDCARD_PREFIX/")) {
-            val normalized = SHARED_STORAGE_PREFIX + androidPath.removePrefix(SDCARD_PREFIX)
-            return if (executionContext.linuxBackend == LinuxExecutionBackend.CHROOT) androidPath else normalized
-        }
-        if (executionContext.linuxBackend == LinuxExecutionBackend.CHROOT &&
-            !executionContext.linuxRootfsPath.isNullOrBlank() &&
-            (androidPath == CHROOT_TMP_PREFIX || androidPath.startsWith("$CHROOT_TMP_PREFIX/"))
-        ) {
-            return androidPath
-        }
-        return null
-    }
-
-    private fun resolveSafeChild(root: File, relative: String): File? {
-        val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: return null
-        val candidate = if (relative == ".") canonicalRoot else File(canonicalRoot, relative)
-        val canonicalCandidate = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
-        if (!canonicalCandidate.toPath().startsWith(canonicalRoot.toPath())) return null
-        return canonicalCandidate.takeIf { it.isDirectory && it.canRead() }
-    }
+    private fun readableDirectory(path: String): File? =
+        File(path).takeIf { it.isDirectory && it.canRead() }
 }
 
 /**
@@ -296,7 +219,8 @@ internal data class ProjectRunContext(
     fun applyTo(base: TerminalExecutionContext): TerminalExecutionContext {
         val dir = workingDir ?: return base
         return base.copy(
-            projectAndroidCwd = dir.androidCwd,
+            // rootfs 内部目录不作为 Android 默认 cwd：宿主 rootfs 路径不能代替 guest 路径做常规操作。
+            projectAndroidCwd = dir.androidCwd.takeUnless { dir.linuxPrivate },
             projectLinuxCwd = dir.linuxCwd,
         )
     }
@@ -306,15 +230,18 @@ internal data class ProjectRunContext(
         val dir = workingDir
         if (dir != null) {
             if (!dir.linuxCwd.isNullOrBlank()) {
-                appendLine("项目默认 Linux 工作目录：${JSONObject.quote(dir.linuxCwd)}。")
+                appendLine("项目 Linux 目录：${JSONObject.quote(dir.linuxCwd)}；代码、Git、构建与文件处理在此目录下用 environment=linux 进行。")
             }
             if (!dir.androidCwd.isNullOrBlank()) {
-                appendLine("项目默认 Android 工作目录：${JSONObject.quote(dir.androidCwd)}。")
+                if (dir.linuxPrivate) {
+                    appendLine("该目录位于 Linux rootfs 内，Android 侧对应 ${JSONObject.quote(dir.androidCwd)}，仅在需要 Android 系统能力（如 pm install）时以 Root 身份访问同一文件。")
+                } else {
+                    appendLine("项目 Android 目录：${JSONObject.quote(dir.androidCwd)}；需要 Android 系统能力时在此目录下用 environment=android 操作同一份文件。")
+                }
             }
             if (dir.linuxCwd.isNullOrBlank() && !dir.androidCwd.isNullOrBlank()) {
                 appendLine("该 Android 目录尚未挂载到 Linux 环境中；如需在 Linux 下操作此目录，请引导用户在设置中配置共享文件夹。")
             }
-            appendLine("执行与该项目相关的代码、文件或终端任务时，优先在该工作目录下进行。")
         }
         if (project.instructions.isNotBlank()) {
             appendLine()

@@ -58,6 +58,8 @@ internal data class TerminalSessionUi(
     val cwd: String,
     val running: Boolean = false,
     val alive: Boolean = true,
+    /** 从项目进入终端时创建的会话所属项目；再次从该项目进入时优先复用。 */
+    val projectId: String? = null,
 )
 
 @Immutable
@@ -132,6 +134,7 @@ internal class UserTerminalStore(
     val uiState: StateFlow<UserTerminalUiState> = _uiState.asStateFlow()
 
     private var blockId = 0L
+    private var projectTarget: TerminalProjectTarget? = null
 
     /** 每个会话独立的块列表与流式输出缓冲；只有当前会话投影进 uiState.blocks。 */
     private val sessionBlocks = mutableMapOf<String, List<TerminalBlockUi>>()
@@ -172,6 +175,24 @@ internal class UserTerminalStore(
             result.ok && result.text.isBlank() -> appContext.getString(R.string.terminal_daemon_logs_empty)
             result.ok -> ansiPlainText(result.text.trimEnd())
             else -> result.message.ifBlank { appContext.getString(R.string.terminal_daemon_logs_empty) }
+        }
+    }
+
+    /**
+     * 进入终端时指定项目上下文：已有该项目的存活会话则切过去，否则回到空态，
+     * 下一条命令在项目目录新建会话。传 null 只清除项目上下文，不打断当前会话。
+     */
+    fun focusProject(target: TerminalProjectTarget?) {
+        projectTarget = target
+        if (target == null) return
+        val state = _uiState.value
+        val owned = state.sessions.filter { it.alive && it.projectId == target.projectId }
+        val reusable = owned.lastOrNull { it.environment == state.environment } ?: owned.lastOrNull()
+        when {
+            reusable != null -> if (reusable.id != state.activeSessionId) switchSession(reusable.id)
+            state.activeSessionId != null -> _uiState.update {
+                it.copy(activeSessionId = null, blocks = emptyList(), cwd = "", running = false)
+            }
         }
     }
 
@@ -307,7 +328,10 @@ internal class UserTerminalStore(
     fun switchEnvironment(environment: TerminalEnvironment) {
         val state = _uiState.value
         if (state.environment == environment && state.activeSessionId != null) return
-        val reusable = state.sessions.lastOrNull { it.environment == environment && it.alive }
+        val target = projectTarget
+        val reusable = state.sessions.lastOrNull {
+            it.environment == environment && it.alive && (target == null || it.projectId == target.projectId)
+        }
         if (reusable != null) {
             switchSession(reusable.id)
         } else {
@@ -389,7 +413,10 @@ internal class UserTerminalStore(
                 }
             }
         }
-        val reusable = state.sessions.lastOrNull { it.environment == environment && it.alive }
+        val target = projectTarget
+        val reusable = state.sessions.lastOrNull {
+            it.environment == environment && it.alive && (target == null || it.projectId == target.projectId)
+        }
         if (reusable != null) {
             switchSession(reusable.id)
             return reusable.id
@@ -400,7 +427,13 @@ internal class UserTerminalStore(
     /** 新建会话并设为当前；失败时在当前块列表追加原因。返回新 sessionId。 */
     private suspend fun openSessionInternal(environment: TerminalEnvironment): String? {
         _uiState.update { it.copy(failMessage = null) }
-        val opened = withContext(Dispatchers.IO) { openLeasedSession(environment) }
+        val target = projectTarget
+        val opened = withContext(Dispatchers.IO) {
+            val projectCwd = target?.cwdFor(environment)
+            val inProject = projectCwd?.let { openLeasedSession(environment, it) }
+            // 项目目录尚未创建或当前身份无权进入时，退回环境默认目录，不让终端无法打开。
+            inProject?.takeIf { it is UserTerminalController.OpenResult.Ready } ?: openLeasedSession(environment)
+        }
         return when (opened) {
             is UserTerminalController.OpenResult.Failed -> {
                 val activeId = _uiState.value.activeSessionId
@@ -413,6 +446,7 @@ internal class UserTerminalStore(
                     id = opened.sessionId,
                     environment = opened.environment,
                     cwd = opened.cwd,
+                    projectId = target?.projectId,
                 )
                 sessionBlocks[opened.sessionId] = emptyList()
                 _uiState.update { state ->
@@ -439,10 +473,12 @@ internal class UserTerminalStore(
         _uiState.update { state ->
             val sessions = state.sessions.map { session ->
                 if (session.id == oldId) {
-                    TerminalSessionUi(
+                    session.copy(
                         id = opened.sessionId,
                         environment = opened.environment,
                         cwd = opened.cwd,
+                        running = false,
+                        alive = true,
                     )
                 } else {
                     session

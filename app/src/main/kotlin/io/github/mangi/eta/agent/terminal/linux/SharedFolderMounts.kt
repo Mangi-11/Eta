@@ -1,6 +1,9 @@
 package io.github.mangi.eta.agent.terminal.linux
 
+import android.content.Context
 import android.content.SharedPreferences
+import io.github.mangi.eta.agent.terminal.LinuxDistribution
+import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.config.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +25,7 @@ internal object SharedFolderMounts {
     const val PREFS_KEY = "linux_shared_mounts"
     const val MAX_MOUNTS = 16
     const val LINUX_MOUNTS_ROOT = "/workspace/mounts"
+    /** chroot 挂载点在宿主工作区的对应位置；只是空挂载点，不是共享内容，仅用于清理旧版本留下的空目录。 */
     const val ANDROID_MOUNTS_ROOT = "/data/local/tmp/eta/mounts"
 
     private val NAME_PATTERN = Regex("[A-Za-z0-9._-]{1,48}")
@@ -91,6 +95,23 @@ internal object SharedFolderMounts {
         }
         if (existing.any { it.sourcePath == normalized }) return SourceError.DUPLICATE
         return null
+    }
+
+    /** 各 Linux rootfs 目录：其内容在环境内本就完整可见，不能再作为共享源挂回自身。 */
+    fun environmentForbiddenRoots(context: Context): List<String> =
+        LinuxDistribution.entries.flatMap { distribution ->
+            LinuxExecutionBackend.entries.map { backend ->
+                LinuxEnvironmentPaths.rootfsDir(context, distribution, backend).absolutePath
+            }
+        }
+
+    /** 在已有挂载名之后追加序号，得到不冲突的默认名称。 */
+    fun uniqueName(sourcePath: String, existing: List<SharedFolderMount>): String {
+        val base = defaultName(sourcePath)
+        if (existing.none { it.name == base }) return base
+        return (2..MAX_MOUNTS + 1).asSequence()
+            .map { index -> "${base.take(44)}-$index" }
+            .first { candidate -> existing.none { it.name == candidate } }
     }
 
     fun validateName(name: String, existing: List<SharedFolderMount>): NameError? {

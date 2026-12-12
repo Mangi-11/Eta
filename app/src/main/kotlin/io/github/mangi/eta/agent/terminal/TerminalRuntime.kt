@@ -65,8 +65,10 @@ internal object TerminalRuntime {
         else -> "user"
     }
 
+    /** 终端会话的默认 Android 目录，与 Agent 共用 [TerminalExecutionContext.androidWorkspaceFor] 的规则。 */
     fun workspace(identity: String): String =
-        if (identity == "root") ROOT_WORKSPACE_PATH else userWorkspacePath
+        appContext?.let { TerminalExecutionContext.capture(it).androidWorkspaceFor(identity) }
+            ?: if (identity == "root") ROOT_WORKSPACE_PATH else userWorkspacePath
 
     fun nativeExecutable(name: String): File? = nativeLibraryDir?.let { File(it, name) }
         ?.takeIf { it.isFile && it.canExecute() }

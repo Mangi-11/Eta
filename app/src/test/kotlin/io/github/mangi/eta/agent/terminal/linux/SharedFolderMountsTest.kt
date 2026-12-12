@@ -137,6 +137,16 @@ class SharedFolderMountsTest {
         val workspaceBind = payload.indexOf("eta_mount_required /data/local/tmp/eta")
         val sharedMount = payload.indexOf("workspace/mounts/dl")
         assertTrue(workspaceBind >= 0 && sharedMount > workspaceBind)
+        // 挂载点建在会话内的 tmpfs 上，不在宿主工作区留下同名空目录。
+        val tmpfs = payload.indexOf("mount -t tmpfs -o mode=0755 eta-mounts")
+        assertTrue(tmpfs > workspaceBind && tmpfs < payload.indexOf("\$eta_rootfs/workspace/mounts/dl\" bind"))
+    }
+
+    @Test
+    fun uniqueNameAppendsSuffixOnConflict() {
+        val existing = listOf(SharedFolderMount(name = "Projects", sourcePath = "/sdcard/Projects"))
+        assertEquals("Download", SharedFolderMounts.uniqueName("/sdcard/Download", existing))
+        assertEquals("Projects-2", SharedFolderMounts.uniqueName("/storage/emulated/0/Work/Projects", existing))
     }
 
     @Test

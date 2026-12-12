@@ -1,20 +1,14 @@
 package io.github.mangi.eta.data.repository
 
 import android.content.Context
-import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
-import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
-import io.github.mangi.eta.agent.terminal.TerminalEnvironment
+import io.github.mangi.eta.agent.terminal.TerminalDirectoryBrowser
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
-import io.github.mangi.eta.agent.terminal.runOneShotShell
-import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.model.ProjectWorkingDirKind
 import io.github.mangi.eta.data.model.toDomain
-import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -44,15 +38,13 @@ internal object ProjectRepository {
         instructions: String = "",
         workingDirKind: ProjectWorkingDirKind = ProjectWorkingDirKind.NONE,
         workingDirPath: String? = null,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
         now: Long = System.currentTimeMillis(),
     ): Project = withContext(Dispatchers.IO) {
         val cleanName = name.trim().take(MAX_NAME_LENGTH)
         require(cleanName.isNotEmpty()) { "project_name_empty" }
         val (resolvedKind, resolvedPath) = normalizeWorkingDir(workingDirKind, workingDirPath)
-        if (createWorkspaceDirIfMissing && resolvedKind == ProjectWorkingDirKind.WORKSPACE && resolvedPath != null) {
-            ensureWorkspaceDirectory(context.applicationContext, resolvedPath)
-        }
+        if (createDirIfMissing) ensureLinuxDirectory(context.applicationContext, resolvedKind, resolvedPath)
         val project = Project(
             id = "proj-" + UUID.randomUUID().toString(),
             name = cleanName,
@@ -69,15 +61,13 @@ internal object ProjectRepository {
     suspend fun update(
         context: Context,
         project: Project,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
         now: Long = System.currentTimeMillis(),
     ): Project = withContext(Dispatchers.IO) {
         val cleanName = project.name.trim().take(MAX_NAME_LENGTH)
         require(cleanName.isNotEmpty()) { "project_name_empty" }
         val (resolvedKind, resolvedPath) = normalizeWorkingDir(project.workingDirKind, project.workingDirPath)
-        if (createWorkspaceDirIfMissing && resolvedKind == ProjectWorkingDirKind.WORKSPACE && resolvedPath != null) {
-            ensureWorkspaceDirectory(context.applicationContext, resolvedPath)
-        }
+        if (createDirIfMissing) ensureLinuxDirectory(context.applicationContext, resolvedKind, resolvedPath)
         val updated = project.copy(
             name = cleanName,
             instructions = project.instructions.trim().take(MAX_INSTRUCTIONS_LENGTH),
@@ -144,56 +134,24 @@ internal object ProjectRepository {
         return ascii.ifBlank { "project-" + UUID.randomUUID().toString().take(6) }
     }
 
-    /** 列出工作区下已有的子目录（按字母序），兼容免 Root 私有目录与 Root chroot 工作区。 */
-    suspend fun listWorkspaceSubdirectories(context: Context): List<String> = withContext(Dispatchers.IO) {
-        val root = workspaceHostRoot(context.applicationContext)
-        if (root.isDirectory && root.canRead()) {
-            val canonicalRoot = runCatching { root.canonicalFile }.getOrElse { root }
-            val direct = root.listFiles().orEmpty()
-                .filter { it.isDirectory && !it.name.startsWith(".") }
-                .sortedBy { it.name.lowercase(Locale.ROOT) }
-                .mapNotNull { child ->
-                    val canonicalChild = runCatching { child.canonicalFile }.getOrNull() ?: return@mapNotNull null
-                    child.name.takeIf { canonicalChild.toPath().startsWith(canonicalRoot.toPath()) }
-                }
-            if (direct.isNotEmpty() || !RootAccess.isGranted) return@withContext direct
-        }
-        if (!RootAccess.isGranted) return@withContext emptyList()
-        val supervisor = ShellProcessSupervisor()
-        try {
-            val result = runOneShotShell(
-                processSupervisor = supervisor,
-                identity = "root",
-                command = "if [ -d ${shellQuote(root.absolutePath)} ]; then cd ${shellQuote(root.absolutePath)} && find . -mindepth 1 -maxdepth 1 -type d; fi",
-                timeoutSeconds = 10,
-                environment = TerminalEnvironment.ANDROID,
-                maxOutputBytes = 64 * 1024,
-            )
-            if (result.exitCode != 0) return@withContext emptyList()
-            result.output.decodeToString()
-                .lineSequence()
-                .map { it.removePrefix("./").trim() }
-                .filter { it.isNotEmpty() && !it.startsWith(".") && '/' !in it }
-                .distinct()
-                .sortedBy { it.lowercase(Locale.ROOT) }
-                .toList()
-        } finally {
-            supervisor.beginClosing()
-        }
+    /** 规范化 Linux 绝对目录；拒绝相对路径、根目录与控制字符。 */
+    fun normalizeLinuxPath(raw: String): String? {
+        if ('\u0000' in raw) return null
+        return SharedFolderMounts.normalizeSourcePath(raw)
     }
 
-    fun workspaceHostRoot(context: Context): File {
-        val ctx = TerminalExecutionContext.capture(context.applicationContext)
-        val path = if (
-            ctx.linuxBackend == LinuxExecutionBackend.CHROOT &&
-            !ctx.linuxRootfsPath.isNullOrBlank() &&
-            RootAccess.isGranted
-        ) {
-            ctx.linuxHostWorkspacePath
-        } else {
-            ctx.androidWorkspacePath
+    /** 项目目录在 Linux 中的绝对路径；Android 目录不在此列。 */
+    fun linuxPathOf(project: Project): String? = linuxPathOf(project.workingDirKind, project.workingDirPath)
+
+    private fun linuxPathOf(kind: ProjectWorkingDirKind, rawPath: String?): String? {
+        val raw = rawPath ?: return null
+        return when (kind) {
+            ProjectWorkingDirKind.WORKSPACE -> normalizeWorkspaceRelativePath(raw)?.let { relative ->
+                if (relative == ".") TerminalRuntime.LINUX_WORKSPACE_PATH else "${TerminalRuntime.LINUX_WORKSPACE_PATH}/$relative"
+            }
+            ProjectWorkingDirKind.LINUX -> normalizeLinuxPath(raw)
+            ProjectWorkingDirKind.NONE, ProjectWorkingDirKind.ANDROID -> null
         }
-        return File(path)
     }
 
     private fun normalizeWorkingDir(
@@ -211,6 +169,11 @@ internal object ProjectRepository {
                     ?: throw IllegalArgumentException("invalid_workspace_path")
                 ProjectWorkingDirKind.WORKSPACE to normalized
             }
+            ProjectWorkingDirKind.LINUX -> {
+                val normalized = normalizeLinuxPath(trimmed)
+                    ?: throw IllegalArgumentException("invalid_linux_path")
+                ProjectWorkingDirKind.LINUX to normalized
+            }
             ProjectWorkingDirKind.ANDROID -> {
                 val normalized = SharedFolderMounts.normalizeSourcePath(trimmed)
                     ?: throw IllegalArgumentException("invalid_android_path")
@@ -219,36 +182,12 @@ internal object ProjectRepository {
         }
     }
 
-    private fun ensureWorkspaceDirectory(context: Context, relativePath: String) {
-        val root = workspaceHostRoot(context)
-        val normalized = normalizeWorkspaceRelativePath(relativePath)
-            ?: throw IllegalArgumentException("invalid_workspace_path")
-        val targetPath = if (normalized == ".") root.absolutePath else "${root.absolutePath}/$normalized"
-        val directTarget = File(targetPath)
-        if (directTarget.isDirectory) return
-        val createdDirectly = runCatching {
-            if (!root.exists()) root.mkdirs()
-            val canonicalRoot = root.canonicalFile
-            val canonicalTarget = directTarget.canonicalFile
-            require(canonicalTarget.toPath().startsWith(canonicalRoot.toPath())) {
-                "workspace_path_escapes_root"
-            }
-            canonicalTarget.exists() || canonicalTarget.mkdirs()
-        }.getOrDefault(false)
-        if (createdDirectly) return
-        if (!RootAccess.isGranted) return
-        val supervisor = ShellProcessSupervisor()
-        try {
-            runOneShotShell(
-                processSupervisor = supervisor,
-                identity = "root",
-                command = "mkdir -p ${shellQuote(targetPath)}",
-                timeoutSeconds = 10,
-                environment = TerminalEnvironment.ANDROID,
-                maxOutputBytes = 4 * 1024,
-            )
-        } finally {
-            supervisor.beginClosing()
+    /** 新建项目时按需创建 Linux 目录；Android 目录由用户选择已有文件夹，不代为创建。 */
+    private fun ensureLinuxDirectory(context: Context, kind: ProjectWorkingDirKind, path: String?) {
+        val linuxPath = linuxPathOf(kind, path) ?: return
+        val executionContext = TerminalExecutionContext.capture(context)
+        TerminalDirectoryBrowser(executionContext).use { browser ->
+            browser.ensureDirectory(executionContext.linuxEnvironment, linuxPath)
         }
     }
 }

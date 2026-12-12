@@ -45,6 +45,8 @@ internal data class ConsoleSessionUi(
     val id: String,
     val environment: TerminalEnvironment,
     val exited: Boolean = false,
+    /** 从项目进入终端时创建的会话所属项目；再次从该项目进入时优先复用。 */
+    val projectId: String? = null,
 )
 
 @Immutable
@@ -122,6 +124,7 @@ internal class ConsoleStore(
      * 这期间只记录最新尺寸，就绪后再同步，避免每次尺寸变化都另起一个会话。只在主线程读写。
      */
     private var creatingSession = false
+    private var projectTarget: TerminalProjectTarget? = null
 
     @Volatile private var lastFlushMs = 0L
     @Volatile private var flushScheduled = false
@@ -162,13 +165,34 @@ internal class ConsoleStore(
         }
         if (creatingSession) return
         if (activeId == null) {
-            val reusable = state.sessions.lastOrNull { !it.exited && it.environment == environment }
+            val target = projectTarget
+            val reusable = state.sessions.lastOrNull {
+                !it.exited && it.environment == environment && (target == null || it.projectId == target.projectId)
+            }
             if (reusable != null && controller.sessionAlive(reusable.id)) {
                 switchSession(reusable.id)
                 return
             }
         }
         createSession(environment, cols, rows)
+    }
+
+    /**
+     * 进入终端时指定项目上下文：已有该项目的存活会话则切过去，否则回到空态，
+     * 由网格回调在项目目录新建会话。传 null 只清除项目上下文，不打断当前会话。
+     */
+    fun focusProject(target: TerminalProjectTarget?) {
+        projectTarget = target
+        if (target == null) return
+        val state = _uiState.value
+        val owned = state.sessions.filter { !it.exited && it.projectId == target.projectId }
+        val reusable = owned.lastOrNull { it.environment == state.environment } ?: owned.lastOrNull()
+        when {
+            reusable != null -> if (reusable.id != state.activeSessionId) switchSession(reusable.id)
+            state.activeSessionId != null -> _uiState.update {
+                it.copy(activeSessionId = null, connected = false, exited = false, failMessage = null, frame = ConsoleFrame())
+            }
+        }
     }
 
     /** 以当前环境与最近一次网格尺寸新建会话。 */
@@ -243,7 +267,10 @@ internal class ConsoleStore(
     fun switchEnvironment(environment: TerminalEnvironment) {
         val state = _uiState.value
         if (state.environment == environment && state.activeSessionId != null) return
-        val reusable = state.sessions.lastOrNull { !it.exited && it.environment == environment }
+        val target = projectTarget
+        val reusable = state.sessions.lastOrNull {
+            !it.exited && it.environment == environment && (target == null || it.projectId == target.projectId)
+        }
         if (reusable != null) {
             switchSession(reusable.id)
         } else {
@@ -347,10 +374,12 @@ internal class ConsoleStore(
                 return
             }
         } else null
+        val target = projectTarget
         val result = try {
             controller.open(
                 environment = environment,
                 identity = identity,
+                cwd = target?.cwdFor(environment),
                 cols = cols,
                 rows = rows,
                 onOutput = ::onOutput,
@@ -380,7 +409,7 @@ internal class ConsoleStore(
                 sessionSizes[result.sessionId] = cols to rows
                 _uiState.update { state ->
                     state.copy(
-                        sessions = state.sessions + ConsoleSessionUi(result.sessionId, environment),
+                        sessions = state.sessions + ConsoleSessionUi(result.sessionId, environment, projectId = target?.projectId),
                         activeSessionId = result.sessionId,
                         environment = environment,
                         connected = true,

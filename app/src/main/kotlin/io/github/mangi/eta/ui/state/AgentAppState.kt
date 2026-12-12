@@ -1362,7 +1362,7 @@ internal class AgentAppState(
         instructions: String = "",
         workingDirKind: ProjectWorkingDirKind = ProjectWorkingDirKind.NONE,
         workingDirPath: String? = null,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
         openAfterCreate: Boolean = true,
         moveConversationIds: Collection<String> = emptyList(),
         onCreated: (Project) -> Unit = {},
@@ -1377,7 +1377,7 @@ internal class AgentAppState(
                     instructions = instructions,
                     workingDirKind = workingDirKind,
                     workingDirPath = workingDirPath,
-                    createWorkspaceDirIfMissing = createWorkspaceDirIfMissing,
+                    createDirIfMissing = createDirIfMissing,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     projects = listOf(created) + projects.filterNot { it.id == created.id }
@@ -1402,7 +1402,7 @@ internal class AgentAppState(
 
     fun updateProject(
         project: Project,
-        createWorkspaceDirIfMissing: Boolean = false,
+        createDirIfMissing: Boolean = false,
     ) {
         if (project.name.trim().isEmpty()) return
         scope.launch {
@@ -1410,7 +1410,7 @@ internal class AgentAppState(
                 val updated = ProjectRepository.update(
                     context = appContext,
                     project = project,
-                    createWorkspaceDirIfMissing = createWorkspaceDirIfMissing,
+                    createDirIfMissing = createDirIfMissing,
                 )
                 withContext(Dispatchers.Main.immediate) {
                     projects = (listOf(updated) + projects.filterNot { it.id == updated.id })

@@ -300,9 +300,17 @@ internal class ShellProcessSupervisor(
         val mode = if (command == null) "session" else "command"
         val payload = shellQuote(command.orEmpty())
         // name 经 SharedFolderMounts 校验只含 [A-Za-z0-9._-]，可安全拼进双引号路径。
-        val mountsBlock = sharedMounts.joinToString("\n") { mount ->
-            "eta_mount_optional ${shellQuote(mount.sourcePath)} " +
-                "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}\" bind"
+        // /workspace 即宿主 Root 工作区，挂载点若直接建在其中会在宿主留下同名空目录，被误当作共享内容写入；
+        // 先在命名空间内覆盖一层 tmpfs，挂载点只存在于本会话。tmpfs 不可用时退回直接建挂载点。
+        val mountsRoot = "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}\""
+        val mountsBlock = if (sharedMounts.isEmpty()) "" else buildString {
+            appendLine("\"\$eta_busybox\" mkdir -p $mountsRoot 2>/dev/null && \"\$eta_busybox\" mount -t tmpfs -o mode=0755 eta-mounts $mountsRoot 2>/dev/null")
+            append(
+                sharedMounts.joinToString("\n") { mount ->
+                    "eta_mount_optional ${shellQuote(mount.sourcePath)} " +
+                        "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}\" bind"
+                },
+            )
         }
         val innerScriptHead = """
             eta_rootfs=${'$'}1

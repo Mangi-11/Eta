@@ -8,12 +8,14 @@ import io.github.mangi.eta.data.db.ProjectEntity
  * 项目绑定的工作目录类型。
  *
  * - [NONE]：不绑定文件夹，适合学习、写作、长期调研等纯主题项目。
- * - [WORKSPACE]：Linux/App 工作区内的相对路径（如 `"eta-demo"` 或 `"."`），跨设备可移植。
- * - [ANDROID]：Android 宿主绝对目录（如 `/storage/emulated/0/...` 或共享挂载源目录）。
+ * - [WORKSPACE]：Linux `/workspace` 下的相对路径（如 `"eta-demo"` 或 `"."`），旧版本创建的项目仍使用。
+ * - [LINUX]：Linux 环境内的绝对目录（如 `/workspace/eta-demo` 或 `/root/code/app`）。
+ * - [ANDROID]：Android 宿主绝对目录（如 `/storage/emulated/0/...` 或共享文件夹源目录）。
  */
 internal enum class ProjectWorkingDirKind(val wireValue: String) {
     NONE("none"),
     WORKSPACE("workspace"),
+    LINUX("linux"),
     ANDROID("android"),
     ;
 
@@ -49,6 +51,7 @@ internal data class Project(
                     "${TerminalRuntime.LINUX_WORKSPACE_PATH}/$normalized"
                 }
             }
+            ProjectWorkingDirKind.LINUX -> raw
             ProjectWorkingDirKind.ANDROID -> {
                 raw.replaceFirst("/storage/emulated/0", "~/Storage")
             }
