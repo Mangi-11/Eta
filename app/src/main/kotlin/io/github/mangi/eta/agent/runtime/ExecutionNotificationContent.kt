@@ -13,24 +13,44 @@ import io.github.mangi.eta.agent.overlay.localizedText
  * `public*` 字段用于锁屏，不包含用户任务原文。
  */
 internal data class ExecutionNotificationContent(
+    val kind: Kind,
     val title: String,
     val text: String,
     val publicTitle: String,
     val publicText: String,
-    /** 状态栏胶囊短文本；null 表示当前没有 Agent run，不申请提升。 */
+    /** 状态栏胶囊短文本；只有 Agent run 申请提升。 */
     val chipText: String?,
 ) {
+    enum class Kind {
+        AGENT_RUN,
+        /** 仅剩后台命令在跑：展示命令摘要并直达终端，强停后幸存的 root 命令也能被识别与停止。 */
+        BACKGROUND_COMMANDS,
+        TASKS,
+    }
+
     companion object {
         fun of(
             resources: Resources,
             status: AgentOverlayStatus?,
             taskCount: Int,
             taskTitle: String,
+            backgroundCommands: List<String> = emptyList(),
         ): ExecutionNotificationContent {
             val defaultTitle = resources.getString(R.string.execution_title)
             if (status == null) {
+                // 后台命令共用一个租约；还有终端会话等其他任务时，停止按钮会一并结束它们，不能只展示后台命令。
+                if (backgroundCommands.isNotEmpty() && taskCount == 1) {
+                    val title = resources.getQuantityString(
+                        R.plurals.execution_bg_cmd_running, backgroundCommands.size, backgroundCommands.size,
+                    )
+                    val hint = resources.getString(R.string.execution_bg_cmd_open_hint)
+                    val text = executionTaskSummary(backgroundCommands.joinToString(" · ", transform = ::executionTaskSummary))
+                    return ExecutionNotificationContent(
+                        Kind.BACKGROUND_COMMANDS, title, text.ifBlank { hint }, title, hint, chipText = null,
+                    )
+                }
                 val summary = resources.getQuantityString(R.plurals.execution_summary, taskCount, taskCount)
-                return ExecutionNotificationContent(defaultTitle, summary, defaultTitle, summary, chipText = null)
+                return ExecutionNotificationContent(Kind.TASKS, defaultTitle, summary, defaultTitle, summary, chipText = null)
             }
             val chip = status.chipText(resources)
             val publicTitle = if (taskCount > 1) {
@@ -39,6 +59,7 @@ internal data class ExecutionNotificationContent(
                 defaultTitle
             }
             return ExecutionNotificationContent(
+                kind = Kind.AGENT_RUN,
                 title = if (taskCount > 1) publicTitle else taskTitle.ifBlank { defaultTitle },
                 text = status.localizedText(resources),
                 publicTitle = publicTitle,

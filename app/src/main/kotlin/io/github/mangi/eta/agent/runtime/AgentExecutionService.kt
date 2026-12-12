@@ -164,13 +164,24 @@ internal class AgentExecutionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val taskCount = if (activeRunCount > 0) activeRunCount else leases.count()
-        val content = ExecutionNotificationContent.of(resources, status, taskCount, currentTaskTitle)
+        val content = ExecutionNotificationContent.of(resources, status, taskCount, currentTaskTitle, backgroundCommandLabels)
+        val tap = if (content.kind == ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS) {
+            PendingIntent.getActivity(
+                this, 2,
+                Intent(this, MainActivity::class.java)
+                    .setAction(MainActivity.ACTION_OPEN_TERMINAL)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            open
+        }
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(if (lockScreenRedacted) content.publicTitle else content.title)
             .setContentText(if (lockScreenRedacted) content.publicText else content.text)
-            .setContentIntent(open)
+            .setContentIntent(tap)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -182,16 +193,20 @@ internal class AgentExecutionService : Service() {
             .setContentText(content.publicText)
             .setOngoing(true)
 
-        if (status != null) {
-            builder
-                .addAction(0, getString(R.string.execution_action_open), open)
-                .addAction(0, getString(R.string.execution_action_stop), stop)
-            if (startedAtSnapshot > 0L) {
-                builder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
-                publicBuilder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
+        when (content.kind) {
+            ExecutionNotificationContent.Kind.AGENT_RUN -> {
+                builder
+                    .addAction(0, getString(R.string.execution_action_open), open)
+                    .addAction(0, getString(R.string.execution_action_stop), stop)
+                if (startedAtSnapshot > 0L) {
+                    builder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
+                    publicBuilder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
+                }
             }
-        } else {
-            builder.addAction(0, getString(R.string.execution_stop), stop)
+            ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS -> builder
+                .addAction(0, getString(R.string.execution_action_open), tap)
+                .addAction(0, getString(R.string.execution_action_stop), stop)
+            ExecutionNotificationContent.Kind.TASKS -> builder.addAction(0, getString(R.string.execution_stop), stop)
         }
 
         // 只有 Agent run 在跑、且当前未由 GUI 悬浮窗接管顶部视觉位时才申请提升为 Live Update；
@@ -220,6 +235,7 @@ internal class AgentExecutionService : Service() {
         private var currentArchivedKey: String = ""
         private var currentStartedAtEpochMs: Long = 0L
         private var currentTaskTitle: String = ""
+        private var backgroundCommandLabels: List<String> = emptyList()
         private var suppressLiveUpdate: Boolean = false
         private var publishedSignature: String? = null
 
@@ -248,12 +264,21 @@ internal class AgentExecutionService : Service() {
                 currentTaskTitle = taskTitle
                 this.suppressLiveUpdate = suppressLiveUpdate
                 val count = if (activeRunCount > 0) activeRunCount else leases.count()
-                val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle)
+                val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle, backgroundCommandLabels)
                 val signature = listOf(
                     content, conversationId, archivedSource, archivedKey, startedAtEpochMs, suppressLiveUpdate,
                 ).joinToString("|")
                 if (signature == publishedSignature) return@post
                 publishedSignature = signature
+                instance?.takeIf { it.foregroundActive }?.refreshNotification()
+            }
+        }
+
+        /** 后台命令的说明（无说明时为命令本身），按启动时间倒序；仅在没有 Agent run 时展示。 */
+        fun updateBackgroundCommands(labels: List<String>) {
+            mainHandler.post {
+                if (labels == backgroundCommandLabels) return@post
+                backgroundCommandLabels = labels
                 instance?.takeIf { it.foregroundActive }?.refreshNotification()
             }
         }

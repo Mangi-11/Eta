@@ -208,6 +208,43 @@ class AgentExecutionServiceTest {
         assertNull(notification.bigContentView)
     }
 
+    @Test
+    @Config(sdk = [36])
+    fun backgroundCommandsDescribeThemselvesAndOpenTheTerminal() {
+        val context = RuntimeEnvironment.getApplication()
+        val leaseId = "test:background-commands"
+        assertTrue(AgentExecutionService.acquire(context, leaseId) {})
+        AgentExecutionService.updateBackgroundCommands(listOf("抓取系统日志", "logcat -b all\n-f /data/local/tmp/eta/test.log"))
+        shadowOf(Looper.getMainLooper()).idle()
+        val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
+        try {
+            val notification = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
+            assertEquals(context.resources.getQuantityString(R.plurals.execution_bg_cmd_running, 2, 2), notification.title())
+            assertEquals("抓取系统日志 · logcat -b all", notification.text())
+            assertFalse(notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+            assertEquals(MainActivity.ACTION_OPEN_TERMINAL, shadowOf(notification.contentIntent).savedIntent.action)
+            assertEquals(
+                listOf(context.getString(R.string.execution_action_open), context.getString(R.string.execution_action_stop)),
+                notification.actions.map { it.title.toString() },
+            )
+            assertEquals(context.getString(R.string.execution_bg_cmd_open_hint), requireNotNull(notification.publicVersion).text())
+
+            // 还有其他任务时停止按钮会一并结束它们，退回通用文案。
+            assertTrue(AgentExecutionService.acquire(context, "test:terminal-session") {})
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.startCommand(0, 2)
+            val mixed = activeNotification(context)
+            assertEquals(context.getString(R.string.execution_title), mixed.title())
+            assertEquals(context.getString(R.string.execution_stop), mixed.actions.single().title.toString())
+        } finally {
+            AgentExecutionService.updateBackgroundCommands(emptyList())
+            AgentExecutionService.release("test:terminal-session")
+            AgentExecutionService.release(leaseId)
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.destroy()
+        }
+    }
+
     private fun activeNotification(context: Application): Notification =
         context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
 

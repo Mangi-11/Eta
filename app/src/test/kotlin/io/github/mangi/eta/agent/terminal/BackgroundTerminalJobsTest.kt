@@ -2,7 +2,9 @@ package io.github.mangi.eta.agent.terminal
 
 import io.github.mangi.eta.core.AgentLogger
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -133,6 +135,39 @@ class BackgroundTerminalJobsTest {
         assertEquals("CANCELLED", JSONObject(jobs.waitFor(id, 1000) { true }).getString("code"))
         assertTrue(JSONObject(jobs.read(id)).getBoolean("running"))
         jobs.stop(id)
+    }
+
+    @Test fun activeCommandsArePublishedUntilTheyFinish() {
+        val supervisor = supervisor()
+        val published = CopyOnWriteArrayList<List<String>>()
+        val jobs = BackgroundTerminalJobs(supervisor, NoopLogger, onActiveChanged = { tasks -> published += tasks.map { it.description } })
+            .also { hosts += it }
+        val id = JSONObject(jobs.start(supervisor, "sleep 0.3", temporary.root.path,
+            "user", TerminalEnvironment.ANDROID, "抓取日志", 0)).getString("job_id")
+        jobs.waitFor(id, 5000) { false }
+        jobs.list(activeOnly = false)
+        assertEquals(listOf(listOf("抓取日志"), emptyList<String>()), published.toList())
+    }
+
+    @Test fun unverifiableRootCommandDoesNotHoldTheForegroundNotification() {
+        val orphan = DetachedTask(
+            id = "job_orphan", pid = 4242, token = "token", command = "logcat -f /data/local/tmp/eta/test.log",
+            cwd = "/data/local/tmp/eta", identity = "root", environment = TerminalEnvironment.ANDROID,
+            logPath = "/data/local/tmp/eta/daemon/job_orphan.log", startedAt = 1L, commandTask = true,
+        )
+        File(temporary.root, "tasks.json").writeText(JSONArray().put(orphan.toRecordJson()).toString())
+        val leases = AtomicInteger()
+        val published = CopyOnWriteArrayList<List<DetachedTask>>()
+        val jobs = BackgroundTerminalJobs(supervisor(), NoopLogger,
+            acquireLease = { leases.incrementAndGet(); true },
+            onActiveChanged = { published += it },
+            rootAvailable = { false },
+        ).also { hosts += it }
+        jobs.resume()
+        assertEquals(0, leases.get())
+        assertTrue(published.isEmpty())
+        // 记录保留：Root 恢复后仍可认领、查看和停止。
+        assertEquals(1, JSONObject(jobs.list(activeOnly = true)).getJSONArray("tasks").length())
     }
 
     private object NoopLogger : AgentLogger {

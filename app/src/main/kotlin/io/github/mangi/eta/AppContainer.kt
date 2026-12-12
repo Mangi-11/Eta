@@ -64,6 +64,8 @@ internal class AppContainer(
 
     private fun scheduleBackgroundWarmup() {
         applicationScope.launch {
+            // 先等 Root 探测结果：启动时与探测抢跑会把无法确认的 root 任务当作运行中。
+            RootAccess.awaitOrRetryIfPreviouslyGranted(appContext)
             TerminalRuntime.backgroundJobs(appContext).resume()
         }
         applicationScope.launch {

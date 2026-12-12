@@ -14,6 +14,9 @@
     <string name="execution_chip_running">操作中</string>
     <string name="execution_chip_answering">回答中</string>
     <string name="execution_bg_cmd_channel">后台命令结果</string>
+    <plurals name="execution_bg_cmd_running">
+        <item quantity="other">%1$d 个后台命令运行中</item>
+    </plurals>
     <string name="execution_bg_cmd_completed">后台命令已完成</string>
     <string name="execution_bg_cmd_timed_out">后台命令已超时</string>
     <string name="execution_bg_cmd_stopped">后台命令已停止</string>
