@@ -5,6 +5,9 @@
     <plurals name="execution_summary">
         <item quantity="other">%1$d 项任务正在运行，可返回 Eta 查看进度</item>
     </plurals>
+    <plurals name="execution_title_tasks">
+        <item quantity="other">%1$d 项任务进行中</item>
+    </plurals>
     <string name="execution_stop">停止运行任务</string>
     <string name="execution_action_open">查看</string>
     <string name="execution_action_stop">停止</string>

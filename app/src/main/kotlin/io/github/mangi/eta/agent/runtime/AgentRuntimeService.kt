@@ -1118,18 +1118,27 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             archivedSource = archive?.first.orEmpty(),
             archivedKey = archive?.second.orEmpty(),
             startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
+            taskTitle = targetRun?.request?.let(::executionTaskTitle).orEmpty(),
             suppressLiveUpdate = guiOverlayActive || allActiveRunsSilent,
         )
     }
 
-    private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean {
-        val handoff = request.handoff ?: return false
-        if (handoff.source != AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE) return false
-        val scheduled = AgentExternalArchivePayload.from(handoff.payload)
+    /** 定时任务用任务名；普通对话用本轮提问摘要；压缩与重写等内部操作没有用户任务可展示。 */
+    private fun executionTaskTitle(request: AgentRuntimeWire.RunRequest): String {
+        scheduledRunContext(request)?.let { return executionTaskSummary(it.taskName) }
+        if (request.operation != AgentRuntimeWire.OP_CHAT) return ""
+        return executionTaskSummary(request.prompt)
+    }
+
+    private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean =
+        scheduledRunContext(request)?.showRunningNotification == false
+
+    private fun scheduledRunContext(request: AgentRuntimeWire.RunRequest): ScheduledTaskRunContext? {
+        val handoff = request.handoff ?: return null
+        if (handoff.source != AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE) return null
+        return AgentExternalArchivePayload.from(handoff.payload)
             ?.adapterPayload
             ?.let(ScheduledTaskRunContext::fromAdapterPayload)
-            ?: return false
-        return !scheduled.showRunningNotification
     }
 
     @SuppressLint("WakelockTimeout")

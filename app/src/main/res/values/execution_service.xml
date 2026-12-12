@@ -6,6 +6,10 @@
         <item quantity="one">%1$d task is running. Return to Eta to check progress.</item>
         <item quantity="other">%1$d tasks are running. Return to Eta to check progress.</item>
     </plurals>
+    <plurals name="execution_title_tasks">
+        <item quantity="one">%1$d task in progress</item>
+        <item quantity="other">%1$d tasks in progress</item>
+    </plurals>
     <string name="execution_stop">Stop running tasks</string>
     <string name="execution_action_open">Open</string>
     <string name="execution_action_stop">Stop</string>
