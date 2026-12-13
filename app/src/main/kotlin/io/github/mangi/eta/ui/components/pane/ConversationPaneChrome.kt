@@ -683,8 +683,8 @@ private fun PaneSelectionBottomBar(
     val enabled = selectedCount > 0
     val moveInteraction = remember { MutableInteractionSource() }
     val deleteInteraction = remember { MutableInteractionSource() }
-    val moveContentColor = if (enabled) colors.onSurface else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
-    val deleteContentColor = if (enabled) colors.error else colors.onSurfaceVariantActions.copy(alpha = 0.45f)
+    val moveContentColor = if (enabled) colors.onSurface else colors.disabledOnSurface
+    val deleteContentColor = if (enabled) colors.error else colors.disabledOnSurface
     val deleteOverlay = if (enabled) {
         colors.error.copy(alpha = if (isDark) 0.16f else 0.08f)
     } else {

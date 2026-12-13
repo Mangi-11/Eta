@@ -109,7 +109,7 @@ internal fun TurnStatsPill(
     }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f)
+    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantActions
     val activeBg = if (open) {
         MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     } else {

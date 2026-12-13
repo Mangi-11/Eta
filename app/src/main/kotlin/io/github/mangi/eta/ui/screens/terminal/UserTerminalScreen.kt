@@ -478,7 +478,7 @@ private fun InputPanel(
                         tint = when {
                             stopMode -> colors.error
                             canSend -> colors.onPrimary
-                            else -> colors.onSurfaceVariantSummary.copy(alpha = 0.5f)
+                            else -> colors.disabledOnSurface
                         },
                     )
                 }

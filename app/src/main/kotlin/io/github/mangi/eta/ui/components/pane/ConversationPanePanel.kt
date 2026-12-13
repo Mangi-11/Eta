@@ -467,7 +467,7 @@ internal fun ConversationPanePanel(
                                                             painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
                                                             contentDescription = createLabel,
                                                             modifier = Modifier.size(18.dp),
-                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                         )
                                                     }
                                                 }
@@ -892,7 +892,7 @@ private fun PaneSectionHeader(
                     modifier = Modifier
                         .size(13.dp)
                         .graphicsLayer { rotationZ = chevronRotation },
-                    tint = headerColor.copy(alpha = 0.85f),
+                    tint = headerColor.copy(alpha = headerColor.alpha * 0.85f),
                 )
             }
         }
@@ -991,10 +991,10 @@ private fun PaneProjectRow(
     }
     val folderTint = when {
         isDraftActive -> colors.primary
-        expanded -> colors.onSurfaceVariantSummary.copy(alpha = 0.85f)
+        expanded -> colors.onSurfaceVariantSummary.let { it.copy(alpha = it.alpha * 0.85f) }
         else -> colors.onSurface.copy(alpha = 0.82f)
     }
-    val actionTint = colors.onSurfaceVariantSummary.copy(alpha = 0.78f)
+    val actionTint = colors.onSurfaceVariantActions
     val moreLabel = stringResource(R.string.action_more)
     val newChatLabel = stringResource(R.string.project_new_chat_desc, project.name)
 
@@ -1180,10 +1180,11 @@ private fun PaneProjectEmptyRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val emptySummaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
         Text(
             text = stringResource(R.string.project_empty_chats),
             style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.68f),
+            color = emptySummaryColor.copy(alpha = emptySummaryColor.alpha * 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1224,7 +1225,7 @@ private fun PaneProjectMoreRow(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
             ),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             maxLines = 1,
         )
     }
@@ -1559,6 +1560,7 @@ private fun ConversationHistoryRow(
 @Composable
 private fun EmptyConversations(isSearching: Boolean) {
     val primaryTextColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val secondaryTextColor = primaryTextColor.copy(alpha = primaryTextColor.alpha * 0.78f)
     val badgeBg = conversationPaneCardColor()
 
     Column(
@@ -1581,14 +1583,14 @@ private fun EmptyConversations(isSearching: Boolean) {
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
-                    tint = primaryTextColor.copy(alpha = 0.72f),
+                    tint = secondaryTextColor,
                 )
             } else {
                 Icon(
                     imageVector = ConversationPaneIcons.BrandEta,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = primaryTextColor.copy(alpha = 0.72f),
+                    tint = secondaryTextColor,
                 )
             }
         }
@@ -1606,7 +1608,7 @@ private fun EmptyConversations(isSearching: Boolean) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(R.string.conversation_empty_hint),
-                color = primaryTextColor.copy(alpha = 0.75f),
+                color = secondaryTextColor,
                 style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
                 textAlign = TextAlign.Center,
             )

@@ -724,10 +724,11 @@ private fun McpToolSwitchRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (showRawName) {
+                    val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     Text(
                         text = tool.name,
                         style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f),
+                        color = summaryColor.copy(alpha = summaryColor.alpha * 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -371,7 +371,7 @@ private fun PagerDots(count: Int, current: Int) {
                     .height(6.dp)
                     .width(if (active) 16.dp else 6.dp)
                     .background(
-                        if (active) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = 0.3f),
+                        if (active) colors.primary else colors.onSurface.copy(alpha = 0.3f),
                         CircleShape,
                     ),
             )

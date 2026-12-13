@@ -136,7 +136,7 @@ private fun SessionRow(
             color = when {
                 !row.alive -> colors.error
                 row.running -> StatusSuccess
-                else -> colors.onSurfaceVariantSummary.copy(alpha = 0.5f)
+                else -> colors.onSurfaceVariantActions
             },
         )
         Column(

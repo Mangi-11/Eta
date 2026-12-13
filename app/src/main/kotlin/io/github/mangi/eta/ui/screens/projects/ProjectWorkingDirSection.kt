@@ -153,13 +153,13 @@ internal fun ProjectWorkingDirSection(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = colors.onSurfaceVariantSummary.copy(alpha = 0.6f),
+                tint = colors.onSurfaceVariantActions,
             )
         }
         Text(
             text = stringResource(R.string.project_working_dir_hint),
             style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, lineHeight = 17.sp),
-            color = colors.onSurfaceVariantSummary.copy(alpha = 0.82f),
+            color = colors.onSurfaceVariantSummary,
             modifier = Modifier.padding(horizontal = 2.dp),
         )
         return

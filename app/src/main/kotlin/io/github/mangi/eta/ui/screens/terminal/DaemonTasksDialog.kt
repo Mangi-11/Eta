@@ -160,7 +160,7 @@ private fun DaemonTaskRow(
 private fun daemonStatusColor(task: DaemonTaskUi) = when {
     task.running -> StatusSuccess
     task.status == "failed" || task.status == "timed_out" -> MiuixTheme.colorScheme.error
-    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
+    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
 }
 
 @Composable

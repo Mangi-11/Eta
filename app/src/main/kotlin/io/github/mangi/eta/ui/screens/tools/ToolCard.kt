@@ -88,7 +88,7 @@ internal fun ToolSwitchRow(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
                     contentDescription = stringResource(R.string.ui_description_named, tool.title),
                     modifier = Modifier.size(16.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 )
             }
             Spacer(Modifier.width(8.dp))

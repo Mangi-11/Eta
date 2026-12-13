@@ -82,7 +82,7 @@ internal fun MessageSourcesPill(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
             contentDescription = null,
             modifier = Modifier.size(13.dp),
-            tint = contentTint.copy(alpha = 0.78f),
+            tint = contentTint,
         )
         Text(
             text = stringResource(R.string.chat_sources_pill, sources.size),
@@ -99,7 +99,7 @@ internal fun MessageSourcesPill(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
             contentDescription = null,
             modifier = Modifier.size(14.dp),
-            tint = contentTint.copy(alpha = 0.52f),
+            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
         )
     }
 
@@ -218,7 +218,7 @@ private fun MessageSourceRow(
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                     ),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
@@ -231,7 +231,7 @@ private fun MessageSourceRow(
             modifier = Modifier
                 .padding(top = 3.dp)
                 .size(15.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f),
+            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
         )
     }
 }
