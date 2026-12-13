@@ -27,32 +27,36 @@ Eta 的「设置 → 语音」分别配置语音识别（ASR）与语音播报�
 
 ## 服务配置
 
-| 服务 | 模型与模式 | 配置 |
+语音识别与播报采用「协议驱动 + 开放模型标识」设计：每个服务对应稳定的传输协议，模型/资源 ID 支持内置预设与自定义填写（DeepSeek 服务端托管接口无模型参数）；切换豆包 2.0 / 3.0 / 声音复刻等不同世代资源时会自动联动兼容音色分组，并保留用户手工填写的自定义音色 ID。具体预设与默认值以 `data/provider/SpeechModelCatalog.kt` 与 `data/model/SpeechSettings.kt` 为准。
+
+| 服务 | 默认模型与模式 | 配置 |
 | --- | --- | --- |
-| 千问实时 ASR | `qwen3-asr-flash-realtime` | 百炼地域、API Key |
-| 千问短音频 ASR | `qwen3-asr-flash` | 百炼地域、API Key |
-| 千问文件转写 | `qwen3-asr-flash-filetrans` | 百炼地域、API Key、自有 OSS |
-| 豆包流式 ASR | 流式识别 2.0 | API Key；默认资源 ID `volc.seedasr.sauc.duration` |
-| MIMO ASR | 专用语音识别，录音结束后转写 | MiMo API Key；识别语言可选自动、中文、英文 |
-| 千问 TTS | `qwen3-tts-flash-realtime`，不可用时回落 `qwen3-tts-flash` | 百炼地域、独立播报 API Key、音色；默认 Cherry |
-| 豆包 TTS | 语音合成 2.0，双向流式，不可用时回落单向流式 | 独立播报 API Key、音色；默认 VV，资源 ID `seed-tts-2.0` |
-| Gemini TTS | Interactions 语音合成，分段流式 | Google AI Studio API Key、语音模型、音色；可选朗读风格 |
-| MiniMax TTS | HTTP 语音合成，分段流式 | MiniMax API Key、语音模型、音色与语速 |
-| MIMO TTS | 预置音色语音合成，分段流式 | 独立播报 API Key、音色；可选朗读风格 |
+| 千问实时 ASR | `qwen3-asr-flash-realtime`（可自定义模型） | 百炼地域、API Key |
+| 千问短音频 ASR | `qwen3-asr-flash`（可自定义模型） | 百炼地域、API Key |
+| 千问文件转写 | `qwen3-asr-flash-filetrans`（可自定义模型） | 百炼地域、API Key、自有 OSS |
+| 豆包流式 ASR | 流式识别，默认 `volc.seedasr.sauc.duration`（可切换并发或自定义资源 ID / `model_name`） | API Key；可选旧版 App ID＋Access Token |
+| MIMO ASR | 默认 `mimo-v2.5-asr`（可自定义模型），录音结束后转写 | MiMo API Key、基础地址、识别语言 |
+| DeepSeek ASR | `/v1/tools/asr` 托管转写（无模型参数） | DeepSeek API Key（留空自动复用模型提供商凭据） |
+| OpenAI 兼容 ASR | `/audio/transcriptions` 音频转写，默认 `gpt-transcribe`（预设含 `gpt-4o-mini-transcribe`、`whisper-1` 及自定义） | API Key、含 `/v1` 基础地址、可选语言代码 |
+| 千问 TTS | 默认 `qwen3-tts-flash`（配对 `qwen3-tts-flash-realtime`），预设含 `qwen3-tts-instruct-flash` 及自定义模型/实时模型 | 百炼地域、独立播报 API Key、音色；默认 Cherry |
+| 豆包 TTS | 双向流式，出声前失败回落单向流式；预设含 `seed-tts-2.0`、`seed-tts-3.0`、`seed-icl-2.0` 及自定义资源 ID / `req_params.model` | 独立播报 API Key、音色（2.0 / 3.0 音色按版本自动切换，复刻模式填账号音色 ID） |
+| Gemini TTS | Interactions 语音合成，分段流式；默认 `gemini-3.8-flash-tts`（预设含 `gemini-3.8-flash-lite-tts` 及自定义模型） | Google AI Studio API Key、模型、音色（支持在线拉取账号音色）；可选朗读风格 |
+| MiniMax TTS | HTTP `/v1/t2a_v2` 语音合成，分段流式；默认 `speech-2.8-turbo`（预设含 `2.8-hd`、`2.6-turbo/hd` 及自定义模型） | MiniMax API Key、模型、音色（支持 `/v1/get_voice` 拉取账号复刻/设计/系统音色）与语速 |
+| MIMO TTS | 默认 `mimo-v2.5-tts`（可自定义模型），分段流式 | 独立播报 API Key、基础地址、音色；可选朗读风格 |
+| DeepSeek TTS | `/v1/tools/tts` 双向流式，超限或出声前失败回落 HTTP（无模型参数） | DeepSeek API Key（留空自动复用模型提供商凭据）、音色与 Markdown 过滤 |
+| OpenAI 兼容 TTS | `/audio/speech` 分段流式（24 kHz PCM16 / WAV），默认 `gpt-4o-mini-tts`（预设含 `tts-1`、`tts-1-hd` 及自定义模型） | API Key、含 `/v1` 基础地址、音色、语速与可选朗读风格 |
 
-千问可选择北京或新加坡，API Key 必须匹配所选地域。高级设置可填写服务根地址，包括业务空间专属域名；不要附加 `/api/v1` 或 `/compatible-mode/v1`。模型与协议绑定，不使用聊天模型列表推断语音能力。千问识别语言留空表示自动识别；指定语言时使用服务支持的语言代码。
+千问可选择北京或新加坡，API Key 必须匹配所选地域。高级设置可填写服务根地址，包括业务空间专属域名；不要附加 `/api/v1` 或 `/compatible-mode/v1`。自定义千问播报非实时模型且未填写实时模型 ID 时，跳过 WebSocket 会话直接走 HTTP 分段流式，避免误连旧版实时模型。千问识别语言留空表示自动识别；指定语言时使用服务支持的语言代码。
 
-MIMO 使用独立保存的识别 API Key、接口基础地址与识别语言，切换服务时保留配置，不自动使用对话模型的凭据。默认连接小米按量计费 API，基础地址以 `/v1` 结尾；使用 Token Plan 或兼容网关时，需填写与凭据匹配的基础地址，不附加 `/chat/completions`。专用识别模型绑定在 `agent/voice/MimoSpeechRecognition.kt`，不使用通用音频理解模型代替转写。录音结束后直接上传 WAV，无需 OSS；单次最多 60 秒，不提供边录边识别预览或停顿自动发送。聊天轻点听写与设置页识别测试点击完成结束；聊天与助手浮窗按住说话时松手结束并发送。
+MIMO 使用独立保存的识别与播报 API Key、接口基础地址及模型 ID，切换服务时保留配置，不自动使用对话模型的凭据。默认连接小米按量计费 API，基础地址以 `/v1` 结尾；使用 Token Plan 或兼容网关时，需填写与凭据匹配的基础地址，不附加 `/chat/completions`。录音结束后直接上传 WAV，无需 OSS；单次最多 60 秒，不提供边录边识别预览或停顿自动发送。
 
-播报页提供各服务的常用音色，按名称选择，列表标注声音特点、男女声或方言。千问预设适配当前播报模型，豆包预设适配语音合成 2.0；Gemini 预设可朗读中文及其支持的其他语言，MiniMax 预设为普通话。已保存的音色 ID 会自动匹配名称，未匹配的 ID 保留在「自定义音色」中。试听文本可编辑，最多 500 字，使用当前草稿，不会自动保存。
+播报页提供各服务的常用音色，按名称选择，列表标注声音特点、男女声或方言。千问预设适配 Qwen3-TTS 系列，豆包按所选资源分别提供 2.0（`*_uranus_bigtts`）与 3.0（`*_v3_uranus_bigtts`）音色，声音复刻模式直接填写控制台复刻音色 ID；Gemini 与 MiniMax 额外支持在设置页实时拉取当前 API Key 下的账号音色（含复刻、设计与系统音色）。已保存的音色 ID 会自动匹配名称，未匹配的 ID 保留在「自定义音色」中。试听文本可编辑，最多 500 字，使用当前草稿，不会自动保存。
 
-Gemini 与 MiniMax 的模型选项及默认值以 `data/model/SpeechSettings.kt` 为准，各服务分别保存地址、凭据、模型和音色，切换后仍保留原配置。Gemini 的朗读风格与正文分开提交，可填写“自然、温和，语速稍慢”，留空使用默认风格；MiniMax 可调整 0.5～2 倍语速，并启用基础数字文本规范化。
+OpenAI 兼容服务支持对接 OpenAI、Groq、硅基流动及自建或中转网关：基础地址填写包含 `/v1` 的前缀，不附加 `/audio/speech` 或 `/audio/transcriptions`；播报请求 `response_format=pcm` 并兼容 24 kHz WAV，若服务端返回 JSON/文本错误响应会直接报错而不作为噪声播放。
 
-Gemini 使用 Google AI Studio 的原生语音接口，需要账号、地区与模型权限支持；它负责朗读已有回答，不创建 Live 对话会话，请求关闭服务端交互存储。MiniMax 默认连接中国站，海外账号需改为对应站点。自定义地址填写服务根地址，可包含网关前缀，但必须支持所选服务的原生协议；聊天模型兼容地址不能直接作为语音地址。
+Gemini 与 MiniMax 的模型支持选择预设或手动填写同协议新模型 ID（旧版保存的枚举值自动无损迁移）；各服务分别保存地址、凭据、模型和音色，切换后仍保留原配置。Gemini、MiMo 与支持指令控制的 OpenAI 兼容模型可将朗读风格与正文分开提交（最多 500 字）；MiniMax 支持 0.5～2 倍语速，OpenAI 兼容支持 0.25～4 倍语速。
 
-MIMO 播报使用预置音色模型，模型绑定在 `agent/voice/MimoSpeechSynthesis.kt`。播报凭据、地址、音色和风格与识别配置分开保存。默认音色由服务集群决定，也可选择冰糖、茉莉、苏打、白桦或 Mia、Chloe、Milo、Dean；手动填写时须使用该模型认可的预置音色 ID，Eta 不创建或克隆音色。可用自然语言指定语气、情绪、语速或方言，风格最多填写 500 字，与朗读正文分开提交。基础地址填写规则与 MiMo 识别相同，需包含 `/v1`；设置页试听、聊天手动和自动朗读、助手自动播报均复用该配置。
-
-豆包高级设置可修改资源 ID、服务根地址，或启用旧版 App ID＋Access Token 鉴权。旧版配置的 Access Token 填在对应的凭据输入框。自定义音色应填写所选模型支持的音色 ID，不会在 Eta 内创建或复刻音色。
+豆包模型选择页直接管理 `X-Api-Resource-Id` 与可选子模型参数（TTS 为 `req_params.model`，ASR 为 `request.model_name`）；连接高级设置只保留服务根地址和旧版 App ID＋Access Token 鉴权开关。自定义音色须填写所选模型版本支持的音色 ID，不会在 Eta 内创建或复刻音色。
 
 表单需点击「保存」。识别测试与音色试听使用当前草稿调用正式链路，不自动保存，也不自动开始。测试和试听可能产生对应服务费用。
 

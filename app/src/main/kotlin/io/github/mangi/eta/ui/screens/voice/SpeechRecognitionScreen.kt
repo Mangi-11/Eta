@@ -4,21 +4,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
+import io.github.mangi.eta.ui.components.SpeechLifecycle
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.rememberSpeechPermission
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -26,9 +30,6 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import io.github.mangi.eta.ui.components.SpeechLifecycle
-import io.github.mangi.eta.ui.components.rememberSpeechPermission
-import androidx.compose.runtime.getValue
 
 @Composable
 internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) {
@@ -37,6 +38,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
     val store = remember { SpeechSettingsStore(context, scope) }
     SpeechLifecycle { store.stop() }
     val settings = store.settings
+    val capabilities = SpeechModelCatalog.asrCapabilities(settings.asr)
     val asrLabels = AsrProvider.entries.map { it.label() }
     val asrNoteRes = when (settings.asr) {
         AsrProvider.QWEN_REALTIME, AsrProvider.DOUBAO -> R.string.speech_asr_note_streaming
@@ -44,10 +46,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
         AsrProvider.QWEN_FILE -> R.string.speech_asr_note_file
         AsrProvider.MIMO -> R.string.speech_asr_note_mimo
         AsrProvider.DEEPSEEK -> R.string.speech_asr_note_deepseek
-    }
-    val showQwenLanguage = when (settings.asr) {
-        AsrProvider.QWEN_REALTIME, AsrProvider.QWEN_FLASH, AsrProvider.QWEN_FILE -> true
-        AsrProvider.DOUBAO, AsrProvider.MIMO, AsrProvider.DEEPSEEK -> false
+        AsrProvider.OPENAI_COMPATIBLE -> R.string.speech_asr_note_openai
     }
 
     ScaffoldPage(
@@ -81,6 +80,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                                 AsrProvider.entries.getOrNull(index)?.let { store.edit(settings.copy(asr = it)) }
                             },
                         )
+                        SpeechAsrModelRow(store)
                     }
                     SpeechNote(stringResource(asrNoteRes))
                 }
@@ -88,7 +88,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
             item(key = "connection") {
                 SpeechConnectionSection(store, synthesis = false)
             }
-            if (showQwenLanguage) {
+            if (capabilities.supportsQwenLanguage) {
                 item(key = "language") {
                     SpeechGroupCard {
                         SpeechFieldColumn {
@@ -101,10 +101,25 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                     }
                 }
             }
-            item(key = "result") {
-                SpeechResultSection(store)
+            if (capabilities.supportsOpenAiLanguage) {
+                item(key = "openai_language") {
+                    SpeechGroupCard {
+                        SpeechFieldColumn {
+                            SettingsTextField(
+                                label = stringResource(R.string.speech_language_hint),
+                                value = settings.openaiAsr.language,
+                                onChange = {
+                                    store.edit(settings.copy(openaiAsr = settings.openaiAsr.copy(language = it.trim())))
+                                },
+                            )
+                        }
+                    }
+                }
             }
-            if (settings.asr == AsrProvider.QWEN_FILE) {
+            item(key = "result") {
+                SpeechResultSection(store, streaming = capabilities.streaming)
+            }
+            if (capabilities.requiresOss) {
                 item(key = "oss") {
                     SpeechGroupCard {
                         ArrowPreference(
@@ -125,16 +140,20 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
         }
         item(key = "save") {
             SpeechSaveBlock(store) {
-                validateSpeechSettings(store.settings, store.credentials, synthesis = false)
+                validateSpeechSettings(
+                    store.settings,
+                    store.credentials,
+                    synthesis = false,
+                    hasProviderDeepSeekKey = store.hasProviderDeepSeekKey,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SpeechResultSection(store: SpeechSettingsStore) {
+private fun SpeechResultSection(store: SpeechSettingsStore, streaming: Boolean) {
     val settings = store.settings
-    val streaming = settings.asr == AsrProvider.QWEN_REALTIME || settings.asr == AsrProvider.DOUBAO
     val options = SpeechSettings.AUTO_SEND_SILENCE_OPTIONS
     val optionLabels = options.map { millis ->
         if (millis == 0) {

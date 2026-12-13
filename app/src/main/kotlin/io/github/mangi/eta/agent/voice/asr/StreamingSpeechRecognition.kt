@@ -5,12 +5,14 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONObject
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
@@ -40,14 +42,24 @@ internal suspend fun recognizeSpeechStream(
 
 private const val DEFAULT_SENTENCE_SILENCE_MS = 800
 
+internal fun qwenAsrStreamRequest(settings: SpeechSettings, key: String): Request {
+    val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.QWEN_REALTIME))
+    val httpUrl = speechBaseUrl(settings.qwenAsr.endpoint()).toHttpUrl().newBuilder()
+        .addPathSegments("api-ws/v1/realtime")
+        .addQueryParameter("model", resolved.modelId)
+        .build()
+    return Request.Builder()
+        .url(httpUrl.toString().replaceFirst("https://", "wss://"))
+        .header("Authorization", "Bearer ${key.trim()}")
+        .build()
+}
+
 private suspend fun recognizeQwen(
     settings: SpeechSettings, credentials: SpeechCredentials, frames: ReceiveChannel<ByteArray>,
     onReady: () -> Unit, onPreview: (String) -> Unit, onEndpoint: () -> Unit, automaticEndpoint: Boolean,
     sentenceSilenceMs: Int,
 ): String = coroutineScope {
-    val request = Request.Builder().url(speechBaseUrl(settings.qwenAsr.endpoint())
-        .replaceFirst("https://", "wss://") + "/api-ws/v1/realtime?model=qwen3-asr-flash-realtime")
-        .header("Authorization", "Bearer ${credentials.qwenAsr.trim()}").build()
+    val request = qwenAsrStreamRequest(settings, credentials.qwenAsr)
     SpeechSocket(request).use { socket ->
         socket.awaitReady()
         fun event(type: String) = JSONObject().put("type", type).put("event_id", UUID.randomUUID().toString())
@@ -98,23 +110,41 @@ private suspend fun recognizeQwen(
     }
 }
 
+internal fun doubaoAsrStreamRequest(settings: SpeechSettings, key: String): Request {
+    val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.DOUBAO))
+    return Request.Builder()
+        .url(speechBaseUrl(settings.doubaoAsr.baseUrl).replaceFirst("https://", "wss://") + "/api/v3/sauc/bigmodel_async")
+        .doubaoHeaders(settings.doubaoAsr, key, resolved.modelId)
+        .build()
+}
+
+internal fun doubaoAsrConfigPayload(settings: SpeechSettings, sentenceSilenceMs: Int): JSONObject {
+    val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.DOUBAO))
+    val modelName = resolved.subModelId ?: SpeechModelCatalog.DEFAULT_DOUBAO_ASR_MODEL_NAME
+    return JSONObject()
+        .put("user", JSONObject().put("uid", UUID.randomUUID().toString()))
+        .put(
+            "audio",
+            JSONObject().put("format", "pcm").put("codec", "raw")
+                .put("rate", SpeechRecorder.RATE).put("bits", 16).put("channel", 1),
+        )
+        .put(
+            "request",
+            JSONObject().put("model_name", modelName).put("result_type", "full")
+                .put("enable_nonstream", true).put("show_utterances", true)
+                .put("end_window_size", sentenceSilenceMs).put("enable_itn", true).put("enable_punc", true),
+        )
+}
+
 private suspend fun recognizeDoubao(
     settings: SpeechSettings, credentials: SpeechCredentials, frames: ReceiveChannel<ByteArray>,
     onReady: () -> Unit, onPreview: (String) -> Unit, onEndpoint: () -> Unit, automaticEndpoint: Boolean,
     sentenceSilenceMs: Int,
 ): String = coroutineScope {
-    val request = Request.Builder().url(speechBaseUrl(settings.doubaoAsr.baseUrl)
-        .replaceFirst("https://", "wss://") + "/api/v3/sauc/bigmodel_async")
-        .doubaoHeaders(settings.doubaoAsr, credentials.doubaoAsr, "volc.seedasr.sauc.duration").build()
+    val request = doubaoAsrStreamRequest(settings, credentials.doubaoAsr)
     SpeechSocket(request).use { socket ->
         socket.awaitReady()
-        socket.binary(DoubaoAsrCodec.configuration(JSONObject()
-            .put("user", JSONObject().put("uid", UUID.randomUUID().toString()))
-            .put("audio", JSONObject().put("format", "pcm").put("codec", "raw")
-                .put("rate", SpeechRecorder.RATE).put("bits", 16).put("channel", 1))
-            .put("request", JSONObject().put("model_name", "bigmodel").put("result_type", "full")
-                .put("enable_nonstream", true).put("show_utterances", true)
-                .put("end_window_size", sentenceSilenceMs).put("enable_itn", true).put("enable_punc", true))))
+        socket.binary(DoubaoAsrCodec.configuration(doubaoAsrConfigPayload(settings, sentenceSilenceMs)))
         onReady()
         val sender = launch {
             var pending: ByteArray? = null

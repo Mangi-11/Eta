@@ -1,8 +1,7 @@
-package io.github.mangi.eta.ui.screens.voice
+package io.github.mangi.eta.data.provider
 
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
-import io.github.mangi.eta.data.model.TtsProvider
 
 internal data class SpeechVoicePreset(
     val id: String,
@@ -10,7 +9,33 @@ internal data class SpeechVoicePreset(
     @param:StringRes val summary: Int? = null,
 )
 
-internal object SpeechVoicePresets {
+internal enum class AccountVoiceCategory {
+    CLONED,
+    DESIGNED,
+    SYSTEM,
+    OTHER,
+}
+
+/** 从厂商账号接口动态拉取的可用音色（如 MiniMax /v1/get_voice、Gemini /v1beta/voices）。 */
+internal data class AccountVoice(
+    val id: String,
+    val name: String,
+    val category: AccountVoiceCategory,
+    val description: String = "",
+    val language: String = "",
+)
+
+internal object SpeechVoiceCatalog {
+    const val GROUP_QWEN = "qwen"
+    const val GROUP_DOUBAO_V2 = "doubao_v2"
+    const val GROUP_DOUBAO_V3 = "doubao_v3"
+    const val GROUP_DOUBAO_ICL = "doubao_icl"
+    const val GROUP_GEMINI = "gemini"
+    const val GROUP_MINIMAX = "minimax"
+    const val GROUP_MIMO = "mimo"
+    const val GROUP_DEEPSEEK = "deepseek"
+    const val GROUP_OPENAI = "openai"
+
     private val qwen = listOf(
         SpeechVoicePreset("Cherry", R.string.speech_voice_qwen_cherry, R.string.speech_voice_female),
         SpeechVoicePreset("Serena", R.string.speech_voice_qwen_serena, R.string.speech_voice_female),
@@ -30,7 +55,7 @@ internal object SpeechVoicePresets {
         SpeechVoicePreset("Jada", R.string.speech_voice_qwen_jada, R.string.speech_voice_shanghai_female),
     )
 
-    private val doubao = listOf(
+    private val doubaoV2 = listOf(
         SpeechVoicePreset("zh_female_vv_uranus_bigtts", R.string.speech_voice_doubao_vv, R.string.speech_voice_female),
         SpeechVoicePreset("zh_female_xiaohe_uranus_bigtts", R.string.speech_voice_doubao_xiaohe, R.string.speech_voice_female),
         SpeechVoicePreset("zh_male_m191_uranus_bigtts", R.string.speech_voice_doubao_yunzhou, R.string.speech_voice_male),
@@ -47,6 +72,14 @@ internal object SpeechVoicePresets {
         SpeechVoicePreset("zh_male_ruyayichen_uranus_bigtts", R.string.speech_voice_doubao_yichen, R.string.speech_voice_male),
         SpeechVoicePreset("zh_male_jieshuoxiaoming_uranus_bigtts", R.string.speech_voice_doubao_xiaoming, R.string.speech_voice_male),
         SpeechVoicePreset("zh_male_shenyeboke_uranus_bigtts", R.string.speech_voice_doubao_podcast, R.string.speech_voice_male),
+    )
+
+    private val doubaoV3 = listOf(
+        SpeechVoicePreset("multi_female_vv_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_vv, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_xiaohe_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_xiaohe, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_tuanzi_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_tuanzi, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_dacey_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_dacey, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_male_alex_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_alex, R.string.speech_voice_multilingual_male),
     )
 
     private val gemini = listOf(
@@ -88,13 +121,65 @@ internal object SpeechVoicePresets {
         SpeechVoicePreset("tide", R.string.speech_voice_deepseek_tide, R.string.speech_voice_male),
     )
 
-    fun forProvider(provider: TtsProvider): List<SpeechVoicePreset> = when (provider) {
-        TtsProvider.QWEN -> qwen
-        TtsProvider.DOUBAO -> doubao
-        TtsProvider.GEMINI -> gemini
-        TtsProvider.MINIMAX -> minimax
-        TtsProvider.MIMO -> mimo
-        TtsProvider.DEEPSEEK -> deepseek
-        TtsProvider.NONE -> emptyList()
+    private val openai = listOf(
+        SpeechVoicePreset("alloy", R.string.speech_voice_openai_alloy),
+        SpeechVoicePreset("ash", R.string.speech_voice_openai_ash),
+        SpeechVoicePreset("ballad", R.string.speech_voice_openai_ballad),
+        SpeechVoicePreset("coral", R.string.speech_voice_openai_coral),
+        SpeechVoicePreset("echo", R.string.speech_voice_openai_echo),
+        SpeechVoicePreset("fable", R.string.speech_voice_openai_fable),
+        SpeechVoicePreset("nova", R.string.speech_voice_openai_nova),
+        SpeechVoicePreset("onyx", R.string.speech_voice_openai_onyx),
+        SpeechVoicePreset("sage", R.string.speech_voice_openai_sage),
+        SpeechVoicePreset("shimmer", R.string.speech_voice_openai_shimmer),
+        SpeechVoicePreset("verse", R.string.speech_voice_openai_verse),
+    )
+
+    /** 豆包 2.0 与 3.0 同名主力音色的双向映射，切换世代时优先保持相近人设。 */
+    private val doubaoV2ToV3 = mapOf(
+        "zh_female_vv_uranus_bigtts" to "multi_female_vv_v3_uranus_bigtts",
+        "zh_female_xiaohe_uranus_bigtts" to "multi_female_xiaohe_v3_uranus_bigtts",
+    )
+    private val doubaoV3ToV2 = doubaoV2ToV3.entries.associate { (v2, v3) -> v3 to v2 }
+
+    fun presetsForGroup(group: String): List<SpeechVoicePreset> = when (group) {
+        GROUP_QWEN -> qwen
+        GROUP_DOUBAO_V2 -> doubaoV2
+        GROUP_DOUBAO_V3 -> doubaoV3
+        GROUP_DOUBAO_ICL -> emptyList()
+        GROUP_GEMINI -> gemini
+        GROUP_MINIMAX -> minimax
+        GROUP_MIMO -> mimo
+        GROUP_DEEPSEEK -> deepseek
+        GROUP_OPENAI -> openai
+        else -> emptyList()
+    }
+
+    /**
+     * 切换模型导致音色分组变化时，只自动迁移原分组的内置预置音色，避免跨代调用触发资源不匹配；
+     * 用户手工填写的自定义音色 ID 始终原样保留。
+     */
+    fun reconcileVoiceForGroup(
+        currentVoice: String,
+        previousGroup: String,
+        nextGroup: String,
+    ): String {
+        if (previousGroup == nextGroup) return currentVoice
+        val trimmed = currentVoice.trim()
+        val nextPresets = presetsForGroup(nextGroup)
+        if (trimmed.isNotEmpty() && nextPresets.any { it.id == trimmed }) {
+            return trimmed
+        }
+        val previousPresets = presetsForGroup(previousGroup)
+        val wasBuiltInOrBlank = trimmed.isEmpty() || previousPresets.any { it.id == trimmed }
+        if (!wasBuiltInOrBlank) {
+            return currentVoice
+        }
+        if (previousGroup == GROUP_DOUBAO_V2 && nextGroup == GROUP_DOUBAO_V3) {
+            doubaoV2ToV3[trimmed]?.let { return it }
+        } else if (previousGroup == GROUP_DOUBAO_V3 && nextGroup == GROUP_DOUBAO_V2) {
+            doubaoV3ToV2[trimmed]?.let { return it }
+        }
+        return nextPresets.firstOrNull()?.id.orEmpty()
     }
 }

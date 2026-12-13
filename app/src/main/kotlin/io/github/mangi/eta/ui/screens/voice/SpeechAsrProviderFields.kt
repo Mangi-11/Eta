@@ -60,3 +60,15 @@ internal fun DeepSeekAsrConnectionSection(store: SpeechSettingsStore) {
         ),
     )
 }
+
+@Composable
+internal fun OpenAiAsrConnectionSection(store: SpeechSettingsStore) {
+    val config = store.settings.openaiAsr
+    SpeechApiKeyConnectionSection(
+        baseUrl = config.baseUrl,
+        apiKey = store.credentials.openaiAsr,
+        onBaseUrl = { store.edit(store.settings.copy(openaiAsr = config.copy(baseUrl = it))) },
+        onApiKey = { store.credential(SpeechCredentialField.OPENAI_ASR, it) },
+        note = stringResource(R.string.speech_openai_asr_connection_note),
+    )
+}

@@ -1218,11 +1218,11 @@
   <string name="speech_auto_speak">自动播报回答</string>
   <string name="speech_auto_speak_summary">仅在助手浮窗可见时播报语音提问的最终回答</string>
   <string name="speech_overview_note">轻点麦克风转文字，按住说话松手发送。</string>
-  <string name="speech_service_and_model">服务与模型</string>
+  <string name="speech_service_and_model">识别服务</string>
   <string name="speech_asr_qwen_realtime">千问 · 实时识别</string>
   <string name="speech_asr_qwen_flash">千问 · 短音频识别</string>
   <string name="speech_asr_qwen_file">千问 · 文件转写</string>
-  <string name="speech_asr_doubao">豆包 · 流式识别 2.0</string>
+  <string name="speech_asr_doubao">豆包 · 流式识别</string>
   <string name="speech_tts_none">关闭</string>
   <string name="speech_tts_qwen">千问</string>
   <string name="speech_tts_doubao">豆包</string>

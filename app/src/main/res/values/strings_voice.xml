@@ -154,4 +154,108 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax authentication failed. Check your API Key.</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax cannot process the current text or voice. Check your configuration.</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax speech synthesis failed (%1$d)</string>
+
+    <!-- OpenAI-compatible ASR & TTS and account voices -->
+    <string name="voice_i18n_field_tts_model">speech model</string>
+    <string name="voice_i18n_field_asr_model">recognition model</string>
+    <string name="voice_i18n_field_doubao_resource_id">Resource ID</string>
+    <string name="voice_i18n_field_openai_asr_api_key">OpenAI-compatible ASR API Key</string>
+    <string name="voice_i18n_field_openai_tts_api_key">OpenAI-compatible TTS API Key</string>
+    <string name="voice_i18n_config_openai_speed_range">Speed must be between 0.25× and 4×</string>
+    <string name="voice_i18n_openai_asr_size_limit">Recording exceeds the 25 MiB recognition limit</string>
+    <string name="voice_i18n_openai_asr_failed">Speech recognition failed. Check model permissions and configuration.</string>
+    <string name="voice_i18n_openai_asr_invalid_result">Speech recognition service did not return valid text</string>
+    <string name="voice_i18n_openai_tts_failed">Speech synthesis returned an error response. Check model and voice configuration.</string>
+    <string name="voice_i18n_account_voices_unsupported">The selected speech service does not support fetching account voices</string>
+
+    <!-- Speech model catalog, OpenAI-compatible UI, Doubao 3.0 voices, and account voices -->
+    <string name="speech_asr_openai">OpenAI-compatible · Transcription</string>
+    <string name="speech_tts_openai">OpenAI-compatible</string>
+    <string name="speech_asr_model">Recognition model</string>
+    <string name="speech_model_custom">Custom model</string>
+    <string name="speech_model_custom_summary">Enter a newly released or gateway model ID</string>
+    <string name="speech_model_id">Model ID</string>
+    <string name="speech_qwen_stream_model_hint">Realtime model ID (optional, empty skips WebSocket session)</string>
+    <string name="speech_doubao_tts_sub_model_hint">Sub-model parameter req_params.model (optional)</string>
+    <string name="speech_doubao_asr_model_name_hint">Model name request.model_name (optional, default bigmodel)</string>
+    <string name="speech_doubao_connection_advanced_note">Leave Base URL as default for Volcengine China; enable legacy auth only for App ID + Access Token credentials.</string>
+    <string name="speech_asr_note_openai">Uploads recorded WAV to /audio/transcriptions after recording ends; no live preview or auto-send on pause.</string>
+    <string name="speech_openai_asr_connection_note">Enter an API Key and base URL containing /v1 (without /audio/transcriptions). Compatible with OpenAI, Groq, SiliconFlow, and gateways.</string>
+    <string name="speech_openai_tts_connection_note">Enter an API Key and base URL containing /v1 (without /audio/speech). Requests 24 kHz PCM16 or 24 kHz WAV.</string>
+    <string name="speech_openai_voice_note">Presets cover standard OpenAI voices; for third-party or self-hosted servers, choose Custom voice and enter a supported Voice ID.</string>
+    <string name="speech_qwen_voice_note_dynamic">Current model: %1$s. The voice must be supported by this model.</string>
+    <string name="speech_doubao_voice_note_dynamic">Current resource: %1$s. Voices must match the selected Doubao model generation.</string>
+    <string name="speech_doubao_icl_voice_note">Current resource: %1$s. Enter the cloned speaker ID from your Volcengine console.</string>
+
+    <string name="speech_model_qwen_asr_realtime">Qwen3 ASR Flash Realtime</string>
+    <string name="speech_model_qwen_asr_flash">Qwen3 ASR Flash</string>
+    <string name="speech_model_qwen_asr_file">Qwen3 ASR Flash Filetrans</string>
+    <string name="speech_model_doubao_asr_duration">Streaming 2.0 · Duration</string>
+    <string name="speech_model_doubao_asr_concurrent">Streaming 2.0 · Concurrent</string>
+    <string name="speech_model_mimo_asr_v25">MiMo V2.5 ASR</string>
+    <string name="speech_model_openai_asr_gpt_transcribe">GPT Transcribe</string>
+    <string name="speech_model_openai_asr_gpt4o_mini">GPT-4o Mini Transcribe</string>
+    <string name="speech_model_openai_asr_whisper1">Whisper 1</string>
+
+    <string name="speech_model_qwen_tts_flash">Qwen3 TTS Flash</string>
+    <string name="speech_model_qwen_tts_instruct_flash">Qwen3 TTS Instruct Flash</string>
+    <string name="speech_model_doubao_tts_2">Doubao Seed TTS 2.0</string>
+    <string name="speech_model_doubao_tts_3">Doubao Seed TTS 3.0</string>
+    <string name="speech_model_doubao_tts_icl_2">Doubao Voice Clone 2.0</string>
+    <string name="speech_minimax_26_turbo">Speech 2.6 Turbo · Faster</string>
+    <string name="speech_minimax_26_hd">Speech 2.6 HD · Higher quality</string>
+    <string name="speech_model_mimo_tts_v25">MiMo V2.5 TTS</string>
+    <string name="speech_model_openai_tts_gpt4o_mini">GPT-4o Mini TTS</string>
+    <string name="speech_model_openai_tts_1">TTS-1</string>
+    <string name="speech_model_openai_tts_1_hd">TTS-1 HD</string>
+
+    <string name="speech_model_summary_realtime">Streaming WebSocket</string>
+    <string name="speech_model_summary_short_audio">Short audio HTTP</string>
+    <string name="speech_model_summary_file_async">Async file transcription</string>
+    <string name="speech_model_summary_doubao_duration">volc.seedasr.sauc.duration · billed by duration</string>
+    <string name="speech_model_summary_doubao_concurrent">volc.seedasr.sauc.concurrent · billed by concurrency</string>
+    <string name="speech_model_summary_recommended">Recommended · higher accuracy</string>
+    <string name="speech_model_summary_faster">Lower latency</string>
+    <string name="speech_model_summary_compatible">Broad gateway compatibility</string>
+    <string name="speech_model_summary_realtime_and_http">WebSocket streaming with HTTP fallback</string>
+    <string name="speech_model_summary_instruct">Expressive style control</string>
+    <string name="speech_model_summary_quality">Higher audio fidelity</string>
+    <string name="speech_model_summary_doubao_2">seed-tts-2.0 · 2.0 voices</string>
+    <string name="speech_model_summary_doubao_3">seed-tts-3.0 · 3.0 multilingual voices</string>
+    <string name="speech_model_summary_doubao_icl">seed-icl-2.0 · account cloned speaker ID</string>
+
+    <string name="speech_voice_multilingual_female">Multilingual, female</string>
+    <string name="speech_voice_multilingual_male">Multilingual, male</string>
+    <string name="speech_voice_doubao_v3_vv">Vivi 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaohe">Xiaohe 3.0</string>
+    <string name="speech_voice_doubao_v3_tuanzi">Tuanzi 3.0</string>
+    <string name="speech_voice_doubao_v3_dacey">Dacey 3.0</string>
+    <string name="speech_voice_doubao_v3_alex">Alex 3.0</string>
+
+    <string name="speech_voice_openai_alloy" translatable="false">Alloy</string>
+    <string name="speech_voice_openai_ash" translatable="false">Ash</string>
+    <string name="speech_voice_openai_ballad" translatable="false">Ballad</string>
+    <string name="speech_voice_openai_coral" translatable="false">Coral</string>
+    <string name="speech_voice_openai_echo" translatable="false">Echo</string>
+    <string name="speech_voice_openai_fable" translatable="false">Fable</string>
+    <string name="speech_voice_openai_nova" translatable="false">Nova</string>
+    <string name="speech_voice_openai_onyx" translatable="false">Onyx</string>
+    <string name="speech_voice_openai_sage" translatable="false">Sage</string>
+    <string name="speech_voice_openai_shimmer" translatable="false">Shimmer</string>
+    <string name="speech_voice_openai_verse" translatable="false">Verse</string>
+
+    <string name="speech_account_voices_action">Fetch account voices</string>
+    <string name="speech_account_voices_summary">Browse cloned, designed, and system voices under your API Key</string>
+    <string name="speech_account_voices_title">Account voices</string>
+    <string name="speech_account_voices_search_hint">Search voice name or ID</string>
+    <string name="speech_account_voices_refresh">Refresh</string>
+    <string name="speech_account_voices_retry">Retry</string>
+    <string name="speech_account_voices_empty">No available voices returned by this account</string>
+    <string name="speech_account_voices_no_match">No matching voices</string>
+    <string name="speech_account_voice_selected">Selected</string>
+    <string name="speech_account_voice_cat_all">All</string>
+    <string name="speech_account_voice_cat_cloned">Cloned</string>
+    <string name="speech_account_voice_cat_designed">Designed</string>
+    <string name="speech_account_voice_cat_system">System</string>
+    <string name="speech_account_voice_cat_other">Other</string>
 </resources>

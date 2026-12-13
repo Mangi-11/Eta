@@ -72,8 +72,8 @@ class SpeechSettingsTest {
         assertEquals(MiniMaxTtsConfig(), old.minimaxTts)
         val updated = old.copy(
             tts = TtsProvider.GEMINI,
-            geminiTts = old.geminiTts.copy(model = GeminiTtsModel.FLASH_LITE, style = "自然"),
-            minimaxTts = old.minimaxTts.copy(model = MiniMaxTtsModel.HD, speed = 1.25f),
+            geminiTts = old.geminiTts.copy(model = "gemini-3.8-flash-lite-tts", style = "自然"),
+            minimaxTts = old.minimaxTts.copy(model = "speech-2.8-hd", speed = 1.25f),
         )
         assertEquals(updated, json.decodeFromString<SpeechSettings>(json.encodeToString(updated)))
         val credentials = json.decodeFromString<SpeechCredentials>(
@@ -208,6 +208,89 @@ class SpeechSettingsTest {
         assertThrows(SpeechFailure::class.java) {
             validateSpeechSettings(settings.copy(mimoTts = settings.mimoTts.copy(style = "字".repeat(501))),
                 credentials, true)
+        }
+    }
+
+    @Test fun legacyEnumModelNamesMigrateToOpenModelIdsAndCustomModelsRoundTrip() {
+        val legacyDefault = json.decodeFromString<SpeechSettings>(
+            """{"geminiTts":{"model":"FLASH"},"minimaxTts":{"model":"TURBO"}}""",
+        )
+        assertEquals("gemini-3.8-flash-tts", legacyDefault.geminiTts.model)
+        assertEquals("speech-2.8-turbo", legacyDefault.minimaxTts.model)
+
+        val legacyAlt = json.decodeFromString<SpeechSettings>(
+            """{"geminiTts":{"model":"FLASH_LITE"},"minimaxTts":{"model":"HD"}}""",
+        )
+        assertEquals("gemini-3.8-flash-lite-tts", legacyAlt.geminiTts.model)
+        assertEquals("speech-2.8-hd", legacyAlt.minimaxTts.model)
+
+        val custom = SpeechSettings(
+            asr = AsrProvider.OPENAI_COMPATIBLE,
+            tts = TtsProvider.OPENAI_COMPATIBLE,
+            geminiTts = GeminiTtsConfig(model = "gemini-4-flash-tts"),
+            minimaxTts = MiniMaxTtsConfig(model = "speech-3.0-hd"),
+            doubaoTts = DoubaoSpeechConfig(resourceId = "seed-tts-3.0", model = "seed-tts-3.0-expressive"),
+            qwenTts = QwenSpeechConfig(model = "qwen4-tts-flash", streamModel = "qwen4-tts-flash-realtime"),
+            mimoAsr = MimoAsrConfig(model = "mimo-v3-asr"),
+            mimoTts = MimoTtsConfig(model = "mimo-v3-tts"),
+            openaiAsr = OpenAiCompatibleAsrConfig(
+                baseUrl = "https://gateway.example.invalid/v1",
+                model = "whisper-large-v3-turbo",
+                language = "zh",
+            ),
+            openaiTts = OpenAiCompatibleTtsConfig(
+                baseUrl = "https://gateway.example.invalid/v1",
+                model = "kokoro-v1",
+                voice = "af_bella",
+                speed = 1.25f,
+                instructions = "自然清晰",
+            ),
+        )
+        assertEquals(custom, json.decodeFromString<SpeechSettings>(json.encodeToString(custom)))
+    }
+
+    @Test fun openAiCompatibleValidationChecksCredentialsModelsBoundsAndUrls() {
+        val asrSettings = SpeechSettings(asr = AsrProvider.OPENAI_COMPATIBLE)
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(asrSettings, SpeechCredentials(openaiTts = "tts-only"), synthesis = false)
+        }
+        validateSpeechSettings(asrSettings, SpeechCredentials(openaiAsr = "asr-key"), synthesis = false)
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(
+                asrSettings.copy(openaiAsr = asrSettings.openaiAsr.copy(model = " ")),
+                SpeechCredentials(openaiAsr = "asr-key"),
+                synthesis = false,
+            )
+        }
+
+        val ttsSettings = SpeechSettings(tts = TtsProvider.OPENAI_COMPATIBLE)
+        val ttsSecrets = SpeechCredentials(openaiTts = "tts-key")
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(ttsSettings, SpeechCredentials(openaiAsr = "asr-only"), synthesis = true)
+        }
+        validateSpeechSettings(ttsSettings, ttsSecrets, synthesis = true)
+        for (badSpeed in listOf(0.2f, 4.1f, Float.NaN)) {
+            assertThrows(SpeechFailure::class.java) {
+                validateSpeechSettings(
+                    ttsSettings.copy(openaiTts = ttsSettings.openaiTts.copy(speed = badSpeed)),
+                    ttsSecrets,
+                    synthesis = true,
+                )
+            }
+        }
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(
+                ttsSettings.copy(openaiTts = ttsSettings.openaiTts.copy(instructions = "字".repeat(501))),
+                ttsSecrets,
+                synthesis = true,
+            )
+        }
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(
+                ttsSettings.copy(openaiTts = ttsSettings.openaiTts.copy(model = "")),
+                ttsSecrets,
+                synthesis = true,
+            )
         }
     }
 }

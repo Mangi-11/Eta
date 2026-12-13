@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.voice.tts
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.MiniMaxTtsConfig
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import okhttp3.Request
 import org.json.JSONObject
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
@@ -29,7 +30,7 @@ internal fun minimaxSpeechRequest(config: MiniMaxTtsConfig, key: String, text: S
     SpeechHttp.jsonRequest(
         speechBaseUrl(config.baseUrl) + "/v1/t2a_v2",
         key,
-        JSONObject().put("model", config.model.apiId).put("text", text).put("stream", true)
+        JSONObject().put("model", SpeechModelCatalog.normalizeMiniMaxModelId(config.model)).put("text", text).put("stream", true)
             .put("stream_options", JSONObject().put("exclude_aggregated_audio", true))
             .put("voice_setting", JSONObject().put("voice_id", config.voice.trim())
                 .put("speed", config.speed.toDouble()).put("vol", 1).put("pitch", 0))
@@ -85,7 +86,7 @@ private fun decodeHexAudio(value: String): ByteArray {
     }
 }
 
-private fun minimaxFailure(code: Int): SpeechFailure = when (code) {
+internal fun minimaxFailure(code: Int): SpeechFailure = when (code) {
     1001 -> SpeechFailure(
         SpeechErrorCode.TIMEOUT,
         AppStrings.get(R.string.voice_i18n_minimax_tts_timeout, "MiniMax 语音合成超时，请重试"),

@@ -122,7 +122,7 @@ internal class SpeechPlaybackController(
             try {
                 var streamed = false
                 val stream = streamSynthesize
-                if (stream != null && supportsSpeechSession(config.tts)) {
+                if (stream != null && supportsSpeechSession(config)) {
                     try {
                         ahead.acquire()
                         stream(config, secrets, chunks) { bytes ->

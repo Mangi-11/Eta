@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.voice.tts
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.GeminiTtsConfig
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import java.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -37,7 +38,7 @@ internal fun geminiSpeechRequest(config: GeminiTtsConfig, key: String, text: Str
         ))
     }
     val body = JSONObject()
-        .put("model", config.model.apiId)
+        .put("model", SpeechModelCatalog.normalizeGeminiModelId(config.model))
         .put("input", JSONArray().put(
             JSONObject().put("type", "user_input").put("content", JSONArray().put(content)),
         ))
@@ -102,7 +103,7 @@ internal class GeminiSpeechDecoder(onAudio: (ByteArray) -> Unit) {
     fun end() = audio.end(completed)
 }
 
-private fun geminiFailure(error: JSONObject?): SpeechFailure = when (error?.optString("status")) {
+internal fun geminiFailure(error: JSONObject?): SpeechFailure = when (error?.optString("status")) {
     "UNAUTHENTICATED", "PERMISSION_DENIED" -> SpeechFailure(
         SpeechErrorCode.AUTHENTICATION,
         AppStrings.get(

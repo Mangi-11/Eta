@@ -5,6 +5,7 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.TtsProvider
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import java.util.Base64
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -26,6 +27,8 @@ internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: Spe
         TtsProvider.MINIMAX -> return@withTimeout synthesizeMiniMax(settings.minimaxTts, credentials.minimaxTts, text, onAudio)
         TtsProvider.MIMO -> return@withTimeout synthesizeMimo(settings.mimoTts, credentials.mimoTts, text, onAudio)
         TtsProvider.DEEPSEEK -> return@withTimeout synthesizeDeepSeek(settings.deepseekTts, credentials.deepseekTts, text, onAudio)
+        TtsProvider.OPENAI_COMPATIBLE ->
+            return@withTimeout synthesizeOpenAiCompatible(settings.openaiTts, credentials.openaiTts, text, onAudio)
         TtsProvider.NONE -> throw SpeechFailure(
             SpeechErrorCode.CONFIGURATION,
             AppStrings.get(R.string.voice_i18n_tts_provider_not_selected, "请先选择语音播报服务"),
@@ -34,16 +37,9 @@ internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: Spe
     }
     val qwen = settings.tts == TtsProvider.QWEN
     val request = if (qwen) {
-        SpeechHttp.jsonRequest(speechBaseUrl(settings.qwenTts.endpoint()) + "/api/v1/services/aigc/multimodal-generation/generation",
-            credentials.qwenTts, JSONObject().put("model", "qwen3-tts-flash")
-                .put("input", JSONObject().put("text", text).put("voice", settings.qwenVoice).put("language_type", "Auto")))
-            .header("X-DashScope-SSE", "enable").build()
+        qwenTtsHttpRequest(settings, credentials.qwenTts, text)
     } else {
-        Request.Builder().url(speechBaseUrl(settings.doubaoTts.baseUrl) + "/api/v3/tts/unidirectional")
-            .doubaoHeaders(settings.doubaoTts, credentials.doubaoTts, "seed-tts-2.0")
-            .post(JSONObject().put("req_params", JSONObject().put("text", text).put("speaker", settings.doubaoVoice)
-                .put("audio_params", JSONObject().put("format", "pcm").put("sample_rate", 24000)))
-                .toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        doubaoTtsHttpRequest(settings, credentials.doubaoTts, text)
     }
     SpeechHttp.read(request) { response ->
         val decoder = SpeechAudioStreamDecoder(qwen, onAudio)
@@ -62,6 +58,42 @@ internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: Spe
         }
         decoder.end()
     }
+}
+
+internal fun qwenTtsHttpRequest(settings: SpeechSettings, key: String, text: String): Request {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.QWEN))
+    return SpeechHttp.jsonRequest(
+        speechBaseUrl(settings.qwenTts.endpoint()) + "/api/v1/services/aigc/multimodal-generation/generation",
+        key,
+        JSONObject()
+            .put("model", resolved.modelId)
+            .put(
+                "input",
+                JSONObject()
+                    .put("text", text)
+                    .put("voice", settings.qwenVoice.trim())
+                    .put("language_type", "Auto"),
+            ),
+    ).header("X-DashScope-SSE", "enable").build()
+}
+
+internal fun doubaoTtsHttpRequest(settings: SpeechSettings, key: String, text: String): Request {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
+    val reqParams = JSONObject()
+        .put("text", text)
+        .put("speaker", settings.doubaoVoice.trim())
+        .put("audio_params", JSONObject().put("format", "pcm").put("sample_rate", 24000))
+    resolved.subModelId?.let { reqParams.put("model", it) }
+    return Request.Builder()
+        .url(speechBaseUrl(settings.doubaoTts.baseUrl) + "/api/v3/tts/unidirectional")
+        .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
+        .post(
+            JSONObject()
+                .put("req_params", reqParams)
+                .toString()
+                .toRequestBody("application/json; charset=utf-8".toMediaType()),
+        )
+        .build()
 }
 
 /** SSE 事件边界与 HTTP chunk 边界无关；豆包则每行一个 JSON 对象。 */

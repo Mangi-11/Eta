@@ -1207,11 +1207,11 @@
   <string name="speech_auto_speak">自動播報回答</string>
   <string name="speech_auto_speak_summary">僅在助手浮窗可見時播報語音提問的最終回答</string>
   <string name="speech_overview_note">輕點麥克風轉文字，按住說話放開傳送。</string>
-  <string name="speech_service_and_model">服務與模型</string>
+  <string name="speech_service_and_model">辨識服務</string>
   <string name="speech_asr_qwen_realtime">千問 · 即時識別</string>
   <string name="speech_asr_qwen_flash">千問 · 短音訊識別</string>
   <string name="speech_asr_qwen_file">千問 · 檔案轉寫</string>
-  <string name="speech_asr_doubao">豆包 · 串流識別 2.0</string>
+  <string name="speech_asr_doubao">豆包 · 串流識別</string>
   <string name="speech_tts_none">關閉</string>
   <string name="speech_tts_qwen">千問</string>
   <string name="speech_tts_doubao">豆包</string>

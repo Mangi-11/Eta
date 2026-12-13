@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice.asr
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.DEFAULT_MIMO_ASR_MODEL_ID
 import io.github.mangi.eta.data.model.MimoAsrConfig
 import java.util.Base64
 import okhttp3.Request
@@ -27,7 +28,7 @@ internal fun mimoAsrRequest(config: MimoAsrConfig, key: String, wav: ByteArray):
         "input_audio", JSONObject().put("data", "data:audio/wav;base64," + Base64.getEncoder().encodeToString(wav)),
     )
     val body = JSONObject()
-        .put("model", "mimo-v2.5-asr")
+        .put("model", config.model.trim().ifEmpty { DEFAULT_MIMO_ASR_MODEL_ID })
         .put("stream", false)
         .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(audio))))
         .put("asr_options", JSONObject().put("language", config.language.apiId))

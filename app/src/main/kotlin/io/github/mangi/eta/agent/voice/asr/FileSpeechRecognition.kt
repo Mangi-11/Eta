@@ -6,6 +6,7 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,6 +38,10 @@ internal suspend fun recognizeSpeechFile(
                 onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
                 recognizeDeepSeekSpeech(settings.deepseekAsr, credentials.deepseekAsr, wav)
             }
+            AsrProvider.OPENAI_COMPATIBLE -> {
+                onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
+                recognizeOpenAiCompatibleSpeech(settings.openaiAsr, credentials.openaiAsr, wav)
+            }
             AsrProvider.QWEN_FLASH -> {
                 onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
                 recognizeQwenShortAudio(settings, credentials, wav)
@@ -51,23 +56,48 @@ internal suspend fun recognizeSpeechFile(
     }
 }
 
+internal fun qwenShortAudioRequest(
+    settings: SpeechSettings,
+    key: String,
+    wav: ByteArray,
+): Request {
+    val base = speechBaseUrl(settings.qwenAsr.endpoint())
+    val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.QWEN_FLASH))
+    val options = JSONObject().put("enable_itn", true)
+    settings.language.takeIf(String::isNotBlank)?.let { options.put("language", it) }
+    val audio = JSONObject().put("type", "input_audio").put("input_audio", JSONObject()
+        .put("data", "data:audio/wav;base64," + Base64.getEncoder().encodeToString(wav)))
+    val body = JSONObject().put("model", resolved.modelId).put("stream", false)
+        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(audio))))
+        .put("asr_options", options)
+    return SpeechHttp.jsonRequest(
+        "$base/compatible-mode/v1/chat/completions", key, body,
+    ).build()
+}
+
 private suspend fun recognizeQwenShortAudio(
     settings: SpeechSettings,
     credentials: SpeechCredentials,
     wav: ByteArray,
 ): String {
-    val base = speechBaseUrl(settings.qwenAsr.endpoint())
-    val options = JSONObject().put("enable_itn", true)
-    settings.language.takeIf(String::isNotBlank)?.let { options.put("language", it) }
-    val audio = JSONObject().put("type", "input_audio").put("input_audio", JSONObject()
-        .put("data", "data:audio/wav;base64," + Base64.getEncoder().encodeToString(wav)))
-    val body = JSONObject().put("model", "qwen3-asr-flash").put("stream", false)
-        .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(audio))))
-        .put("asr_options", options)
-    val response = SpeechHttp.json(SpeechHttp.jsonRequest(
-        "$base/compatible-mode/v1/chat/completions", credentials.qwenAsr, body,
-    ).build())
+    val response = SpeechHttp.json(qwenShortAudioRequest(settings, credentials.qwenAsr, wav))
     return response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
+}
+
+internal fun qwenFileSubmitRequest(
+    settings: SpeechSettings,
+    key: String,
+    audioUrl: String,
+): Request {
+    val base = speechBaseUrl(settings.qwenAsr.endpoint())
+    val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.QWEN_FILE))
+    val parameters = JSONObject().put("channel_id", JSONArray().put(0)).put("enable_itn", true)
+    settings.language.takeIf(String::isNotBlank)?.let { parameters.put("language", it) }
+    val body = JSONObject().put("model", resolved.modelId)
+        .put("input", JSONObject().put("file_url", audioUrl)).put("parameters", parameters)
+    return SpeechHttp.jsonRequest(
+        "$base/api/v1/services/audio/asr/transcription", key, body,
+    ).header("X-DashScope-Async", "enable").build()
 }
 
 private suspend fun recognizeQwenFile(
@@ -80,13 +110,7 @@ private suspend fun recognizeQwenFile(
     val base = speechBaseUrl(settings.qwenAsr.endpoint())
     onProgress(AppStrings.get(R.string.voice_i18n_progress_uploading_audio, "正在上传录音"))
     return SpeechOssUpload(context).withAudio(settings.oss, credentials, wav) { audioUrl ->
-        val parameters = JSONObject().put("channel_id", JSONArray().put(0)).put("enable_itn", true)
-        settings.language.takeIf(String::isNotBlank)?.let { parameters.put("language", it) }
-        val body = JSONObject().put("model", "qwen3-asr-flash-filetrans")
-            .put("input", JSONObject().put("file_url", audioUrl)).put("parameters", parameters)
-        val submitted = SpeechHttp.json(SpeechHttp.jsonRequest(
-            "$base/api/v1/services/audio/asr/transcription", credentials.qwenAsr, body,
-        ).header("X-DashScope-Async", "enable").build())
+        val submitted = SpeechHttp.json(qwenFileSubmitRequest(settings, credentials.qwenAsr, audioUrl))
         val task = submitted.getJSONObject("output").getString("task_id")
         if (!Regex("[A-Za-z0-9_-]+").matches(task)) {
             throw SpeechFailure(

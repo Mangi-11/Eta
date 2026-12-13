@@ -5,12 +5,14 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.TtsProvider
+import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONObject
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
@@ -19,10 +21,11 @@ import io.github.mangi.eta.agent.voice.audio.SpeechSocket
 import io.github.mangi.eta.agent.voice.audio.doubaoHeaders
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
 
-internal fun supportsSpeechSession(provider: TtsProvider): Boolean = when (provider) {
-    TtsProvider.QWEN, TtsProvider.DOUBAO, TtsProvider.DEEPSEEK -> true
-    TtsProvider.NONE, TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO -> false
-}
+internal fun supportsSpeechSession(provider: TtsProvider): Boolean =
+    supportsSpeechSession(SpeechSettings(tts = provider))
+
+internal fun supportsSpeechSession(settings: SpeechSettings): Boolean =
+    SpeechModelCatalog.resolveTts(settings).capabilities.supportsSessionStream
 
 /**
  * 整篇朗读在一个流式合成会话里完成：文本按句送入同一会话，服务端连续生成音频。
@@ -43,12 +46,29 @@ internal suspend fun streamSpeech(
             SpeechErrorCode.CONFIGURATION,
             AppStrings.get(R.string.voice_i18n_tts_provider_not_selected, "请先选择语音播报服务"),
         )
-        TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO ->
+        TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE ->
             throw SpeechFailure(
                 SpeechErrorCode.CONFIGURATION,
                 AppStrings.get(R.string.voice_i18n_tts_uses_segmented_streaming, "当前语音服务使用逐段流式合成"),
             )
     }
+}
+
+internal fun qwenTtsStreamRequest(settings: SpeechSettings, key: String): Request {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.QWEN))
+    val streamModel = resolved.streamModelId?.takeIf { it.isNotBlank() }
+        ?: throw SpeechFailure(
+            SpeechErrorCode.CONFIGURATION,
+            AppStrings.get(R.string.voice_i18n_tts_uses_segmented_streaming, "当前语音服务使用逐段流式合成"),
+        )
+    val httpUrl = speechBaseUrl(settings.qwenTts.endpoint()).toHttpUrl().newBuilder()
+        .addPathSegments("api-ws/v1/realtime")
+        .addQueryParameter("model", streamModel)
+        .build()
+    return Request.Builder()
+        .url(httpUrl.toString().replaceFirst("https://", "wss://"))
+        .header("Authorization", "Bearer ${key.trim()}")
+        .build()
 }
 
 private suspend fun streamQwen(
@@ -57,9 +77,7 @@ private suspend fun streamQwen(
     chunks: List<String>,
     onAudio: (ByteArray) -> Unit,
 ) = coroutineScope {
-    val request = Request.Builder().url(speechBaseUrl(settings.qwenTts.endpoint())
-        .replaceFirst("https://", "wss://") + "/api-ws/v1/realtime?model=qwen3-tts-flash-realtime")
-        .header("Authorization", "Bearer ${credentials.qwenTts.trim()}").build()
+    val request = qwenTtsStreamRequest(settings, credentials.qwenTts)
     SpeechSocket(request).use { socket ->
         socket.awaitReady()
         fun event(type: String) = JSONObject().put("type", type).put("event_id", UUID.randomUUID().toString())
@@ -104,24 +122,38 @@ private suspend fun streamQwen(
     }
 }
 
+internal fun doubaoTtsStreamRequest(settings: SpeechSettings, key: String): Request {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
+    return Request.Builder()
+        .url(speechBaseUrl(settings.doubaoTts.baseUrl).replaceFirst("https://", "wss://") + "/api/v3/tts/bidirection")
+        .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
+        .build()
+}
+
+internal fun doubaoTtsStreamParams(settings: SpeechSettings, text: String? = null): JSONObject {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
+    return JSONObject()
+        .put("speaker", settings.doubaoVoice.trim())
+        .put("audio_params", JSONObject().put("format", "pcm").put("sample_rate", SAMPLE_RATE))
+        .apply {
+            resolved.subModelId?.let { put("model", it) }
+            text?.let { put("text", it) }
+        }
+}
+
 private suspend fun streamDoubao(
     settings: SpeechSettings,
     credentials: SpeechCredentials,
     chunks: List<String>,
     onAudio: (ByteArray) -> Unit,
 ) = coroutineScope {
-    val request = Request.Builder().url(speechBaseUrl(settings.doubaoTts.baseUrl)
-        .replaceFirst("https://", "wss://") + "/api/v3/tts/bidirection")
-        .doubaoHeaders(settings.doubaoTts, credentials.doubaoTts, "seed-tts-2.0").build()
+    val request = doubaoTtsStreamRequest(settings, credentials.doubaoTts)
     SpeechSocket(request).use { socket ->
         socket.awaitReady()
         val sessionId = UUID.randomUUID().toString()
         val user = JSONObject().put("uid", UUID.randomUUID().toString())
-        fun params(text: String? = null) = JSONObject().put("speaker", settings.doubaoVoice)
-            .put("audio_params", JSONObject().put("format", "pcm").put("sample_rate", SAMPLE_RATE))
-            .apply { text?.let { put("text", it) } }
         fun payload(event: Int, text: String? = null) = JSONObject().put("user", user).put("event", event)
-            .put("namespace", "BidirectionalTTS").put("req_params", params(text)).toString()
+            .put("namespace", "BidirectionalTTS").put("req_params", doubaoTtsStreamParams(settings, text)).toString()
         val sessionStarted = CompletableDeferred<Unit>()
         // 读取必须与发送并行：音频到达很快，消息通道写满会被当作背压失败断开。
         val sender = launch {

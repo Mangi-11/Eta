@@ -1243,11 +1243,11 @@
   <string name="speech_auto_speak">Speak answers automatically</string>
   <string name="speech_auto_speak_summary">Only speaks final answers to voice questions while the assistant overlay is visible</string>
   <string name="speech_overview_note">Tap mic to dictate, or hold to speak and release to send.</string>
-  <string name="speech_service_and_model">Service &amp; model</string>
+  <string name="speech_service_and_model">Recognition service</string>
   <string name="speech_asr_qwen_realtime">Qwen · Realtime</string>
   <string name="speech_asr_qwen_flash">Qwen · Short audio</string>
   <string name="speech_asr_qwen_file">Qwen · File transcription</string>
-  <string name="speech_asr_doubao">Doubao · Streaming 2.0</string>
+  <string name="speech_asr_doubao">Doubao · Streaming</string>
   <string name="speech_tts_none">Off</string>
   <string name="speech_tts_qwen">Qwen</string>
   <string name="speech_tts_doubao">Doubao</string>

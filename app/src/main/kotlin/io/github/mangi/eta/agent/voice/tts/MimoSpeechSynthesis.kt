@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice.tts
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.DEFAULT_MIMO_TTS_MODEL_ID
 import io.github.mangi.eta.data.model.MimoTtsConfig
 import java.util.Base64
 import okhttp3.Request
@@ -37,7 +38,8 @@ internal fun mimoTtsRequest(config: MimoTtsConfig, key: String, text: String): R
     return SpeechHttp.jsonRequest(
         speechBaseUrl(config.baseUrl) + "/chat/completions",
         key,
-        JSONObject().put("model", "mimo-v2.5-tts").put("messages", messages).put("stream", true)
+        JSONObject().put("model", config.model.trim().ifEmpty { DEFAULT_MIMO_TTS_MODEL_ID })
+            .put("messages", messages).put("stream", true)
             .put("audio", JSONObject().put("format", "pcm16").put("voice", config.voice.trim())),
     ).header("Accept", "text/event-stream").build()
 }

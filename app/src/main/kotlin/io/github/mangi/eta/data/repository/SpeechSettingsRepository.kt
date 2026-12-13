@@ -9,6 +9,7 @@ import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.DeepSeekAsrConfig
 import io.github.mangi.eta.data.model.DeepSeekTtsConfig
+import io.github.mangi.eta.data.model.SpeechCredentialField
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.TtsProvider
@@ -61,20 +62,13 @@ internal object SpeechSettingsRepository {
                 settings.deepseekTts
             },
         )
-        val resolvedCredentials = SpeechCredentials(
-            qwenAsr = credentials.qwenAsr,
-            qwenTts = credentials.qwenTts,
-            doubaoAsr = credentials.doubaoAsr,
-            doubaoTts = credentials.doubaoTts,
-            ossAccessKeyId = credentials.ossAccessKeyId,
-            ossAccessKeySecret = credentials.ossAccessKeySecret,
-            geminiTts = credentials.geminiTts,
-            minimaxTts = credentials.minimaxTts,
-            mimoAsr = credentials.mimoAsr,
-            mimoTts = credentials.mimoTts,
-            deepseekAsr = if (needAsrKey) provider.first else credentials.deepseekAsr,
-            deepseekTts = if (needTtsKey) provider.first else credentials.deepseekTts,
-        )
+        var resolvedCredentials = credentials
+        if (needAsrKey) {
+            resolvedCredentials = resolvedCredentials.withValue(SpeechCredentialField.DEEPSEEK_ASR, provider.first)
+        }
+        if (needTtsKey) {
+            resolvedCredentials = resolvedCredentials.withValue(SpeechCredentialField.DEEPSEEK_TTS, provider.first)
+        }
         return resolvedSettings to resolvedCredentials
     }
 

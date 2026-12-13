@@ -154,4 +154,96 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax 驗證失敗，請檢查 API Key</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax 無法處理目前文字或音色，請檢查設定</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax 語音合成失敗（%1$d）</string>
+
+    <!-- OpenAI 相容 ASR / TTS 與帳號音色 -->
+    <string name="voice_i18n_field_tts_model">語音模型</string>
+    <string name="voice_i18n_field_asr_model">辨識模型</string>
+    <string name="voice_i18n_field_doubao_resource_id">資源 ID</string>
+    <string name="voice_i18n_field_openai_asr_api_key">OpenAI 相容辨識 API Key</string>
+    <string name="voice_i18n_field_openai_tts_api_key">OpenAI 相容播報 API Key</string>
+    <string name="voice_i18n_config_openai_speed_range">語速須在 0.25～4 倍之間</string>
+    <string name="voice_i18n_openai_asr_size_limit">錄音超過語音辨識介面 25 MiB 限制</string>
+    <string name="voice_i18n_openai_asr_failed">語音辨識失敗，請檢查模型權限與設定</string>
+    <string name="voice_i18n_openai_asr_invalid_result">語音辨識服務未傳回有效文字</string>
+    <string name="voice_i18n_openai_tts_failed">語音合成服務傳回了錯誤回應，請檢查模型與音色設定</string>
+    <string name="voice_i18n_account_voices_unsupported">目前語音服務不支援線上取得帳號音色</string>
+
+    <!-- 語音模型目錄、OpenAI 相容、豆包 3.0 音色與帳號音色 -->
+    <string name="speech_asr_openai">OpenAI 相容 · 音訊轉寫</string>
+    <string name="speech_tts_openai">OpenAI 相容</string>
+    <string name="speech_asr_model">辨識模型</string>
+    <string name="speech_model_custom">自訂模型</string>
+    <string name="speech_model_custom_summary">手動填寫新發布或閘道支援的模型識別碼</string>
+    <string name="speech_model_id">模型 ID</string>
+    <string name="speech_qwen_stream_model_hint">即時模型 ID（選填，留空跳過 WebSocket 工作階段）</string>
+    <string name="speech_doubao_tts_sub_model_hint">子模型參數 req_params.model（選填）</string>
+    <string name="speech_doubao_asr_model_name_hint">模型名稱 request.model_name（選填，預設 bigmodel）</string>
+    <string name="speech_doubao_connection_advanced_note">火山引擎中國站維持預設網址即可；僅舊版 App ID＋Access Token 憑證需要開啟舊版驗證。</string>
+    <string name="speech_asr_note_openai">錄音結束後上傳 WAV 至 /audio/transcriptions 轉寫，不提供即時預覽或停頓自動傳送。</string>
+    <string name="speech_openai_asr_connection_note">填寫 API Key 與包含 /v1 的基礎網址（不附加 /audio/transcriptions），相容 OpenAI、Groq、SiliconFlow 與中轉閘道。</string>
+    <string name="speech_openai_tts_connection_note">填寫 API Key 與包含 /v1 的基礎網址（不附加 /audio/speech），服務端須支援 24 kHz PCM16 或 WAV 輸出。</string>
+    <string name="speech_openai_voice_note">預設為 OpenAI 標準音色；串接第三方或自建服務時請選擇「自訂音色」並填寫對應音色 ID。</string>
+    <string name="speech_qwen_voice_note_dynamic">目前模型：%1$s。音色須支援所選模型。</string>
+    <string name="speech_doubao_voice_note_dynamic">目前資源：%1$s。音色須與所選豆包模型版本相符。</string>
+    <string name="speech_doubao_icl_voice_note">目前資源：%1$s。請填寫火山引擎主控台中的聲音複刻音色 ID。</string>
+
+    <string name="speech_model_qwen_asr_realtime">Qwen3 ASR Flash Realtime</string>
+    <string name="speech_model_qwen_asr_flash">Qwen3 ASR Flash</string>
+    <string name="speech_model_qwen_asr_file">Qwen3 ASR Flash Filetrans</string>
+    <string name="speech_model_doubao_asr_duration">串流辨識 2.0 · 按時長計費</string>
+    <string name="speech_model_doubao_asr_concurrent">串流辨識 2.0 · 按並行計費</string>
+    <string name="speech_model_mimo_asr_v25">MiMo V2.5 ASR</string>
+    <string name="speech_model_openai_asr_gpt_transcribe">GPT Transcribe</string>
+    <string name="speech_model_openai_asr_gpt4o_mini">GPT-4o Mini Transcribe</string>
+    <string name="speech_model_openai_asr_whisper1">Whisper 1</string>
+
+    <string name="speech_model_qwen_tts_flash">Qwen3 TTS Flash</string>
+    <string name="speech_model_qwen_tts_instruct_flash">Qwen3 TTS Instruct Flash</string>
+    <string name="speech_model_doubao_tts_2">豆包語音合成 2.0</string>
+    <string name="speech_model_doubao_tts_3">豆包語音合成 3.0</string>
+    <string name="speech_model_doubao_tts_icl_2">豆包聲音複刻 2.0</string>
+    <string name="speech_minimax_26_turbo">Speech 2.6 Turbo · 回應更快</string>
+    <string name="speech_minimax_26_hd">Speech 2.6 HD · 品質優先</string>
+    <string name="speech_model_mimo_tts_v25">MiMo V2.5 TTS</string>
+    <string name="speech_model_openai_tts_gpt4o_mini">GPT-4o Mini TTS</string>
+    <string name="speech_model_openai_tts_1">TTS-1</string>
+    <string name="speech_model_openai_tts_1_hd">TTS-1 HD</string>
+
+    <string name="speech_model_summary_realtime">WebSocket 即時串流</string>
+    <string name="speech_model_summary_short_audio">HTTP 短音訊同步</string>
+    <string name="speech_model_summary_file_async">OSS 非同步檔案轉寫</string>
+    <string name="speech_model_summary_doubao_duration">volc.seedasr.sauc.duration · 按時長計費</string>
+    <string name="speech_model_summary_doubao_concurrent">volc.seedasr.sauc.concurrent · 按並行計費</string>
+    <string name="speech_model_summary_recommended">推薦 · 辨識準確率更高</string>
+    <string name="speech_model_summary_faster">更低延遲</string>
+    <string name="speech_model_summary_compatible">第三方閘道相容性最佳</string>
+    <string name="speech_model_summary_realtime_and_http">優先即時串流，失敗回落 HTTP</string>
+    <string name="speech_model_summary_instruct">支援自然語言風格控制</string>
+    <string name="speech_model_summary_quality">更高音質</string>
+    <string name="speech_model_summary_doubao_2">seed-tts-2.0 · 適配 2.0 音色</string>
+    <string name="speech_model_summary_doubao_3">seed-tts-3.0 · 適配 3.0 多語種音色</string>
+    <string name="speech_model_summary_doubao_icl">seed-icl-2.0 · 使用帳號複刻音色 ID</string>
+
+    <string name="speech_voice_multilingual_female">多語種女聲</string>
+    <string name="speech_voice_multilingual_male">多語種男聲</string>
+    <string name="speech_voice_doubao_v3_vv">Vivi 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaohe">小荷 3.0</string>
+    <string name="speech_voice_doubao_v3_tuanzi">團子 3.0</string>
+    <string name="speech_voice_doubao_v3_dacey">Dacey 3.0</string>
+    <string name="speech_voice_doubao_v3_alex">Alex 3.0</string>
+
+    <string name="speech_account_voices_action">從帳號取得音色</string>
+    <string name="speech_account_voices_summary">取得目前 API Key 下的複刻、設計與系統音色</string>
+    <string name="speech_account_voices_title">帳號可用音色</string>
+    <string name="speech_account_voices_search_hint">搜尋音色名稱或 ID</string>
+    <string name="speech_account_voices_refresh">重新整理</string>
+    <string name="speech_account_voices_retry">重試</string>
+    <string name="speech_account_voices_empty">目前帳號未傳回可用音色</string>
+    <string name="speech_account_voices_no_match">沒有相符的音色</string>
+    <string name="speech_account_voice_selected">已選</string>
+    <string name="speech_account_voice_cat_all">全部</string>
+    <string name="speech_account_voice_cat_cloned">聲音複刻</string>
+    <string name="speech_account_voice_cat_designed">音色設計</string>
+    <string name="speech_account_voice_cat_system">系統音色</string>
+    <string name="speech_account_voice_cat_other">其他</string>
 </resources>

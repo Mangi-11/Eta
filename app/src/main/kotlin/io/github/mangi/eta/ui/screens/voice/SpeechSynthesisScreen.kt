@@ -40,6 +40,7 @@ internal fun SpeechSynthesisScreen(onBack: () -> Unit) {
         title = stringResource(R.string.speech_synthesis_title),
         onBack = onBack,
         modifier = Modifier.imePadding(),
+        overlay = { SpeechAccountVoiceSheet(store) },
     ) {
         if (!store.loaded) {
             item(key = "loading") { SpeechLoadingState(store.message) }
@@ -56,6 +57,9 @@ internal fun SpeechSynthesisScreen(onBack: () -> Unit) {
                         TtsProvider.entries.getOrNull(index)?.let { store.edit(settings.copy(tts = it)) }
                     },
                 )
+                if (settings.tts != TtsProvider.NONE) {
+                    SpeechTtsModelRow(store)
+                }
             }
         }
         if (settings.tts != TtsProvider.NONE) {

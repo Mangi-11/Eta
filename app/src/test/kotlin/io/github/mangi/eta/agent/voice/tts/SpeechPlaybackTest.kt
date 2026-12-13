@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Looper
+import io.github.mangi.eta.data.model.QwenSpeechConfig
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.TtsProvider
@@ -174,7 +175,13 @@ class SpeechPlaybackTest {
         provider: TtsProvider = TtsProvider.QWEN,
     ) {
         controller.speak("stream", text, SpeechSettings(tts = provider),
-            SpeechCredentials(qwenTts = "test-key", geminiTts = "test-key", minimaxTts = "test-key", mimoTts = "test-key"))
+            SpeechCredentials(
+                qwenTts = "test-key",
+                geminiTts = "test-key",
+                minimaxTts = "test-key",
+                mimoTts = "test-key",
+                openaiTts = "test-key",
+            ))
         val deadline = System.nanoTime() + 3_000_000_000
         while (!output.closed && System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -237,7 +244,7 @@ class SpeechPlaybackTest {
     }
 
     @Test fun httpProvidersUseOrderedSegmentsWithoutAttemptingWebSocketSessions() {
-        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO)) {
+        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE)) {
             val output = FakeOutput()
             val segments = java.util.concurrent.CopyOnWriteArrayList<String>()
             val controller = SpeechPlaybackController(context, scope,
@@ -256,6 +263,40 @@ class SpeechPlaybackTest {
                 assertTrue(output.finished)
                 assertNull(controller.state.value.error)
             } finally { controller.stop() }
+        }
+    }
+
+    @Test fun customQwenNonRealtimeModelUsesSegmentedHttpWithoutWebSocketSession() {
+        val output = FakeOutput()
+        val segments = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val controller = SpeechPlaybackController(
+            context,
+            scope,
+            streamSynthesize = { _, _, _, _ -> fail("Custom non-realtime Qwen model must not start a WebSocket session") },
+            synthesize = { settings, _, text, audio ->
+                assertEquals("qwen4-tts-flash", settings.qwenTts.model)
+                segments += text
+                audio(byteArrayOf(1, 2))
+            },
+            createOutput = { output },
+        )
+        try {
+            controller.speak(
+                "custom-qwen",
+                "你好世界。",
+                SpeechSettings(tts = TtsProvider.QWEN, qwenTts = QwenSpeechConfig(model = "qwen4-tts-flash")),
+                SpeechCredentials(qwenTts = "test-key"),
+            )
+            val deadline = System.nanoTime() + 3_000_000_000
+            while (!output.closed && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(1)
+            }
+            assertEquals(listOf("你好世界。"), segments)
+            assertTrue(output.finished)
+            assertNull(controller.state.value.error)
+        } finally {
+            controller.stop()
         }
     }
 
@@ -325,7 +366,7 @@ class SpeechPlaybackTest {
     }
 
     @Test fun httpProviderFailureIsNotRetriedOrSentToAnotherProvider() {
-        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO)) {
+        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE)) {
             val output = FakeOutput()
             var attempts = 0
             val controller = SpeechPlaybackController(context, scope,
