@@ -86,7 +86,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "present_to_user",
-                    description = "将后台虚拟屏中已经准备就绪的应用画面无缝放大并移交到物理主屏前台，供用户直接查看、完成验证或确认付款。当任务在虚拟屏内已完成前置操作、到达收银台/二维码/结果页，或遇到安全窗口需要用户本人操作时调用。",
+                    description = "将后台虚拟屏中已经准备就绪的应用画面无缝放大并移交到物理主屏前台，供用户直接查看、完成验证或确认付款。仅当任务到达收银台/二维码/需用户接管的页面或用户希望直接查看该应用页面时调用；纯后台查询与操作任务无需调用。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(

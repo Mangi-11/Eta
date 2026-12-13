@@ -106,14 +106,14 @@ class CanvasRoutingPolicyTest {
     }
 
     @Test
-    fun trustedInteractiveFlagsUsePlatformFocusBitsAndTheirPrerequisites() {
+    fun trustedInteractiveFlagsUsePlatformFocusBitsAndDestroyContentOnRemoval() {
         val flags = CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS
         assertTrue((flags and CanvasRoutingPolicy.FLAG_TRUSTED) != 0)
         assertTrue((flags and (1 shl 16)) != 0)
         assertTrue((flags and (1 shl 14)) != 0)
         assertFalse((flags and (1 shl 15)) != 0)
         assertFalse((flags and CanvasRoutingPolicy.FLAG_ROTATES_WITH_CONTENT) != 0)
-        assertFalse((flags and CanvasRoutingPolicy.FLAG_DESTROY_CONTENT_ON_REMOVAL) != 0)
+        assertTrue((flags and CanvasRoutingPolicy.FLAG_DESTROY_CONTENT_ON_REMOVAL) != 0)
     }
 
     @Test

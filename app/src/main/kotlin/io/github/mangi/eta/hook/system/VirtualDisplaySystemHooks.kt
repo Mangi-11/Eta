@@ -209,6 +209,33 @@ internal object VirtualDisplaySystemHooks {
 
     private fun installTaskMoveHooks(hooks: HookRegistrar, classLoader: ClassLoader) {
         val atmsClass = HookSupport.findClassOrNull(classLoader, ATMS_CLASS) ?: return
+
+        HookSupport.findMethod(
+            atmsClass,
+            "getAllRootTaskInfosOnDisplay",
+            Int::class.javaPrimitiveType!!,
+        )?.let { listMethod ->
+            hooks.intercept(
+                id = "system.virtual-display-list-tasks",
+                executable = listMethod,
+                description = "ActivityTaskManagerService.getAllRootTaskInfosOnDisplay",
+            ) { chain ->
+                val displayId = chain.args.getOrNull(0) as? Int ?: Display.INVALID_DISPLAY
+                if (displayId !in activeEtaDisplayIds ||
+                    !Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) ||
+                    !isEtaCaller(chain.thisObject)
+                ) {
+                    return@intercept chain.proceed()
+                }
+                val token = Binder.clearCallingIdentity()
+                try {
+                    chain.proceed()
+                } finally {
+                    Binder.restoreCallingIdentity(token)
+                }
+            }
+        }
+
         val moveMethod = HookSupport.findMethod(
             atmsClass,
             "moveRootTaskToDisplay",
@@ -221,14 +248,13 @@ internal object VirtualDisplaySystemHooks {
             executable = moveMethod,
             description = "ActivityTaskManagerService.moveRootTaskToDisplay",
         ) { chain ->
-            val target = chain.thisObject
-            val context = SystemServerContextResolver.resolve(target)
-            val callingUid = Binder.getCallingUid()
-            val isEtaCaller = context != null && runCatching {
-                context.packageManager.getPackagesForUid(callingUid)
-                    ?.any { it == ModuleConfig.ETA_PACKAGE } == true
-            }.getOrDefault(false)
-            if (!isEtaCaller) {
+            val targetDisplayId = chain.args.getOrNull(1) as? Int ?: Display.INVALID_DISPLAY
+            val allowedTarget = targetDisplayId == Display.DEFAULT_DISPLAY || targetDisplayId in activeEtaDisplayIds
+            if (activeEtaDisplayIds.isEmpty() ||
+                !allowedTarget ||
+                !Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED) ||
+                !isEtaCaller(chain.thisObject)
+            ) {
                 return@intercept chain.proceed()
             }
             val token = Binder.clearCallingIdentity()
@@ -238,5 +264,14 @@ internal object VirtualDisplaySystemHooks {
                 Binder.restoreCallingIdentity(token)
             }
         }
+    }
+
+    private fun isEtaCaller(target: Any?): Boolean {
+        val context = SystemServerContextResolver.resolve(target) ?: return false
+        val callingUid = Binder.getCallingUid()
+        return runCatching {
+            context.packageManager.getPackagesForUid(callingUid)
+                ?.any { it == ModuleConfig.ETA_PACKAGE } == true
+        }.getOrDefault(false)
     }
 }

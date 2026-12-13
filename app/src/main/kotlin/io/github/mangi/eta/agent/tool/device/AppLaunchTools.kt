@@ -184,13 +184,18 @@ internal class AppLaunchTools(
             true
         }
         setActiveDisplayId(Display.DEFAULT_DISPLAY)
+        val ok = !wasVirtual || presented
         return JSONObject()
-            .put("ok", true)
+            .put("ok", ok)
             .put("tool", "present_to_user")
             .put("canvas", CanvasRoutingPolicy.CanvasTarget.MAIN_DISPLAY.wireName)
             .put("display_id", Display.DEFAULT_DISPLAY)
             .put("presented", presented)
             .apply {
+                if (!ok) {
+                    put("code", "PRESENT_FAILED")
+                    put("message", "未能将后台虚拟屏中的应用移交到物理主屏")
+                }
                 if (vdSnapshot.appName.isNotBlank()) put("app_name", vdSnapshot.appName)
                 if (vdSnapshot.packageName.isNotBlank()) put("package_name", vdSnapshot.packageName)
                 if (reason.isNotBlank()) put("reason", reason)
@@ -230,6 +235,7 @@ internal class AppLaunchTools(
                 context = context,
                 intent = intent,
                 targetLabel = uri.host ?: uri.scheme.orEmpty(),
+                packageName = resolvedPkg.orEmpty(),
                 rootAvailable = rootAvailable,
                 checkCancellation = checkCancellation,
             )
