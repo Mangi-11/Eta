@@ -83,7 +83,7 @@ internal class AgentRuntimeOverlayHost(
     internal var capsuleView: ComposeView? = null
     /** 收起态专用的零绘制隐形触控热区代理窗口（仅覆盖胶囊/挂件局部区域）。 */
     private var touchProxyView: View? = null
-    private var resultCardView: ComposeView? = null
+    internal var resultCardView: ComposeView? = null
     private var stageParams: WindowManager.LayoutParams? = null
     private var touchProxyParams: WindowManager.LayoutParams? = null
     private var resultCardParams: WindowManager.LayoutParams? = null

@@ -34,9 +34,19 @@ internal class RuntimeRunRegistry(private val capacity: Int = MAX_ACTIVE_RUNS) {
         @Volatile var preparing: Boolean = true
             private set
         @Volatile var guiStatus: GuiControlStatus? = null
+        @Volatile var hasUsedGuiOverlay: Boolean = false
+        @Volatile var finalizing: Boolean = false
+            private set
         var overlayState: AgentOverlayState = AgentOverlayState.Initial
         var hasExecutedForegroundTool: Boolean = false
         var completedContext: CompletedContext? = null
+
+        val isEnding: Boolean
+            get() = finalizing || session.isCommitting || session.isTerminal
+
+        fun markFinalizing() {
+            finalizing = true
+        }
         internal var predecessors: List<Run> = emptyList()
         private val terminal = CountDownLatch(1)
 
