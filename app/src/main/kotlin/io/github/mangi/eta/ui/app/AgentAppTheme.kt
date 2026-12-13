@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -69,10 +71,10 @@ fun AgentAppTheme(
     }
 
     MiuixTheme(controller = controller) {
+        // MiuixTheme 的 LocalColors 持有原地更新的 mutableStateOf 属性；直接读取并派生纯黑配色，
+        // 让 Compose 快照跟踪所有 53 个色值字段，避免以可变 Colors 引用做 remember key 导致切换遗漏。
         val baseColors = MiuixTheme.colorScheme
-        val themedColors = remember(baseColors, appearance.monetEnabled, appearance.pureBlackEnabled, isDark) {
-            applyPureBlackBackground(baseColors, appearance, isDark)
-        }
+        val themedColors = applyPureBlackBackground(baseColors, appearance, isDark)
         val baseDensity = LocalDensity.current
         val effectiveScale = if (applyDensityScale) {
             normalizeAppearanceDensityScale(appearance.densityScale)
@@ -124,7 +126,7 @@ fun AgentAppTheme(
                     }
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
-                        containerColor = Color.Transparent,
+                        containerColor = surfaceColor,
                         contentWindowInsets = WindowInsets(0),
                         popupHost = {
                             Box(
@@ -162,6 +164,73 @@ fun AgentAppTheme(
                 }
             }
         }
+    }
+}
+
+private val DefaultDarkHomeCanvasColor = Color(0xFF141414)
+private val DefaultDarkHomePaneColor = Color(0xFF1C1C1C)
+
+/**
+ * 首页聊天舞台的局部 Miuix 主题投影：
+ * - 设置等二级页保留 Miuix 原生配色（经典深色下为 `#000000` + `#242424` 卡片）；
+ * - 聊天主舞台在经典深色下对齐 Miuix Monet 深色 HCT tone 阶梯，采用纯中性炭灰 `#141414` 作为阅读画布、
+ *   `#1C1C1C` 作为侧边栏与轻卡片的 `surfaceVariant`，避免纯黑眩光并让 `surface` / `surfaceVariant` /
+ *   `surfaceContainer` / `surfaceContainerHigh` 四层层级自然贯通所有 Miuix 与聊天组件；
+ * - 浅色与 Monet 模式直接沿用外层 Miuix 配色，仅校准 `surfaceVariant` 确保侧栏与主舞台边界清晰。
+ */
+@Composable
+internal fun HomeChatTheme(content: @Composable () -> Unit) {
+    val homeColors = resolveHomeChatColors(
+        baseColors = MiuixTheme.colorScheme,
+        appearance = LocalAppearanceSettings.current,
+        isDark = LocalResolvedDarkMode.current,
+    )
+    MiuixTheme(colors = homeColors) {
+        CompositionLocalProvider(
+            LocalContentColor provides homeColors.onBackground,
+            content = content,
+        )
+    }
+}
+
+internal fun resolveHomeChatColors(
+    baseColors: Colors,
+    appearance: AppearanceSettings,
+    isDark: Boolean,
+): Colors {
+    if (!isDark) {
+        return baseColors.copy(
+            surfaceVariant = lerp(baseColors.surface, baseColors.surfaceContainer, 0.55f),
+        )
+    }
+    val pureBlack = appearance.monetEnabled && appearance.pureBlackEnabled
+    val isClassicDark = !appearance.monetEnabled && baseColors.surface.luminance() <= 0.004f
+    val canvas = when {
+        pureBlack -> Color.Black
+        isClassicDark -> DefaultDarkHomeCanvasColor
+        else -> baseColors.surface
+    }
+    val paneSurface = when {
+        pureBlack -> lerp(Color.Black, baseColors.surfaceContainer, 0.75f)
+        isClassicDark -> DefaultDarkHomePaneColor
+        else -> lerp(canvas, baseColors.surfaceContainer, 0.50f)
+    }
+    return if (isClassicDark) {
+        val ink = baseColors.onSurface.copy(alpha = 1f)
+        baseColors.copy(
+            background = canvas,
+            surface = canvas,
+            surfaceVariant = paneSurface,
+            // 对齐 Miuix Monet 深色阶梯（65% / 45%+），保证过程摘要、时间与细小操作图标在炭灰底上清晰易读。
+            onSurfaceVariantSummary = ink.copy(alpha = 0.65f),
+            onSurfaceVariantActions = ink.copy(alpha = 0.48f),
+        )
+    } else {
+        baseColors.copy(
+            background = if (pureBlack) Color.Black else baseColors.background,
+            surface = canvas,
+            surfaceVariant = paneSurface,
+        )
     }
 }
 

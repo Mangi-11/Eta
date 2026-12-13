@@ -793,7 +793,7 @@ private fun ContextCompactionMarker(
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(percent = 50))
-                .background(MiuixTheme.colorScheme.surface)
+                .background(MiuixTheme.colorScheme.surfaceVariant)
                 .border(
                     0.5.dp,
                     MiuixTheme.colorScheme.outline.copy(alpha = 0.5f),
@@ -1100,7 +1100,7 @@ private fun AnswerActionButtonSlot(
     val resolvedTint = when {
         !enabled -> MiuixTheme.colorScheme.disabledOnSurface
         tint != null -> tint
-        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+        else -> MiuixTheme.colorScheme.onSurfaceVariantActions
     }
     Box(
         modifier = Modifier
@@ -1197,7 +1197,7 @@ internal fun ThinkingRow(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
             .squircleSurface(
-                color = MiuixTheme.colorScheme.surface,
+                color = MiuixTheme.colorScheme.surfaceVariant,
                 cornerRadius = ChatCardCorner,
             )
             .squircleBorder(
@@ -1259,8 +1259,7 @@ internal fun ThinkingRow(
                 color = if (message.isStreaming) {
                     MiuixTheme.colorScheme.onSurface
                 } else {
-                    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-                    MiuixTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.56f else 0.52f)
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary
                 },
                 modifier = Modifier.weight(1f, fill = !compact),
             )
@@ -1381,7 +1380,7 @@ private fun RunTraceRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
-            .squircleSurface(color = MiuixTheme.colorScheme.surface, cornerRadius = ChatCardCorner)
+            .squircleSurface(color = MiuixTheme.colorScheme.surfaceVariant, cornerRadius = ChatCardCorner)
             .squircleBorder(
                 width = 0.5.dp,
                 color = MiuixTheme.colorScheme.outline.copy(alpha = ChatCardOutlineAlpha),
@@ -1433,7 +1432,7 @@ private fun ToolSummaryInline(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surface)
+                    .background(MiuixTheme.colorScheme.surfaceVariant)
                     .border(
                         0.5.dp,
                         MiuixTheme.colorScheme.outline.copy(alpha = 0.5f),
@@ -1479,7 +1478,7 @@ private fun SuggestionChipsRow(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MiuixTheme.colorScheme.surface)
+                    .background(MiuixTheme.colorScheme.surfaceVariant)
                     .border(
                         0.5.dp,
                         MiuixTheme.colorScheme.outline.copy(alpha = 0.55f),

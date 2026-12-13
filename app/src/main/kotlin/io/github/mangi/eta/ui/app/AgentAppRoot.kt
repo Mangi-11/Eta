@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastRoundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1105,11 +1106,14 @@ fun AgentAppRoot(
             val activeSwipeDismiss = LocalAppearanceSettings.current.swipeDismissEnabled
                 .let { enabled -> swipeBackDirection.takeIf { enabled } }
             val systemCornerRadius = rememberNavSystemCornerRadius()
-            val rootNavTransition = if (suppressNavTransition) InstantNavTransition else NavTransitions.MiuixDefault
+            val rootNavTransition = if (suppressNavTransition) InstantNavTransition else RootOpaqueSlideTransition
             val rootNavEffects = if (suppressNavTransition) {
                 NavDisplayEffects.None
             } else {
-                NavDisplayEffects(cornerClipRadius = systemCornerRadius)
+                NavDisplayEffects(
+                    cornerClipRadius = systemCornerRadius,
+                    backdropColor = MiuixTheme.colorScheme.surface,
+                )
             }
             val settingsEntrySwipeDismiss = if (isSettingsDualPane && settingsDetailStack.size > 1) {
                 NavSwipeDirection.None
@@ -1172,43 +1176,45 @@ fun AgentAppRoot(
                         }
                     }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
-                        RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
-                            val activeProject = agentState.currentConversationProject
-                            val isBlankProjectDraft = activeProject != null &&
-                                agentState.homeState.messages.isEmpty() &&
-                                !agentState.homeState.hasEarlierMessages
-                            // 平板常驻侧栏与聊天舞台并排同时可交互，不能复用窄屏模态抽屉状态抑制聊天区输入法避让。
-                            AgentHomeScreen(
-                                state = agentState.homeState,
-                                modelPickerState = agentState.modelPickerState,
-                                isBranching = agentState.isBranchingCurrentConversation,
-                                conversationKey = agentState.conversationPaneState.selectedConversationId,
-                                topInset = shellPadding.calculateTopPadding(),
-                                onAction = handleChatAction,
-                                isLoadingConversation = agentState.isLoadingConversation,
-                                conversationLoadFailed = agentState.conversationLoadFailed,
-                                historyLoadState = agentState.historyLoadState,
-                                isDrawerOpen = !isHomeDockedMode && conversationPaneOpen,
-                                emptyContent = activeProject?.let { project ->
-                                    { emptyModifier ->
-                                        ProjectEmptyChatState(
-                                            project = project,
-                                            onEditProject = {
-                                                projectEditorRequest = ProjectEditorRequest(
-                                                    editingProject = project,
-                                                    openAfterCreate = false,
-                                                )
-                                            },
-                                            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
-                                            onOpenTerminal = { openTerminal(project) },
-                                            modifier = emptyModifier,
-                                        )
-                                    }
-                                },
-                                inputPlaceholderOverride = if (isBlankProjectDraft) {
-                                    stringResource(R.string.project_hub_input_placeholder, activeProject.name)
-                                } else null,
-                            )
+                        HomeChatTheme {
+                            RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
+                                val activeProject = agentState.currentConversationProject
+                                val isBlankProjectDraft = activeProject != null &&
+                                    agentState.homeState.messages.isEmpty() &&
+                                    !agentState.homeState.hasEarlierMessages
+                                // 平板常驻侧栏与聊天舞台并排同时可交互，不能复用窄屏模态抽屉状态抑制聊天区输入法避让。
+                                AgentHomeScreen(
+                                    state = agentState.homeState,
+                                    modelPickerState = agentState.modelPickerState,
+                                    isBranching = agentState.isBranchingCurrentConversation,
+                                    conversationKey = agentState.conversationPaneState.selectedConversationId,
+                                    topInset = shellPadding.calculateTopPadding(),
+                                    onAction = handleChatAction,
+                                    isLoadingConversation = agentState.isLoadingConversation,
+                                    conversationLoadFailed = agentState.conversationLoadFailed,
+                                    historyLoadState = agentState.historyLoadState,
+                                    isDrawerOpen = !isHomeDockedMode && conversationPaneOpen,
+                                    emptyContent = activeProject?.let { project ->
+                                        { emptyModifier ->
+                                            ProjectEmptyChatState(
+                                                project = project,
+                                                onEditProject = {
+                                                    projectEditorRequest = ProjectEditorRequest(
+                                                        editingProject = project,
+                                                        openAfterCreate = false,
+                                                    )
+                                                },
+                                                onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
+                                                onOpenTerminal = { openTerminal(project) },
+                                                modifier = emptyModifier,
+                                            )
+                                        }
+                                    },
+                                    inputPlaceholderOverride = if (isBlankProjectDraft) {
+                                        stringResource(R.string.project_hub_input_placeholder, activeProject.name)
+                                    } else null,
+                                )
+                            }
                         }
                     }
                     entry<AppRoute.Browser> { route ->
@@ -1799,6 +1805,19 @@ private data class MessageMutationTarget(
     val messageId: String,
     val laterTurnCount: Int,
 )
+
+// 保持根路由被覆盖页 alpha 恒为 1f（由 NavDisplayEffects.dimAmount 统一叠加黑幕压暗）：
+// 若对含 LayerBackdrop + AGSL 渐进模糊的首页施加 0.9~1.0 alpha，转场结束拆除离屏层会导致深色侧栏颜色/亮度轻微闪跳。
+private val RootOpaqueSlideTransition: NavTransition = navGraphicsTransition(opaqueDepth = 1f) { scope ->
+    val width = scope.layoutSize.width.toFloat()
+    val d = scope.relativeDepth
+    val rtl = scope.layoutDirection == LayoutDirection.Rtl
+    if (d <= 0f) {
+        translationX = ((if (rtl) -1f else 1f) * (-d).coerceIn(0f, 1f) * width).fastRoundToInt().toFloat()
+    } else {
+        translationX = (if (rtl) 1f else -1f) * d.coerceIn(0f, 1f) * width * 0.25f
+    }
+}
 
 private val InstantNavTransition: NavTransition = navGraphicsTransition(
     opaqueDepth = 1f,

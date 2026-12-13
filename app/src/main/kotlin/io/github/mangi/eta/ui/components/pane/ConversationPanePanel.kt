@@ -40,6 +40,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,9 +127,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 @Stable
-private class PaneBarInsets {
-    var top by mutableStateOf(0.dp)
-    var bottom by mutableStateOf(0.dp)
+private class PaneBarInsets(
+    initialTop: Dp = 0.dp,
+    initialBottom: Dp = 0.dp,
+) {
+    var top by mutableStateOf(initialTop)
+    var bottom by mutableStateOf(initialBottom)
+
+    companion object {
+        // 路由切换短暂离场重建后保留最近一次测得的顶/底栏高度，避免列表内边距与底栏模糊首帧归零跳变。
+        val Saver: Saver<PaneBarInsets, Any> = listSaver(
+            save = { listOf(it.top.value, it.bottom.value) },
+            restore = { saved ->
+                PaneBarInsets(
+                    initialTop = saved.getOrElse(0) { 0f }.dp,
+                    initialBottom = saved.getOrElse(1) { 0f }.dp,
+                )
+            },
+        )
+    }
 }
 
 @Composable
@@ -189,7 +207,7 @@ internal fun ConversationPanePanel(
     }
     val containerColor = conversationPaneContainerColor()
     val paneBackdrop = rememberGlassBackdrop(containerColor)
-    val barInsets = remember { PaneBarInsets() }
+    val barInsets = rememberSaveable(saver = PaneBarInsets.Saver) { PaneBarInsets() }
     val keyboard = LocalSoftwareKeyboardController.current
     val blurFadeDistancePx = with(LocalDensity.current) { 24.dp.toPx() }.coerceAtLeast(1f)
     // 仅在列表实际滚离顶/底边时连续淡入渐进模糊，静止在边界时保持紧致间距且不被外延模糊误伤。

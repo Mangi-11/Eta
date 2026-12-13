@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -72,10 +73,11 @@ private object ConversationPaneMetrics {
     val DockedPaneMaxWidth = 320.dp
     const val DockedPaneWidthFraction = 0.28f
     val DockedDividerWidth = 1.dp
-    const val DockedDividerMaxAlpha = 0.08f
+    const val DockedDividerMaxAlpha = 0.65f
     const val DockedDampingRatio = 0.94f
     const val DockedStiffness = 380f
     const val ChatScrimAlpha = 0.16f
+    const val ChatScrimDarkAlpha = 0.34f
     const val SettleDampingRatio = 1f
     const val SettleStiffness = 146f
     const val SettleVisibilityThresholdPx = 0.5f
@@ -266,7 +268,9 @@ fun ConversationSidePaneScaffold(
             onBackCompleted = closePane,
         )
 
-        val dividerBaseColor = MiuixTheme.colorScheme.onSurface
+        val dividerBaseColor = MiuixTheme.colorScheme.dividerLine
+        val chatCanvasColor = MiuixTheme.colorScheme.surface
+        val isDark = chatCanvasColor.luminance() < 0.5f
         val contentHorizontalCutoutSides = if (isDockedRevealed) {
             WindowInsetsSides.End
         } else {
@@ -347,10 +351,15 @@ fun ConversationSidePaneScaffold(
                                     }
                                 } else {
                                     val progress = conversationPaneMotion(paneDragState.offset, paneWidthPx).progress
-                                    drawRect(Color.Black, alpha = ConversationPaneMetrics.ChatScrimAlpha * progress)
+                                    val scrimAlpha = if (isDark) {
+                                        ConversationPaneMetrics.ChatScrimDarkAlpha
+                                    } else {
+                                        ConversationPaneMetrics.ChatScrimAlpha
+                                    }
+                                    drawRect(Color.Black, alpha = scrimAlpha * progress)
                                 }
                             }
-                            .background(MiuixTheme.colorScheme.background),
+                            .background(chatCanvasColor),
                     ) {
                         Box(
                             modifier = Modifier

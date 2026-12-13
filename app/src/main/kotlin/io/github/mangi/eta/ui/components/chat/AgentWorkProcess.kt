@@ -170,9 +170,8 @@ private fun AgentWorkHeader(
         else -> workSummaryText(summary)
     }
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val mutedInk = colors.onSurface.copy(alpha = if (isDark) 0.56f else 0.52f)
-    val iconInk = colors.onSurface.copy(alpha = if (isDark) 0.50f else 0.45f)
+    val mutedInk = colors.onSurfaceVariantSummary
+    val iconInk = colors.onSurfaceVariantSummary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -402,7 +401,7 @@ private fun WorkNodeBadge(icon: VariableSymbol, tone: WorkNodeTone, isDark: Bool
             painter = iconPainter,
             contentDescription = null,
             modifier = Modifier.size(WorkDoneIconSize),
-            tint = colors.onSurface.copy(alpha = if (isDark) 0.46f else 0.40f),
+            tint = colors.onSurfaceVariantActions,
         )
     }
 }
@@ -491,7 +490,7 @@ internal fun ExpandChevron(
         modifier = modifier
             .size(13.dp)
             .graphicsLayer { rotationZ = rotation },
-        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
     )
 }
 

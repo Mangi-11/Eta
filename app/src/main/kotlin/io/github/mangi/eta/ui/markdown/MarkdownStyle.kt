@@ -77,37 +77,45 @@ internal class MarkdownStyle(
 internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
     val colors = MiuixTheme.colorScheme
     val textStyles = MiuixTheme.textStyles
-    return remember(tone, colors, textStyles) {
+    // Miuix 的 LocalColors / LocalTextStyles 持有原地更新的可变对象，引用跨浅深色切换保持不变；
+    // 必须按实际读取的 Color 与 TextStyle 值作为 remember key，否则热切换主题后正文仍沿用旧色。
+    val surface = colors.surface
+    val onSurface = colors.onSurface
+    val surfaceContainer = colors.surfaceContainer
+    val primary = colors.primary
+    val body1 = textStyles.body1
+    val body2 = textStyles.body2
+    return remember(tone, surface, onSurface, surfaceContainer, primary, body1, body2) {
         val answer = tone == MarkdownTone.Answer
-        val isDark = colors.surface.luminance() < 0.5f
+        val isDark = surface.luminance() < 0.5f
         // 统一将 onSurface 归一为纯墨色基色后再按层级分配浓度，确保细线、引用与正文视觉重量稳定。
-        val ink = colors.onSurface.copy(alpha = 1f)
+        val ink = onSurface.copy(alpha = 1f)
         val strongColor = if (answer) {
-            ink.copy(alpha = if (isDark) 0.96f else 0.95f)
+            ink.copy(alpha = if (isDark) 0.95f else 0.95f)
         } else {
-            ink.copy(alpha = if (isDark) 0.78f else 0.74f)
+            ink.copy(alpha = if (isDark) 0.80f else 0.74f)
         }
         val textColor = if (answer) {
             ink.copy(alpha = if (isDark) 0.88f else 0.86f)
         } else {
-            ink.copy(alpha = if (isDark) 0.60f else 0.56f)
+            ink.copy(alpha = if (isDark) 0.66f else 0.56f)
         }
         val quoteTextColor = if (answer) {
             ink.copy(alpha = if (isDark) 0.80f else 0.76f)
         } else {
-            ink.copy(alpha = if (isDark) 0.56f else 0.52f)
+            ink.copy(alpha = if (isDark) 0.62f else 0.52f)
         }
         val secondaryColor = if (answer) {
-            ink.copy(alpha = if (isDark) 0.56f else 0.52f)
+            ink.copy(alpha = if (isDark) 0.65f else 0.52f)
         } else {
-            ink.copy(alpha = if (isDark) 0.48f else 0.44f)
+            ink.copy(alpha = if (isDark) 0.54f else 0.44f)
         }
         val markerColor = if (answer) {
-            ink.copy(alpha = if (isDark) 0.50f else 0.44f)
+            ink.copy(alpha = if (isDark) 0.54f else 0.44f)
         } else {
-            ink.copy(alpha = if (isDark) 0.44f else 0.40f)
+            ink.copy(alpha = if (isDark) 0.48f else 0.40f)
         }
-        val body = (if (answer) textStyles.body1 else textStyles.body2).copy(
+        val body = (if (answer) body1 else body2).copy(
             fontSize = if (answer) 16.sp else 13.5.sp,
             lineHeight = if (answer) ANSWER_LINE_HEIGHT_SP.sp else THINKING_LINE_HEIGHT_SP.sp,
             letterSpacing = if (answer) 0.1.sp else 0.sp,
@@ -154,11 +162,6 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
                 ),
             )
         }
-        val codeSurface = if (isDark && colors.surfaceContainer.luminance() < 0.005f) {
-            Color(0xFF16171A)
-        } else {
-            colors.surfaceContainer
-        }
         val inlineCodeColor = if (answer) {
             ink.copy(alpha = if (isDark) 0.93f else 0.90f)
         } else {
@@ -185,16 +188,16 @@ internal fun rememberMarkdownStyle(tone: MarkdownTone): MarkdownStyle {
             quoteTextColor = quoteTextColor,
             secondaryColor = secondaryColor,
             markerColor = markerColor,
-            subtleBorderColor = ink.copy(alpha = if (isDark) 0.11f else 0.075f),
-            ruleColor = ink.copy(alpha = if (isDark) 0.09f else 0.065f),
-            quoteBackground = ink.copy(alpha = if (isDark) 0.055f else 0.034f),
-            quoteBarColor = ink.copy(alpha = if (isDark) 0.24f else 0.18f),
-            codeBackground = codeSurface,
-            codeHeaderBackground = ink.copy(alpha = if (isDark) 0.04f else 0.025f),
-            tableHeaderBackground = ink.copy(alpha = if (isDark) 0.065f else 0.038f),
+            subtleBorderColor = ink.copy(alpha = if (isDark) 0.13f else 0.075f),
+            ruleColor = ink.copy(alpha = if (isDark) 0.11f else 0.065f),
+            quoteBackground = ink.copy(alpha = if (isDark) 0.065f else 0.034f),
+            quoteBarColor = ink.copy(alpha = if (isDark) 0.28f else 0.18f),
+            codeBackground = surfaceContainer,
+            codeHeaderBackground = ink.copy(alpha = if (isDark) 0.045f else 0.025f),
+            tableHeaderBackground = ink.copy(alpha = if (isDark) 0.075f else 0.038f),
             inline = MarkdownInlineStyle(
-                linkColor = colors.primary,
-                codeBackground = ink.copy(alpha = if (isDark) 0.11f else 0.06f),
+                linkColor = primary,
+                codeBackground = ink.copy(alpha = if (isDark) 0.12f else 0.06f),
                 strongColor = strongColor,
                 codeColor = inlineCodeColor,
             ),

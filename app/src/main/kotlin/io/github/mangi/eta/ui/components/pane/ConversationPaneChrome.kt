@@ -45,7 +45,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -137,27 +136,21 @@ internal object ConversationPanelMetrics {
 }
 
 /**
- * 侧栏与外层推移容器共用的纯画布底色。
- *
- * 浅色下在温和浅底与纯白表面之间取清透折中，让无卡片列表保持呼吸感；
- * 深色下使用抬升表面色，确保侧栏与右侧聊天黑底之间边界清晰。
+ * 侧栏与外层推移容器共用的画布底色，直接取当前主题的 `surfaceVariant`，
+ * 在首页 [io.github.mangi.eta.ui.app.HomeChatTheme] 中与聊天主舞台 `surface` 及卡片 `surfaceContainer` 拉开层级。
  */
 @Composable
-internal fun conversationPaneContainerColor(): Color {
-    val colors = MiuixTheme.colorScheme
-    return if (colors.surface.luminance() > 0.5f) {
-        lerp(colors.surface, colors.surfaceContainer, 0.55f)
-    } else {
-        lerp(colors.surface, colors.surfaceContainer, 0.45f)
-    }
-}
+internal fun conversationPaneContainerColor(): Color = MiuixTheme.colorScheme.surfaceVariant
 
 @Composable
 internal fun conversationPaneCardColor(): Color = MiuixTheme.colorScheme.surfaceContainer
 
 @Composable
-internal fun conversationPaneEdgeBorderColor(): Color =
-    MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.42f)
+internal fun conversationPaneEdgeBorderColor(): Color {
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    return colors.dividerLine.copy(alpha = if (isDark) 0.62f else 0.42f)
+}
 
 @Composable
 internal fun rememberGlassShadowOutsets(shadow: top.yukonga.miuix.kmp.material.GlassShadow = GlassShadows.Regular): LayerOutsets =
