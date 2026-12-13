@@ -1593,6 +1593,9 @@
   <string name="scheduled_action_run_now">Run now</string>
   <string name="scheduled_action_stop">Stop</string>
   <string name="settings_auto_compaction_summary">Automatically compact long history near context limit</string>
+  <string name="settings_startup_conversation">On app launch</string>
+  <string name="settings_startup_conversation_new">New conversation</string>
+  <string name="settings_startup_conversation_resume">Last conversation</string>
   <string name="settings_skills_summary">On-demand workflows and instructions</string>
   <string name="settings_mcp_servers_summary">External tool servers and local MCP host</string>
   <string name="settings_subagents_summary">Isolated-context delegation, model, and limits</string>

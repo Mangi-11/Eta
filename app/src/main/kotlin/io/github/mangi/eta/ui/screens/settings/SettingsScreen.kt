@@ -31,6 +31,7 @@ import io.github.mangi.eta.agent.voice.AssistantRoleHelper
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.repository.ProviderRepository
@@ -156,11 +157,29 @@ private fun SettingsPageContent(
     val initialProviders = remember { ProviderRepository.cachedProviders() }
     val initialProviderId = remember { RuntimeConfigRepository.cachedSelectedProviderId() }
     val initialModelId = remember { RuntimeConfigRepository.cachedSelectedModelId() }
+    val initialStartupMode = remember {
+        RuntimeConfigRepository.cachedStartupConversationMode()
+            ?: StartupConversationMode.NEW_CONVERSATION
+    }
     val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = initialProviders)
     val selectedProviderId by RuntimeConfigRepository.selectedProviderIdFlow()
         .collectAsStateWithLifecycle(initialValue = initialProviderId)
     val selectedModelId by RuntimeConfigRepository.selectedModelIdFlow()
         .collectAsStateWithLifecycle(initialValue = initialModelId)
+    val startupConversationMode by RuntimeConfigRepository.startupConversationModeFlow()
+        .collectAsStateWithLifecycle(initialValue = initialStartupMode)
+    val startupConversationModes = StartupConversationMode.entries
+    val startupConversationItems = listOf(
+        stringResource(R.string.settings_startup_conversation_new),
+        stringResource(R.string.settings_startup_conversation_resume),
+    )
+    val onStartupConversationModeSelect: (Int) -> Unit = { index ->
+        startupConversationModes.getOrNull(index)?.let { mode ->
+            coroutineScope.launch {
+                RuntimeConfigRepository.setStartupConversationMode(mode)
+            }
+        }
+    }
     val selectedProvider = remember(providers, selectedProviderId) {
         providers.find { it.id == selectedProviderId }
     }
@@ -431,6 +450,13 @@ private fun SettingsPageContent(
         }
         item(key = "section_conversation_memory") {
             SettingsGroupCard {
+                GlassDropdownPreference(
+                    title = stringResource(R.string.settings_startup_conversation),
+                    items = startupConversationItems,
+                    selectedIndex = startupConversationModes.indexOf(startupConversationMode).coerceAtLeast(0),
+                    backdrop = currentGlassOverlayBackdrop(),
+                    onSelectedIndexChange = onStartupConversationModeSelect,
+                )
                 SwitchPref(
                     context = context,
                     prefs = agentPrefs,

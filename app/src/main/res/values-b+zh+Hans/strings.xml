@@ -1568,6 +1568,9 @@
   <string name="scheduled_action_run_now">立即试跑</string>
   <string name="scheduled_action_stop">停止运行</string>
   <string name="settings_auto_compaction_summary">长对话临近窗口上限时自动摘要压缩</string>
+  <string name="settings_startup_conversation">启动时进入</string>
+  <string name="settings_startup_conversation_new">新建对话</string>
+  <string name="settings_startup_conversation_resume">上次对话</string>
   <string name="settings_skills_summary">按需加载的 SOP 与工作流指南</string>
   <string name="settings_mcp_servers_summary">接入外部工具与开放本地 MCP 服务</string>
   <string name="settings_subagents_summary">独立上下文的并行委派、模型与执行上限</string>

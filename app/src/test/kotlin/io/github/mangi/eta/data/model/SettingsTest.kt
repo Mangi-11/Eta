@@ -14,4 +14,21 @@ class SettingsTest {
     fun appearanceUsesBackwardCompatibleDefaults() {
         assertEquals(AppearanceSettings(), Settings().appearance)
     }
+
+    @Test
+    fun startupConversationModeDefaultsToNewConversationAndParsesPersistedValues() {
+        assertEquals(StartupConversationMode.NEW_CONVERSATION, Settings().startupConversationMode)
+        assertEquals(
+            StartupConversationMode.NEW_CONVERSATION,
+            StartupConversationMode.fromPersistedValue(null),
+        )
+        assertEquals(
+            StartupConversationMode.NEW_CONVERSATION,
+            StartupConversationMode.fromPersistedValue("unknown_future_mode"),
+        )
+        assertEquals(
+            StartupConversationMode.RESUME_LAST,
+            StartupConversationMode.fromPersistedValue(StartupConversationMode.RESUME_LAST.persistedValue),
+        )
+    }
 }

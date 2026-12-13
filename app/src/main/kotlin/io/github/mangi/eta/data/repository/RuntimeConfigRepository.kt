@@ -16,6 +16,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.model.runtimeProviderType
@@ -43,6 +44,18 @@ internal object RuntimeConfigRepository {
     fun cachedSelectedProviderId(): String? = SettingsDataStore.cachedSettingsOrNull()?.selectedProviderId
 
     fun cachedSelectedModelId(): String? = SettingsDataStore.cachedSettingsOrNull()?.selectedModelId
+
+    fun startupConversationModeFlow() = SettingsDataStore.startupConversationModeFlow()
+
+    fun cachedStartupConversationMode(): StartupConversationMode? =
+        SettingsDataStore.cachedSettingsOrNull()?.startupConversationMode
+
+    suspend fun startupConversationMode(): StartupConversationMode =
+        SettingsDataStore.settings().startupConversationMode
+
+    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
+        SettingsDataStore.setStartupConversationMode(mode)
+    }
 
     fun subagentSettingsFlow() = SettingsDataStore.subagentSettingsFlow()
 
