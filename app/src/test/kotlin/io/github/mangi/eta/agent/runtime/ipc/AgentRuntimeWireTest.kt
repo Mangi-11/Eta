@@ -235,8 +235,17 @@ class AgentRuntimeWireTest {
         val drained = AgentRuntimeWire.completedRunsFromBundle(AgentRuntimeWire.completedRunsToBundle(listOf(completed))).single()
         assertNull(drained.result.contextSnapshot)
         assertEquals("compact-1", drained.result.contextSnapshotRef)
-        val event = AgentEvent.ContextCompaction("operation", "completed", 9000, 2000)
+        val event = AgentEvent.ContextCompaction(
+            operationId = "operation",
+            phase = "completed",
+            tokensBefore = 9000,
+            tokensAfter = 2000,
+            archiveId = "fold-1",
+            summaryText = "### 已完成\n- 压缩摘要正文",
+            coveredUserTurns = 5,
+        )
         assertEquals(event, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(event)))
+        assertFalse(event.toLogLine().contains("压缩摘要正文"))
         val legacy = AgentRuntimeWire.toBundle(result).apply {
             remove("complete_result_json")
             remove("context_snapshot")

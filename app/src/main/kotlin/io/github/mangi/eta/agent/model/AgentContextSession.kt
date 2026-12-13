@@ -135,6 +135,8 @@ internal class AgentContextSession(
                     tokensBefore = before,
                     usage = outcome.usage,
                     archiveId = outcome.archiveId,
+                    summaryText = outcome.summaryText,
+                    coveredUserTurns = outcome.coveredUserTurns,
                 ),
             )
         } catch (failure: Exception) {

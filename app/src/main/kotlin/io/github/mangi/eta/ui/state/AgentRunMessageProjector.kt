@@ -78,6 +78,8 @@ internal class AgentRunMessageProjector(
                 ),
                 archiveId = event.archiveId,
                 tokensBefore = event.tokensBefore,
+                summaryText = event.summaryText.takeIf(String::isNotBlank),
+                coveredUserTurns = event.coveredUserTurns.takeIf { it > 0 },
             )
         }
         is AgentEvent.ModelRetryScheduled -> scheduleModelRetry(runId, event, messages)

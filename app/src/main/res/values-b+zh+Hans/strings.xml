@@ -1693,4 +1693,19 @@
   <string name="file_activity_kind_file">文件</string>
   <string name="file_activity_copy_content">复制内容</string>
   <string name="terminal_exit_code_badge">退出 %1$d</string>
+
+  <!-- 上下文压缩时间线胶囊与摘要抽屉 -->
+  <string name="compaction_marker_done">上下文已压缩</string>
+  <string name="compaction_view_summary_desc">查看压缩后的上下文摘要</string>
+  <string name="compaction_sheet_title">上下文压缩摘要</string>
+  <plurals name="compaction_covered_turns_short">
+    <item quantity="other">覆盖 %1$d 轮</item>
+  </plurals>
+  <plurals name="compaction_sheet_covered_turns">
+    <item quantity="other">覆盖第 1–%1$d 轮</item>
+  </plurals>
+  <string name="compaction_sheet_tokens_before">压缩前 %1$s tok</string>
+  <string name="compaction_sheet_summary_tokens">摘要 %1$s tok</string>
+  <string name="compaction_sheet_empty_legacy">该条历史压缩记录未保存摘要正文。</string>
+  <string name="compaction_sheet_footer_note">此摘要已替代较早对话继续发送给模型；原始历史仍保存在本机，可按需检索。</string>
 </resources>

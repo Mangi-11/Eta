@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal object AgentConversationStore {
     private val json = Json {
@@ -392,6 +393,10 @@ internal object AgentConversationStore {
                 },
                 resultSummary = message.resultSummary?.take(256),
             )
+            is SystemNoticeMessageUi -> message.copy(
+                detail = message.detail?.take(256),
+                summaryText = null,
+            )
             else -> message
         } }),
         history = emptyList(), journal = emptyList(), roleplay = null, roleplayMessages = RoleplayMessageState(),
@@ -536,6 +541,8 @@ internal object AgentConversationStore {
                 sortIndex = sortIndex,
                 type = TYPE_SYSTEM_NOTICE,
                 content = code.wireValue,
+                // 系统通知复用空闲的 argumentsSummary 列持久化压缩摘要与覆盖轮数，无需数据库迁移。
+                argumentsSummary = encodeCompactionPayload(summaryText, coveredUserTurns),
                 resultSummary = detail,
                 contextTokens = contextTokens ?: tokensBefore,
                 inputTokens = usage?.inputTokens,
@@ -641,6 +648,11 @@ internal object AgentConversationStore {
                 val storedBefore = if (code == SystemNoticeCode.ContextCompaction && noticeUsage != null) {
                     contextTokens
                 } else null
+                val (storedSummary, storedCoveredTurns) = if (code == SystemNoticeCode.ContextCompaction) {
+                    decodeCompactionPayload(argumentsSummary)
+                } else {
+                    null to null
+                }
                 SystemNoticeMessageUi(
                     id = id,
                     code = code,
@@ -649,6 +661,8 @@ internal object AgentConversationStore {
                     usage = noticeUsage,
                     archiveId = compactionArchiveId.orEmpty(),
                     tokensBefore = storedBefore,
+                    summaryText = storedSummary,
+                    coveredUserTurns = storedCoveredTurns,
                 )
             }
 
@@ -752,6 +766,32 @@ internal object AgentConversationStore {
             }
         }
 
+    private fun encodeCompactionPayload(summaryText: String?, coveredUserTurns: Int?): String? {
+        val cleaned = summaryText?.trim().orEmpty()
+        val turns = coveredUserTurns?.takeIf { it > 0 }
+        if (cleaned.isEmpty() && turns == null) return null
+        return JSONObject().apply {
+            put("schema", COMPACTION_PAYLOAD_SCHEMA_V1)
+            if (cleaned.isNotEmpty()) put("summary", cleaned)
+            if (turns != null) put("covered_turns", turns)
+        }.toString()
+    }
+
+    private fun decodeCompactionPayload(raw: String?): Pair<String?, Int?> {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null to null
+        if (text.startsWith("{") && text.contains("\"$COMPACTION_PAYLOAD_SCHEMA_V1\"")) {
+            val parsed = runCatching { JSONObject(text) }.getOrNull()
+            if (parsed != null && parsed.optString("schema") == COMPACTION_PAYLOAD_SCHEMA_V1) {
+                val summary = parsed.optString("summary").takeIf(String::isNotBlank)
+                val turns = parsed.optInt("covered_turns", 0).takeIf { it > 0 }
+                return summary to turns
+            }
+        }
+        return text to null
+    }
+
+    private const val COMPACTION_PAYLOAD_SCHEMA_V1 = "eta_compaction_v1"
     private const val TYPE_USER = "user"
     private const val TYPE_ASSISTANT = "assistant"
     private const val TYPE_SYSTEM_NOTICE = "system_notice"

@@ -27,6 +27,7 @@ internal class AgentContextCompactor(
         val messages: List<AgentMessage>,
         val archiveId: String,
         val coveredUserTurns: Int,
+        val summaryText: String,
         val usage: AgentTokenUsage?,
         val llmMs: Long,
     )
@@ -185,6 +186,7 @@ internal class AgentContextCompactor(
             messages = result,
             archiveId = archiveId,
             coveredUserTurns = covered,
+            summaryText = summaryResult.summary,
             usage = summaryResult.usage,
             llmMs = summaryResult.llmMs,
         )

@@ -143,6 +143,8 @@ class AgentConversationStoreTest {
                     ),
                     archiveId = "fold-1",
                     tokensBefore = 92,
+                    summaryText = "### 摘要\n- 已完成屏幕检查",
+                    coveredUserTurns = 6,
                 ),
             ),
             history = listOf(

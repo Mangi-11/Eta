@@ -1728,4 +1728,21 @@
   <string name="file_activity_kind_file">File</string>
   <string name="file_activity_copy_content">Copy content</string>
   <string name="terminal_exit_code_badge">Exit %1$d</string>
+
+  <!-- Context compaction timeline marker & summary sheet -->
+  <string name="compaction_marker_done">Context compacted</string>
+  <string name="compaction_view_summary_desc">View compacted context summary</string>
+  <string name="compaction_sheet_title">Compacted Context Summary</string>
+  <plurals name="compaction_covered_turns_short">
+    <item quantity="one">%1$d turn</item>
+    <item quantity="other">%1$d turns</item>
+  </plurals>
+  <plurals name="compaction_sheet_covered_turns">
+    <item quantity="one">Covers turn 1</item>
+    <item quantity="other">Covers turns 1–%1$d</item>
+  </plurals>
+  <string name="compaction_sheet_tokens_before">Before %1$s tok</string>
+  <string name="compaction_sheet_summary_tokens">Summary %1$s tok</string>
+  <string name="compaction_sheet_empty_legacy">Summary text was not stored for this older compaction record.</string>
+  <string name="compaction_sheet_footer_note">This summary replaces earlier turns sent to the model. Full history remains stored locally and searchable on demand.</string>
 </resources>

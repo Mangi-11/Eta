@@ -106,6 +106,8 @@ data class SystemNoticeMessageUi(
     val usage: TokenUsageUi? = null,
     val archiveId: String = "",
     val tokensBefore: Int? = null,
+    val summaryText: String? = null,
+    val coveredUserTurns: Int? = null,
 ) : AgentChatMessageUi
 
 @Immutable

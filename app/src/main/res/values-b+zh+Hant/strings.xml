@@ -1590,4 +1590,19 @@
   <string name="file_activity_kind_file">檔案</string>
   <string name="file_activity_copy_content">複製內容</string>
   <string name="terminal_exit_code_badge">結束 %1$d</string>
+
+  <!-- 上下文壓縮時間線膠囊與摘要抽屜 -->
+  <string name="compaction_marker_done">上下文已壓縮</string>
+  <string name="compaction_view_summary_desc">檢視壓縮後的上下文摘要</string>
+  <string name="compaction_sheet_title">上下文壓縮摘要</string>
+  <plurals name="compaction_covered_turns_short">
+    <item quantity="other">涵蓋 %1$d 輪</item>
+  </plurals>
+  <plurals name="compaction_sheet_covered_turns">
+    <item quantity="other">涵蓋第 1–%1$d 輪</item>
+  </plurals>
+  <string name="compaction_sheet_tokens_before">壓縮前 %1$s tok</string>
+  <string name="compaction_sheet_summary_tokens">摘要 %1$s tok</string>
+  <string name="compaction_sheet_empty_legacy">此筆歷史壓縮記錄未儲存摘要正文。</string>
+  <string name="compaction_sheet_footer_note">此摘要已替代較早對話繼續傳送給模型；原始歷史仍儲存在本機，可按需檢索。</string>
 </resources>
