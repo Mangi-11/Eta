@@ -87,6 +87,7 @@ import io.github.mangi.eta.ui.model.AgentHomeAction
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentSkillsAction
 import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
+import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
 import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
@@ -1157,7 +1158,9 @@ fun AgentAppRoot(
                             }
                             is AgentHomeAction.RegenerateMessage -> {
                                 val impact = agentState.messageRevisionImpact(action.id)
-                                if (agentState.homeState.roleplay != null || impact?.laterTurnCount == 0) {
+                                val isRoleplayRewrite = agentState.homeState.roleplay != null &&
+                                    agentState.homeState.messages.any { it.id == action.id && it is AgentMessageUi }
+                                if (isRoleplayRewrite || impact?.laterTurnCount == 0) {
                                     agentState.regenerateMessage(action.id)
                                 } else if (impact != null) {
                                     messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)

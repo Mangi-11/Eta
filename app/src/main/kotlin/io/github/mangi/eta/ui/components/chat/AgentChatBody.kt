@@ -97,6 +97,8 @@ import io.github.mangi.eta.ui.model.MessageEditUiState
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import io.github.mangi.eta.ui.model.QueuedMessageUi
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
@@ -1075,31 +1077,37 @@ private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
         (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
 
 /**
- * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。
- * 流式传输期间当前轮次尚未结束，最后一轮不标记，等传输结束后复制按钮才出现；
- * 之前已结束轮次的最终结果不受影响。
+ * 一轮对话（两条用户消息之间）里最后一条终态结果（Agent 正文或停止/报错等系统结果提示）
+ * 视为最终结果，其余为中间步骤。流式传输期间当前轮次尚未结束，最后一轮不标记，
+ * 等传输结束后操作栏才出现；之前已结束轮次的最终结果不受影响。
  */
 internal fun resolveFinalResultMessageIds(
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean = false,
 ): Set<String> {
     val ids = LinkedHashSet<String>()
-    var lastAgentMessageId: String? = null
+    var lastResultMessageId: String? = null
     messages.forEach { message ->
         when (message) {
             is UserMessageUi -> {
-                lastAgentMessageId?.let(ids::add)
-                lastAgentMessageId = null
+                lastResultMessageId?.let(ids::add)
+                lastResultMessageId = null
             }
-            is AgentMessageUi -> lastAgentMessageId = message.id
+            is AgentMessageUi -> lastResultMessageId = message.id
+            is SystemNoticeMessageUi -> if (message.isTurnTerminalNotice()) {
+                lastResultMessageId = message.id
+            }
             else -> Unit
         }
     }
     if (!isStreaming) {
-        lastAgentMessageId?.let(ids::add)
+        lastResultMessageId?.let(ids::add)
     }
     return ids
 }
+
+private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
+    code != SystemNoticeCode.ContextCompaction && !id.startsWith("rewrite-result-")
 
 @Composable
 internal fun AgentChatBottomBar(

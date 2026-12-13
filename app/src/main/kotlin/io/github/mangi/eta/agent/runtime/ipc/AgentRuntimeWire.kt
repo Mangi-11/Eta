@@ -1000,7 +1000,7 @@ internal object AgentRuntimeWire {
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),
             attempt = bundle.getInt("attempt", 1),
-            maxAttempts = bundle.getInt("max_attempts", 3),
+            maxAttempts = bundle.getInt("max_attempts", 8),
             delayMs = bundle.getInt("delay_ms", 2_000),
             reasonCode = bundle.getString("reason_code").orEmpty(),
         )
