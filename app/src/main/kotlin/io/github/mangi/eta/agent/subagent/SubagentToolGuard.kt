@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.agent.tool.ToolExecutionDecision
 import org.json.JSONObject
@@ -90,7 +91,20 @@ internal object SubagentToolGuard {
         if (AgentToolRequirements.requiresGuiControl(normalized) || normalized in LEGACY_GUI_MUTATION_TOOLS) {
             return readonlyReject(normalized, "只读取证模式下禁止启动应用或操作屏幕界面")
         }
-        if (normalized in DEVICE_STATE_WRITE_TOOLS) {
+        val resolvedName = AgentConsolidatedTools.resolveName(normalized, argumentsJson)
+        if (resolvedName != null && resolvedName in DEVICE_STATE_WRITE_TOOLS) {
+            val targetLabel = if (resolvedName != normalized) {
+                val selector = runCatching {
+                    val spec = AgentConsolidatedTools.find(normalized)
+                    spec?.let { JSONObject(argumentsJson.ifBlank { "{}" }).optString(it.discriminator).trim() }
+                }.getOrNull().orEmpty()
+                if (selector.isNotEmpty()) "$normalized($selector)" else normalized
+            } else {
+                normalized
+            }
+            return readonlyReject(targetLabel, "只读取证模式下禁止修改设备状态、日程、闹钟或便签")
+        }
+        if (normalized == AgentConsolidatedTools.DEVICE_CONTROL.name) {
             return readonlyReject(normalized, "只读取证模式下禁止修改设备状态、日程、闹钟或便签")
         }
         if (normalized == "browser_use") {

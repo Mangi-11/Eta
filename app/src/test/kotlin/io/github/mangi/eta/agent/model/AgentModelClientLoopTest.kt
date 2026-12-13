@@ -129,13 +129,15 @@ class AgentModelClientLoopTest {
                 },
                 { request, _ ->
                     record(request)
-                    assertFalse(request.tools.toString().contains("set_setting"))
+                    assertFalse(request.tools.any { it.name == "note" })
+                    assertFalse(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("probe", "terminal", """{"action":"check_root"}""")))
                 },
                 { request, _ ->
                     record(request)
                     assertTrue(request.messages.toString().contains("Root 授权已确认"))
-                    assertTrue(request.tools.toString().contains("set_setting"))
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("root-command", "terminal", """{"command":"id -u","identity":"root"}""")))
                 },
                 { _, _ -> assistant(content = "已验证 Root", finishReason = "stop") },
@@ -201,12 +203,15 @@ class AgentModelClientLoopTest {
         val provider = ScriptedProvider(
             listOf(
                 { request, _ ->
-                    assertTrue(request.tools.toString().contains("recent_notifications"))
+                    assertTrue(toolEnum(request.tools, "personal_search", "source").contains("active_notifications"))
                     assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("ctx", "get_current_context", "{}")))
                 },
                 { request, _ ->
-                    assertTrue(request.tools.toString().contains("recent_notifications"))
-                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("notes", "recent_notifications", "{}")))
+                    assertTrue(toolEnum(request.tools, "personal_search", "source").contains("active_notifications"))
+                    assistant(
+                        finishReason = "tool_calls",
+                        toolCalls = listOf(toolCall("notes", "personal_search", """{"source":"active_notifications"}""")),
+                    )
                 },
                 { request, _ ->
                     results += request.messages.toString()
@@ -300,15 +305,17 @@ class AgentModelClientLoopTest {
         val provider = ScriptedProvider(
             listOf(
                 { request, _ ->
-                    assertTrue(request.tools.toString().contains("set_setting"))
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assertTrue(request.messages.toString().contains("相关应用私有文件与数据库"))
                     assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("first", "get_current_context", "{}")))
                 },
                 { request, _ ->
-                    assertFalse(request.tools.toString().contains("set_setting"))
+                    assertFalse(request.tools.any { it.name == "note" })
+                    assertFalse(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assertFalse(request.messages.toString().contains("相关应用私有文件与数据库"))
                     assertTrue(request.messages.toString().contains("identity=user"))
-                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("stale", "set_setting", "{}")))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("stale", "note", """{"action":"create","content":"x"}""")))
                 },
                 { request, _ ->
                     assertTrue(request.messages.toString().contains("TOOL_NOT_AVAILABLE"))
@@ -351,12 +358,14 @@ class AgentModelClientLoopTest {
         val provider = ScriptedProvider(
             listOf(
                 { request, _ ->
-                    assertTrue(request.tools.toString().contains("set_setting"))
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assertTrue(request.messages.toString().contains("相关应用私有文件与数据库"))
                     firstAssistant
                 },
                 { request, _ ->
-                    assertTrue(request.tools.toString().contains("set_setting"))
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
                     assertTrue(request.messages.toString().contains("相关应用私有文件与数据库"))
                     assistant(content = "完成", finishReason = "stop")
                 },
@@ -1187,5 +1196,19 @@ class AgentModelClientLoopTest {
                 round3[index],
             )
         }
+    }
+
+    private fun toolEnum(
+        tools: List<AgentToolDefinition>,
+        toolName: String,
+        property: String,
+    ): Set<String> {
+        val tool = tools.firstOrNull { it.name == toolName } ?: return emptySet()
+        val array = tool.parametersObject()
+            .optJSONObject("properties")
+            ?.optJSONObject(property)
+            ?.optJSONArray("enum")
+            ?: return emptySet()
+        return (0 until array.length()).mapTo(linkedSetOf()) { array.getString(it) }
     }
 }

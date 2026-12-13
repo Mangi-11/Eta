@@ -12,6 +12,7 @@ import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccess
 import java.util.Locale
 import org.json.JSONArray
+import org.json.JSONObject
 import io.github.mangi.eta.agent.tool.device.SystemStateControls
 import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
 
@@ -34,6 +35,13 @@ internal data class AgentToolCapabilities(
     val nightLightAvailable: Boolean = true,
 ) {
     fun unavailableCode(name: String): String? {
+        AgentConsolidatedTools.find(name)?.let { spec ->
+            val codes = spec.members.map { unavailableCode(it.legacyName) }
+            if (codes.any { it == null }) return null
+            return codes.firstOrNull { it in PERMISSION_UNAVAILABLE_CODES }
+                ?: codes.firstOrNull { it == "ROOT_REQUIRED" }
+                ?: codes.firstOrNull()
+        }
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
@@ -56,24 +64,65 @@ internal data class AgentToolCapabilities(
         }
     }
 
+    /** 带参数的精确可用性复核：归并工具按具体判别器检查对应子动作，非法判别器留给执行器返回 INVALID_ARGUMENT。 */
+    fun unavailableCode(name: String, arguments: JSONObject): String? {
+        if (AgentConsolidatedTools.find(name) != null) {
+            return when (val resolved = AgentConsolidatedTools.resolve(name, arguments)) {
+                is AgentConsolidatedTools.Resolution.Matched -> unavailableCode(resolved.legacyName)
+                is AgentConsolidatedTools.Resolution.InvalidSelector -> null
+            }
+        }
+        return unavailableCode(name)
+    }
+
     fun project(tools: JSONArray): JSONArray {
         val rootProjected = AgentToolRequirements.project(tools, rootAvailable)
         return JSONArray().also { visible ->
             for (index in 0 until rootProjected.length()) {
                 val tool = rootProjected.getJSONObject(index)
                 val name = tool.getJSONObject("function").getString("name")
-                if (unavailableCode(name) == null) {
-                    if (name in setOf("get_device_state", "set_device_state") && (!nfcAvailable || !nightLightAvailable)) {
-                        val target = tool.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties").getJSONObject("target")
-                        target.put("enum", JSONArray(SystemStateControls.targets.filterNot { it == "nfc" && !nfcAvailable || it == "night_light" && !nightLightAvailable }))
-                    }
-                    visible.put(tool)
+                val projectedTool = if (AgentConsolidatedTools.find(name) != null) {
+                    AgentConsolidatedTools.filterTool(tool) { member ->
+                        unavailableCode(member.legacyName) == null
+                    } ?: continue
+                } else {
+                    if (unavailableCode(name) != null) continue
+                    tool
                 }
+                narrowSwitchTargetsIfNeeded(projectedTool.getJSONObject("function"), name)
+                visible.put(projectedTool)
             }
         }
     }
 
+    private fun narrowSwitchTargetsIfNeeded(function: JSONObject, name: String) {
+        if (nfcAvailable && nightLightAvailable) return
+        val propertyKey = when (name) {
+            "get_device_state", "set_device_state", "device_control" -> "target"
+            "device_info" -> "switch_target"
+            else -> return
+        }
+        val target = function.optJSONObject("parameters")
+            ?.optJSONObject("properties")
+            ?.optJSONObject(propertyKey)
+            ?: return
+        target.put(
+            "enum",
+            JSONArray(
+                SystemStateControls.targets.filterNot {
+                    it == "nfc" && !nfcAvailable || it == "night_light" && !nightLightAvailable
+                },
+            ),
+        )
+    }
+
     companion object {
+        private val PERMISSION_UNAVAILABLE_CODES = setOf(
+            "NOTIFICATION_ACCESS_REQUIRED",
+            "APP_USAGE_ACCESS_REQUIRED",
+            "LOCATION_PERMISSION_REQUIRED",
+            "CALENDAR_PERMISSION_REQUIRED",
+        )
         fun isColorOsDevice(): Boolean = Build.MANUFACTURER.lowercase(Locale.ROOT) in
             setOf("oppo", "oneplus", "realme")
 

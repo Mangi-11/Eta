@@ -15,11 +15,23 @@ import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 
 /** 工具摘要面向用户展示，不包含敏感参数；终端命令通过独立字段提供给用户核对。 */
 internal class AgentTraceFormatter {
-    fun summarizeArguments(toolCall: AgentModelClient.ToolCall): String =
-        when (toolCall.name) {
+    fun summarizeArguments(toolCall: AgentModelClient.ToolCall): String {
+        if (AgentConsolidatedTools.find(toolCall.name) != null) {
+            val resolved = runCatching {
+                AgentConsolidatedTools.resolve(toolCall.name, JSONObject(toolCall.argumentsJson.ifBlank { "{}" }))
+            }.getOrNull()
+            if (resolved is AgentConsolidatedTools.Resolution.Matched) {
+                return summarizeArguments(
+                    toolCall.copy(name = resolved.legacyName, argumentsJson = resolved.legacyArgs.toString()),
+                )
+            }
+            CONSOLIDATED_FALLBACK_LABELS[toolCall.name]?.let { return it.resolve() }
+        }
+        return when (toolCall.name) {
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
@@ -133,6 +145,7 @@ internal class AgentTraceFormatter {
                 }
             }
         }
+    }
 
     /** 命令以脱敏后的用户可见投影进入运行轨迹；日志仍只记录长度。 */
     fun displayCommand(toolCall: AgentModelClient.ToolCall): String? =
@@ -362,28 +375,42 @@ internal class AgentTraceFormatter {
         parseResultJson(result)?.optBoolean("ok", true) ?: true
 
     fun summarizeResult(
+        toolCall: AgentModelClient.ToolCall,
+        result: AgentModelClient.ToolResult,
+    ): String {
+        val resolvedName = AgentConsolidatedTools.resolveName(toolCall.name, toolCall.argumentsJson)
+            ?: toolCall.name
+        return summarizeResult(resolvedName, result)
+    }
+
+    fun summarizeResult(
         toolName: String,
         result: AgentModelClient.ToolResult,
     ): String {
         val json = parseResultJson(result)
-        if (toolName == "web_search" || toolName == "fetch_url") return summarizeWebResult(toolName, json)
+        val effectiveName = if (AgentConsolidatedTools.find(toolName) != null) {
+            json?.optString("tool")?.takeIf { it.isNotBlank() } ?: toolName
+        } else {
+            toolName
+        }
+        if (effectiveName == "web_search" || effectiveName == "fetch_url") return summarizeWebResult(effectiveName, json)
         // 终端 exit_code != 0 时 ok=false 但没有 code 字段，必须走专用分支保留退出码与输出
-        if (toolName in AgentTerminalToolCatalog.names || toolName == "run_command") {
-            return summarizeTerminalResult(toolName, json)
+        if (effectiveName in AgentTerminalToolCatalog.names || effectiveName == "run_command") {
+            return summarizeTerminalResult(effectiveName, json)
         }
         if (json?.optString("status") == "unconfirmed") {
             return AppStrings.get(R.string.trace_res_unconfirmed, "操作已提交，效果未确认")
         }
         if (!isSuccessResult(result)) return summarizeFailure(json)
         if (json != null) {
-            val summary = AgentDeviceResultFormatter.summarize(toolName, json)
-                ?: AgentPhoneResultFormatter.summarize(toolName, json)
-                ?: AgentPersonalResultFormatter.summarize(toolName, json)
-                ?: AgentFileResultFormatter.summarize(toolName, json)
+            val summary = AgentDeviceResultFormatter.summarize(effectiveName, json)
+                ?: AgentPhoneResultFormatter.summarize(effectiveName, json)
+                ?: AgentPersonalResultFormatter.summarize(effectiveName, json)
+                ?: AgentFileResultFormatter.summarize(effectiveName, json)
             if (summary != null) return summary
         }
         val done = AppStrings.get(R.string.trace_res_done, "完成")
-        return when (toolName) {
+        return when (effectiveName) {
             BROWSER_TOOL_NAME -> json?.let(::summarizeBrowserResult)
                 ?: AppStrings.get(R.string.trace_res_browser_done, "浏览器操作完成")
             ImageGenToolCatalog.TOOL_NAME -> {
@@ -1123,6 +1150,17 @@ internal class AgentTraceFormatter {
             "set_setting" to LocalizedLabel(R.string.trace_act_set_setting, "修改系统设置"),
             "set_device_state" to LocalizedLabel(R.string.trace_act_set_device_state, "修改设备状态"),
             "app_state_control" to LocalizedLabel(R.string.trace_act_app_state_control, "管理应用状态"),
+        )
+
+        val CONSOLIDATED_FALLBACK_LABELS = mapOf(
+            "device_info" to LocalizedLabel(R.string.ui_misc_tool_device_info, "设备信息"),
+            "device_control" to LocalizedLabel(R.string.ui_misc_tool_device_control, "设备控制"),
+            "calendar" to LocalizedLabel(R.string.ui_misc_tool_calendar, "日历日程"),
+            "alarm" to LocalizedLabel(R.string.ui_misc_tool_alarm, "闹钟与计时器"),
+            "note" to LocalizedLabel(R.string.ui_misc_tool_note, "系统便签"),
+            "personal_search" to LocalizedLabel(R.string.ui_misc_tool_personal_search, "个人数据检索"),
+            "personal_activity" to LocalizedLabel(R.string.ui_misc_tool_personal_activity, "个人活动与状态"),
+            "read_credentials" to LocalizedLabel(R.string.ui_misc_tool_read_credentials, "凭据与验证码"),
         )
     }
 }

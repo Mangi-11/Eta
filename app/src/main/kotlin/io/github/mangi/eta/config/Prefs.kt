@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.data.model.ReasoningEffort
 import org.json.JSONArray
 
@@ -275,9 +276,12 @@ internal object Prefs {
         "input_text", "replace_text", "clear_text", "paste_text" -> "type_text"
         "wait", "wait_for_package" -> "wait_for_text"
         "browser_read", "browser_interact", "browser_screenshot" -> "browser_use"
-        "search_coloros_notes" -> "search_notes"
-        "search_coloros_memories" -> "search_system_memories"
-        else -> PersonalSearchTools.canonical(toolName)
+        "search_coloros_notes" -> AgentConsolidatedTools.parentOf("search_notes")?.name ?: "search_notes"
+        "search_coloros_memories" -> AgentConsolidatedTools.parentOf("search_system_memories")?.name ?: "search_system_memories"
+        else -> {
+            val canonical = PersonalSearchTools.canonical(toolName)
+            AgentConsolidatedTools.parentOf(canonical)?.name ?: canonical
+        }
     }
 
     fun disabledTools(preferences: SharedPreferences? = localAgent ?: remote): Set<String> {
@@ -299,13 +303,33 @@ internal object Prefs {
     fun isToolEnabledInSet(toolName: String, disabled: Set<String>): Boolean {
         if (disabled.isEmpty()) return true
         val canonical = canonicalToolSwitchId(toolName)
-        return toolName !in disabled && canonical !in disabled
+        if (toolName in disabled || canonical in disabled) return false
+        val legacyChildren = AgentConsolidatedTools.legacyToolNamesFor(canonical)
+        if (legacyChildren.isNotEmpty() && legacyChildren.all { it in disabled }) return false
+        return true
     }
 
     fun isToolEnabled(
         toolName: String,
         preferences: SharedPreferences? = localAgent ?: remote,
     ): Boolean = isToolEnabledInSet(toolName, disabledTools(preferences))
+
+    fun applyToolToggle(
+        current: Set<String>,
+        toolNames: Collection<String>,
+        enabled: Boolean,
+    ): Set<String> = current.toMutableSet().apply {
+        toolNames.forEach { rawName ->
+            val canonical = canonicalToolSwitchId(rawName)
+            if (enabled) {
+                remove(rawName)
+                remove(canonical)
+                removeAll(AgentConsolidatedTools.legacyToolNamesFor(canonical))
+            } else {
+                add(canonical)
+            }
+        }
+    }
 
     fun setToolEnabled(
         toolName: String,
@@ -319,16 +343,7 @@ internal object Prefs {
         service: XposedService? = null,
     ): Boolean {
         val local = localAgent ?: return false
-        val updated = disabledTools(local).toMutableSet()
-        toolNames.forEach { rawName ->
-            val canonical = canonicalToolSwitchId(rawName)
-            if (enabled) {
-                updated -= rawName
-                updated -= canonical
-            } else {
-                updated += canonical
-            }
-        }
+        val updated = applyToolToggle(disabledTools(local), toolNames, enabled)
         val encoded = JSONArray(updated.sorted()).toString()
         val editor = local.edit().putString(Keys.AGENT_DISABLED_TOOLS_JSON, encoded)
         LEGACY_TOOL_GROUP_KEYS.forEach { key ->

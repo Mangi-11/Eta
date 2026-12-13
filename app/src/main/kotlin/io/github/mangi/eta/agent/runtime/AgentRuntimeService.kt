@@ -578,7 +578,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 !guiState.userPaused && lastGuiOwnerRunId == run.runId && (ownsGui || guiState.ownerRunId == null)) {
                 bindDisplayedRun(run)
             }
-            if (AgentOverlayVisibilityPolicy.shouldRecordForegroundExecution(event, true)) {
+            if (AgentOverlayVisibilityPolicy.shouldRecordForegroundExecution(event, true, run.hasUsedGuiOverlay)) {
                 run.hasExecutedForegroundTool = true
                 run.hasUsedGuiOverlay = true
             }

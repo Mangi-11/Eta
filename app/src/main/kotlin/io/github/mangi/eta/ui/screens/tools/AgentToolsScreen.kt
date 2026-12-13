@@ -99,32 +99,12 @@ fun AgentToolsScreen(
     }
 
     val setToolEnabled: (String, Boolean) -> Unit = { toolId, enabled ->
-        val canonical = Prefs.canonicalToolSwitchId(toolId)
-        val next = disabledTools.toMutableSet().apply {
-            if (enabled) {
-                remove(toolId)
-                remove(canonical)
-            } else {
-                add(canonical)
-            }
-        }
-        disabledTools = next
+        disabledTools = Prefs.applyToolToggle(disabledTools, listOf(toolId), enabled)
         Prefs.setToolEnabled(toolId, enabled, EtaApp.serviceInstance)
     }
 
     val setGroupEnabled: (Collection<String>, Boolean) -> Unit = { toolIds, enabled ->
-        val next = disabledTools.toMutableSet().apply {
-            toolIds.forEach { id ->
-                val canonical = Prefs.canonicalToolSwitchId(id)
-                if (enabled) {
-                    remove(id)
-                    remove(canonical)
-                } else {
-                    add(canonical)
-                }
-            }
-        }
-        disabledTools = next
+        disabledTools = Prefs.applyToolToggle(disabledTools, toolIds, enabled)
         Prefs.setToolsEnabled(toolIds, enabled, EtaApp.serviceInstance)
     }
 

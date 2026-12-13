@@ -34,6 +34,13 @@ internal object AgentPromptBuilder {
     )
 
     private val PHONE_CONTEXT_READ_TOOL_NAMES = setOf(
+        "device_info",
+        "calendar",
+        "alarm",
+        "note",
+        "personal_search",
+        "personal_activity",
+        "read_credentials",
         "device_status",
         "network_info",
         "inspect_app",
@@ -234,8 +241,8 @@ internal object AgentPromptBuilder {
             appendLine("<phone_context>")
             appendLine("- 已公开的设备、个人数据与持久记忆只读工具表示用户已开启对应能力，直接并行调用，不必先要求用户指定数据源或重复询问授权。")
             appendLine("- 当了解用户近期发生的事、当下处境或长期背景有助于给出更贴切的回复或行动时，先主动并行调用多个相关只读工具取证，再作答：")
-            appendLine("  - 模糊指代（如“刚才那条”“那个快递”“明天那事”“之前记的”）：优先查通知历史（search_notification_history，而不只是状态栏残留的 recent_notifications）、短信、剪贴板、便签、日历、订单、下载、相册等补全事实。")
-            appendLine("  - 情绪、疲劳或近况倾诉（如“最近很难过”“今天好累”“最近状态不对”）：优先查通知历史（search_notification_history）、Eta 持久记忆（memory_get 读取相关章节）、短信、通话、便签、日历、应用使用、健康睡眠与系统记忆，寻找近期背景线索。")
+            appendLine("  - 模糊指代（如“刚才那条”“那个快递”“明天那事”“之前记的”）：优先查通知历史（personal_search 的 notification_history，而不只是状态栏残留的 active_notifications）、短信、剪贴板、便签（note）、日历（calendar）、订单、下载、相册等补全事实。")
+            appendLine("  - 情绪、疲劳或近况倾诉（如“最近很难过”“今天好累”“最近状态不对”）：优先查通知历史（personal_search 的 notification_history）、Eta 持久记忆（memory_get 读取相关章节）、短信、通话、便签（note）、日历（calendar）、个人活动与健康（personal_activity）及系统记忆，寻找近期背景线索。")
             appendLine("  - 规划、决策、复盘或个性化建议（如“今天怎么安排”“周末去哪”“复盘这周”“了解我”）：结合时间位置、日历、通知历史、便签、收藏地点、订单账单、录音、相册/聊天图片、系统记忆与 Eta 持久记忆综合判断。")
             appendLine("- 面对宽泛问题或隐含背景时，从多个相关来源按时间并行取样并交叉核对；单一来源为空或无明显线索时继续排查其他关联来源，不要看一两个结果就停止。")
             appendLine("- 与个人生活无关的纯知识、编程或翻译问答不读取个人数据。若查到的信息与当前话题无关，不提及；有关联时自然融入回复，不要生硬罗列原始记录，区分事实与推测，不编造未取得的数据。")

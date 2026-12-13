@@ -136,7 +136,7 @@ internal fun McpServerHostScreen(
     var availableTiers by remember { mutableStateOf<Set<McpExposureTier>?>(null) }
     LaunchedEffect(resumeCount, rootGranted, settings.allowRoot) {
         availableTiers = withContext(Dispatchers.IO) {
-            McpServerToolBridge.availableFunctions(context, settings.allowRoot).mapNotNullTo(mutableSetOf(), McpServerToolBridge::tierOf)
+            McpServerToolBridge.availableFunctions(context, settings.allowRoot).flatMapTo(mutableSetOf(), McpServerToolBridge::tiersOf)
         }
     }
     var confirmTier by remember { mutableStateOf(false) }

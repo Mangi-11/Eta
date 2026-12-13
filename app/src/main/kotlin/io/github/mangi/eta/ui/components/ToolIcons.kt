@@ -91,23 +91,25 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> MiuixIcons.Symbol.Widget
-    "set_alarm", "set_timer", "list_alarms", "list_active_timers" ->
-        MiuixIcons.Symbol.Alarm
-    "device_status", "set_device_state", "get_device_environment" ->
+    "device_info", "device_status", "set_device_state", "get_device_environment" ->
         MiuixIcons.Symbol.MyDevice
+    "device_control", "get_setting", "set_setting" -> MiuixIcons.Symbol.Settings
+    "calendar", "search_calendar_events" -> MiuixIcons.Symbol.Date
+    "alarm", "set_alarm", "set_timer", "list_alarms", "list_active_timers" ->
+        MiuixIcons.Symbol.Alarm
+    "note", "search_notes", "search_coloros_notes" -> MiuixIcons.Symbol.Notes
+    "personal_search" -> MiuixIcons.Symbol.Search
+    "personal_activity", "get_health_summary", "recent_app_activity", "app_usage_summary" ->
+        MiuixIcons.Symbol.DigitalStatistics
+    "read_credentials", "read_sms_code" -> MiuixIcons.Symbol.Key
     "network_info", "wifi_credentials" -> MiuixIcons.Symbol.Wlan
     "media_control" -> MiuixIcons.Symbol.Play
     "set_volume" -> MiuixIcons.Symbol.VolumeUp
     "top_memory_apps", "top_storage_apps" -> MiuixIcons.Symbol.Layers
-    "read_sms_code" -> MiuixIcons.Symbol.Key
     "recent_notifications", "search_notification_history" -> MiuixIcons.Symbol.Notifications
-    "get_setting", "set_setting" -> MiuixIcons.Symbol.Settings
     "inspect_app", "app_state_control" -> MiuixIcons.Symbol.Security2
     "get_logcat" -> MiuixIcons.Symbol.File
     "get_current_location", "search_saved_places" -> MiuixIcons.Symbol.Location
-    "get_health_summary" -> MiuixIcons.Symbol.DigitalStatistics
-    "recent_app_activity", "app_usage_summary" -> MiuixIcons.Symbol.DigitalStatistics
-    "search_calendar_events" -> MiuixIcons.Symbol.Date
     "search_contacts" -> MiuixIcons.Symbol.Contacts
     "search_call_history" -> MiuixIcons.Symbol.Phone
     "search_messages" -> MiuixIcons.Symbol.Annotation
@@ -119,7 +121,6 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "search_files" -> MiuixIcons.Symbol.Folder
     "search_downloads" -> MiuixIcons.Symbol.Download
     "search_clipboard_history" -> MiuixIcons.Symbol.Paste
-    "search_notes", "search_coloros_notes" -> MiuixIcons.Symbol.Notes
     "search_system_memories", "search_coloros_memories" -> MiuixIcons.Symbol.MemoryFunction
     "search_personal_orders" -> MiuixIcons.Symbol.Store
     "terminal", "terminal_job", "terminal_daemon", "run_command" -> MiuixIcons.Symbol.Computer

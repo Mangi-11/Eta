@@ -82,11 +82,19 @@ class ToolCatalogUiTest {
     @Test
     fun personalQueriesAndNativeOperationsHaveSeparateGroups() {
         val group = buildToolsState(RuntimeEnvironment.getApplication()).groups.first { it.id == "personal_data" }
-        assertTrue(group.tools.any { it.id == "search_bills" })
+        assertEquals(
+            listOf("personal_search", "personal_activity", "read_credentials", "read_personal_item", "summarize_bills"),
+            group.tools.map { it.id },
+        )
         assertTrue(group.tools.none { it.id == "personal_context" || it.id == "create_note" })
         val operations = buildToolsState(RuntimeEnvironment.getApplication()).groups.first { it.id == "device_direct" }
-        assertTrue(operations.tools.any { it.id == "set_flashlight" })
-        assertTrue(operations.tools.any { it.id == "create_calendar_event" })
+        assertEquals(
+            listOf("device_info", "device_control", "calendar", "alarm", "note"),
+            operations.tools.map { it.id },
+        )
+        assertEquals(RootRequirement.REQUIRED, toolCardRequirement("read_credentials").rootRequirement)
+        assertEquals(RootRequirement.REQUIRED, toolCardRequirement("note").rootRequirement)
+        assertTrue(toolCardRequirement("note").colorOs)
         assertEquals(RootRequirement.REQUIRED, toolCardRequirement("search_bills").rootRequirement)
         assertTrue(toolCardRequirement("search_bills").colorOs)
     }
@@ -130,13 +138,15 @@ class ToolCatalogUiTest {
         val names = (0 until tools.length()).map {
             tools.getJSONObject(it).getJSONObject("function").getString("name")
         }.toSet()
+        assertFalse("read_credentials" in names)
         assertFalse("read_sms_code" in names)
         assertFalse("tap" in names)
         assertFalse("tap_area" in names)
-        assertTrue("list_alarms" in names)
+        assertTrue("alarm" in names)
         assertTrue("tap_element" in names)
 
-        Prefs.setToolsEnabled(listOf("read_sms_code", "tap_area"), true)
+        Prefs.setToolsEnabled(listOf("read_credentials", "tap_area"), true)
+        assertTrue(Prefs.isToolEnabled("read_credentials"))
         assertTrue(Prefs.isToolEnabled("read_sms_code"))
         assertTrue(Prefs.isToolEnabled("tap"))
     }

@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRuntimePolicy
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.config.Prefs
 import org.json.JSONArray
@@ -54,15 +55,46 @@ internal class McpServerToolBridge(
     }
 
     override fun callTool(name: String, arguments: JSONObject, clientName: String): JSONObject? {
-        if (exposedFunctions().none { it.getString("name") == name }) return null
-        val tier = requireNotNull(McpServerToolPolicy.tierOf(name))
+        val exposed = exposedFunctions().firstOrNull { it.getString("name") == name } ?: return null
         val startedAt = System.currentTimeMillis()
         val client = clientName.ifBlank { "unknown" }.take(MAX_CLIENT_NAME_CHARS)
+        val spec = AgentConsolidatedTools.find(name)
+        val tier: McpExposureTier
+        val auditName: String
+        if (spec != null) {
+            when (val resolved = AgentConsolidatedTools.resolve(name, arguments)) {
+                is AgentConsolidatedTools.Resolution.InvalidSelector -> {
+                    onCall(McpServerCallRecord(startedAt, client, name, false, "INVALID_ARGUMENT", System.currentTimeMillis() - startedAt))
+                    return errorResult("INVALID_ARGUMENT", resolved.message)
+                }
+                is AgentConsolidatedTools.Resolution.Matched -> {
+                    val selector = requireNotNull(resolved.selector)
+                    if (selector !in AgentConsolidatedTools.activeSelectors(exposed)) {
+                        onCall(
+                            McpServerCallRecord(
+                                startedAt,
+                                client,
+                                "$name($selector)",
+                                false,
+                                "TOOL_NOT_AVAILABLE",
+                                System.currentTimeMillis() - startedAt,
+                            ),
+                        )
+                        return errorResult("TOOL_NOT_AVAILABLE", "该操作未在当前 Eta MCP 分级或设备能力中开放")
+                    }
+                    tier = requireNotNull(McpServerToolPolicy.tierOf(resolved.legacyName))
+                    auditName = "$name($selector)"
+                }
+            }
+        } else {
+            tier = requireNotNull(McpServerToolPolicy.tierOf(name))
+            auditName = name
+        }
         // 只有"有通知权限且主动关闭确认"才放行；没有通知权限时一律走确认，从而被拦截为 CONFIRMATION_UNAVAILABLE
         val skipConfirmation = !settings().confirmSensitive &&
             context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         if (tier.requiresConfirmation && !skipConfirmation) {
-            val outcome = confirm(client, name, tier)
+            val outcome = confirm(client, auditName, tier)
             if (outcome != McpServerConfirmation.Outcome.ALLOWED) {
                 val code = if (outcome == McpServerConfirmation.Outcome.UNAVAILABLE) "CONFIRMATION_UNAVAILABLE" else "USER_DENIED"
                 val message = if (outcome == McpServerConfirmation.Outcome.UNAVAILABLE) {
@@ -70,7 +102,7 @@ internal class McpServerToolBridge(
                 } else {
                     "手机主人拒绝或未在时限内确认本次调用，本次未执行；不要自动重试"
                 }
-                onCall(McpServerCallRecord(startedAt, client, name, false, code, System.currentTimeMillis() - startedAt))
+                onCall(McpServerCallRecord(startedAt, client, auditName, false, code, System.currentTimeMillis() - startedAt))
                 return errorResult(code, message)
             }
         }
@@ -85,7 +117,7 @@ internal class McpServerToolBridge(
             McpServerCallRecord(
                 atEpochMs = startedAt,
                 clientName = client,
-                toolName = name,
+                toolName = auditName,
                 ok = !mapped.optBoolean("isError"),
                 code = payload?.optString("code")?.takeIf { it.isNotBlank() },
                 durationMs = System.currentTimeMillis() - startedAt,
@@ -96,14 +128,31 @@ internal class McpServerToolBridge(
 
     private fun exposedFunctions(): List<JSONObject> {
         val current = settings()
-        return availableFunctions(context, current.allowRoot).filter { tierOf(it) in current.tiers }
+        return availableFunctions(context, current.allowRoot).mapNotNull { function ->
+            val name = function.getString("name")
+            if (AgentConsolidatedTools.find(name) != null) {
+                AgentConsolidatedTools.filterFunction(function) { member ->
+                    McpServerToolPolicy.tierOf(member.legacyName) in current.tiers
+                }
+            } else {
+                function.takeIf { McpServerToolPolicy.tierOf(name) in current.tiers }
+            }
+        }
     }
 
     companion object {
         private const val MAX_CLIENT_NAME_CHARS = 80
         private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
-        fun tierOf(function: JSONObject): McpExposureTier? = McpServerToolPolicy.tierOf(function.getString("name"))
+        fun tiersOf(function: JSONObject): Set<McpExposureTier> {
+            val name = function.getString("name")
+            val spec = AgentConsolidatedTools.find(name)
+                ?: return setOfNotNull(McpServerToolPolicy.tierOf(name))
+            return AgentConsolidatedTools.activeSelectors(function)
+                .mapNotNullTo(linkedSetOf()) { selector ->
+                    spec.member(selector)?.let { McpServerToolPolicy.tierOf(it.legacyName) }
+                }
+        }
 
         /** 本机可对外的全部已分级工具，与「工具列表」同源：设备能力探测 + 工具开关。 */
         fun availableFunctions(context: Context, allowRoot: Boolean): List<JSONObject> {
@@ -121,9 +170,17 @@ internal class McpServerToolBridge(
                 capabilities = capabilities,
                 disabledTools = Prefs.disabledTools(),
             )
-            return (0 until catalog.length())
-                .map { catalog.getJSONObject(it).getJSONObject("function") }
-                .filter { tierOf(it) != null }
+            return (0 until catalog.length()).mapNotNull { index ->
+                val function = catalog.getJSONObject(index).getJSONObject("function")
+                val name = function.getString("name")
+                if (AgentConsolidatedTools.find(name) != null) {
+                    AgentConsolidatedTools.filterFunction(function) { member ->
+                        McpServerToolPolicy.tierOf(member.legacyName) != null
+                    }
+                } else {
+                    function.takeIf { McpServerToolPolicy.tierOf(name) != null }
+                }
+            }
         }
 
         private fun errorResult(code: String, message: String): JSONObject = JSONObject()

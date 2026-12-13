@@ -779,7 +779,7 @@ internal class AgentLoop(
                 round = round,
                 toolCallId = toolCall.id,
                 name = toolCall.name,
-                resultSummary = traceFormatter.summarizeResult(toolCall.name, result),
+                resultSummary = traceFormatter.summarizeResult(toolCall, result),
                 imageCount = result.images.size,
                 imageBytes = result.images.sumOf { it.bytes },
                 success = traceFormatter.isSuccessResult(result),

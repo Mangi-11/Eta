@@ -253,11 +253,11 @@ Shell 子进程在校验失败或取消时可能提前关闭输入管道，执�
 
 ## 个人上下文与一方应用操作
 
-工具页将“个人上下文”和“系统与应用操作”分组展示：前者查找和理解用户信息，后者修改日历、闹钟、便签和系统状态。分组描述产品职责，权限仍沿用设备直达、敏感读取、敏感操作等独立开关。模型直接调用领域工具，基本应用操作不依赖 Skills。
+工具页将“设备直达”和“个人数据直达”按领域收口展示：设备直达提供 `device_info`、`device_control`、`calendar`、`alarm`、`note` 五个入口；个人数据直达提供 `personal_search`、`personal_activity`、`read_credentials`、`read_personal_item`、`summarize_bills` 五个入口。底层权限仍由 `AgentConsolidatedTools` 逐子动作映射到设备直达、敏感读取、敏感操作、设备能力与 MCP 分级，在目录投影时自动收窄判别器 `enum` 并裁剪无归属参数，执行前再次按解析后的子动作校验。
 
 ### 个人上下文
 
-模型目录使用 `search_notes`、`search_system_memories`、`search_bills`、`search_flights` 等明确入口，不公开 `personal_context(action, source)` 万能工具。旧 `search_coloros_notes`、`search_coloros_memories` 名称只在执行层兼容，不重复出现在模型目录中。合同分别见 [AgentPersonalSearchToolCatalog](../app/src/main/kotlin/io/github/mangi/eta/agent/model/AgentPersonalSearchToolCatalog.kt) 和 [AgentDeviceToolCatalog](../app/src/main/kotlin/io/github/mangi/eta/agent/model/AgentDeviceToolCatalog.kt)。
+模型目录通过按职责划分的领域工具公开个人数据与一方应用能力：`calendar` 独占日历检索与读写，`note` 独占便签检索与读写，`alarm` 独占闹钟与计时器，`personal_search` 聚合通知历史、状态栏通知、短信、通讯录、通话、相册/媒体/文件、剪贴板、订单、账单、待办、出行与系统记忆等只读数据源，`personal_activity` 聚合应用使用、健康、位置与设备环境，`read_credentials` 聚合短信验证码与 Wi-Fi 密码，`read_personal_item` 与 `summarize_bills` 保持独立入口。既有拆分子工具名保留在执行层、轨迹摘要与历史禁用开关兼容链路中，不再重复出现在模型目录中。合同见 [AgentConsolidatedTools](../app/src/main/kotlin/io/github/mangi/eta/agent/tool/AgentConsolidatedTools.kt)、[AgentDeviceToolCatalog](../app/src/main/kotlin/io/github/mangi/eta/agent/model/catalog/AgentDeviceToolCatalog.kt) 和 [AgentPersonalSearchToolCatalog](../app/src/main/kotlin/io/github/mangi/eta/agent/model/catalog/AgentPersonalSearchToolCatalog.kt)。
 
 - 媒体、文件、联系人、短信、通话、录音和便签等原始来源使用类型化 Provider 查询；日程读取使用 Calendar Provider。固定 URI、字段与参数由执行器管理，不向模型开放 SQL 或任意 Provider。
 - `search_media`、`search_files` 默认按原始来源检索名称，`match=content` 查询 ColorOS 内容索引。`search_notes` 优先读取原始便签；来源不可用时可返回明确标记的历史索引，`current_only=true` 禁止这种回退。空游标接口与零条记录分别处理。

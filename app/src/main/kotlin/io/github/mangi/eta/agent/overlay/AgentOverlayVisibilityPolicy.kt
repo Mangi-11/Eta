@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.overlay
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 
 /** 浮窗只跟随实际手机操作权；模型正在生成工具参数不表示已经可以操作前台。 */
@@ -26,8 +27,10 @@ internal object AgentOverlayVisibilityPolicy {
     internal fun shouldRecordForegroundExecution(
         event: AgentEvent,
         entrySurfaceReady: Boolean,
+        usedGuiOverlay: Boolean = false,
     ): Boolean = entrySurfaceReady && event is AgentEvent.ToolFinished &&
-        requiresEntrySurfaceDismissal(event.name) && event.success != false
+        event.success != false &&
+        (requiresEntrySurfaceDismissal(event.name) || (usedGuiOverlay && event.name == AgentConsolidatedTools.ALARM.name))
 
     /**
      * App 自身聊天页发起的任务，当用户仍停留在 Eta 前台且未启用后台虚拟屏时不再叠加系统浮窗，
