@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -96,6 +97,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
@@ -739,29 +741,34 @@ private fun PaneShortcutsSection(
         ),
     )
 
+    val cardColor = conversationPaneCardColor()
+    val dividerColor = colors.dividerLine.copy(alpha = 0.45f)
+    val dividerStartPadding = ConversationPanelMetrics.RowHorizontalPadding +
+        ConversationPanelMetrics.ShortcutIconSize +
+        ConversationPanelMetrics.ShortcutIconGap
+
+    // 顶部固定功能入口收拢为一张 Miuix 圆角分组卡片，与下方动态对话树清晰分层。
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
             .graphicsLayer {
                 alpha = 1f - 0.58f * selectionProgress()
-            },
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            }
+            .squircleSurface(
+                color = cardColor,
+                cornerRadius = ConversationPanelMetrics.ShortcutCardCornerRadius,
+            ),
     ) {
-        entries.forEach { entry ->
+        entries.forEachIndexed { index, entry ->
             val interactionSource = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(ConversationPanelMetrics.ShortcutRowHeight)
-                    .glassPress(interactionSource, enabled = enabled)
-                    .squircleSurface(
-                        color = Color.Transparent,
-                        cornerRadius = ConversationPanelMetrics.RowCornerRadius,
-                    )
                     .clickable(
                         interactionSource = interactionSource,
-                        indication = null,
+                        indication = LocalIndication.current,
                         enabled = enabled,
                         role = Role.Button,
                         onClick = entry.onClick,
@@ -783,6 +790,23 @@ private fun PaneShortcutsSection(
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = colors.onSurfaceVariantActions,
+                )
+            }
+            if (index < entries.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(
+                        start = dividerStartPadding,
+                        end = ConversationPanelMetrics.RowHorizontalPadding,
+                    ),
+                    thickness = 0.5.dp,
+                    color = dividerColor,
                 )
             }
         }
@@ -952,11 +976,8 @@ private fun PaneProjectRow(
     var showMenu by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
     val showMoreButton = expanded || isActiveProject
-    val targetBg = if (isDraftActive) {
-        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-    } else {
-        Color.Transparent
-    }
+    val selectedRowColor = if (isDark) Color.White.copy(alpha = 0.09f) else conversationPaneCardColor()
+    val targetBg = if (isDraftActive) selectedRowColor else Color.Transparent
     val bg by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(150),
@@ -1238,9 +1259,10 @@ private fun ConversationHistoryRow(
     val isDark = colors.surface.luminance() < 0.5f
     val selected = !selectionMode && isCurrentConversation
 
+    val selectedRowColor = if (isDark) Color.White.copy(alpha = 0.09f) else conversationPaneCardColor()
     val targetBackground = when {
-        selectionMode && checked -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.085f)
-        selected -> if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+        selectionMode && checked -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.09f)
+        selected -> selectedRowColor
         else -> Color.Transparent
     }
     val rowBackground by animateColorAsState(

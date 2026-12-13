@@ -167,16 +167,18 @@ fun AgentAppTheme(
     }
 }
 
+private val DefaultLightHomePaneColor = Color(0xFFF3F3F3)
 private val DefaultDarkHomeCanvasColor = Color(0xFF141414)
 private val DefaultDarkHomePaneColor = Color(0xFF1C1C1C)
 
 /**
  * 首页聊天舞台的局部 Miuix 主题投影：
  * - 设置等二级页保留 Miuix 原生配色（经典深色下为 `#000000` + `#242424` 卡片）；
- * - 聊天主舞台在经典深色下对齐 Miuix Monet 深色 HCT tone 阶梯，采用纯中性炭灰 `#141414` 作为阅读画布、
+ * - 浅色下将 `surfaceVariant` 定为 Miuix 柔和浅灰（经典 `#F3F3F3` / Monet `surfaceContainer`），
+ *   让白色玻璃按钮、搜索胶囊、快捷功能卡片与选中对话白块都能在浅灰底上通透浮起，避免白底叠白玻璃发灰；
+ * - 经典深色下对齐 Miuix Monet 深色 HCT tone 阶梯，采用纯中性炭灰 `#141414` 作为阅读画布、
  *   `#1C1C1C` 作为侧边栏与轻卡片的 `surfaceVariant`，避免纯黑眩光并让 `surface` / `surfaceVariant` /
- *   `surfaceContainer` / `surfaceContainerHigh` 四层层级自然贯通所有 Miuix 与聊天组件；
- * - 浅色与 Monet 模式直接沿用外层 Miuix 配色，仅校准 `surfaceVariant` 确保侧栏与主舞台边界清晰。
+ *   `surfaceContainer` / `surfaceContainerHigh` 四层层级自然贯通所有 Miuix 与聊天组件。
  */
 @Composable
 internal fun HomeChatTheme(content: @Composable () -> Unit) {
@@ -199,9 +201,12 @@ internal fun resolveHomeChatColors(
     isDark: Boolean,
 ): Colors {
     if (!isDark) {
-        return baseColors.copy(
-            surfaceVariant = lerp(baseColors.surface, baseColors.surfaceContainer, 0.55f),
-        )
+        val lightPane = if (appearance.monetEnabled) {
+            baseColors.surfaceContainer
+        } else {
+            DefaultLightHomePaneColor
+        }
+        return baseColors.copy(surfaceVariant = lightPane)
     }
     val pureBlack = appearance.monetEnabled && appearance.pureBlackEnabled
     val isClassicDark = !appearance.monetEnabled && baseColors.surface.luminance() <= 0.004f

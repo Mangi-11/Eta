@@ -1,9 +1,12 @@
 package io.github.mangi.eta.ui.screens.scheduled
 
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -36,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
@@ -82,10 +85,13 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.UUID
 
@@ -506,6 +512,7 @@ internal fun ScheduledTaskEditorScreen(
                         onceTriggerAtMs = System.currentTimeMillis() + onceDelayMinutes * 60_000L
                     }
                 },
+                onCardSurface = false,
             )
             Card(
                 modifier = Modifier
@@ -748,9 +755,12 @@ private fun WeekdaySelectorRow(
         6 to stringResource(R.string.scheduled_weekday_narrow_sat),
         7 to stringResource(R.string.scheduled_weekday_narrow_sun),
     )
-    val accent = MiuixTheme.colorScheme.primary
-    val inactiveBg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    val inactiveFg = MiuixTheme.colorScheme.onSurface
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val activeBg = colors.primary
+    val activeFg = colors.onPrimary
+    val inactiveBg = colors.onSurface.copy(alpha = if (isDark) 0.09f else 0.06f)
+    val inactiveFg = colors.onSurface
 
     Row(
         modifier = Modifier
@@ -764,7 +774,7 @@ private fun WeekdaySelectorRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (selected) accent else inactiveBg)
+                    .background(if (selected) activeBg else inactiveBg)
                     .clickable(role = Role.Checkbox) { onToggleDay(day) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -772,7 +782,7 @@ private fun WeekdaySelectorRow(
                     text = label,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) androidx.compose.ui.graphics.Color.White else inactiveFg,
+                    color = if (selected) activeFg else inactiveFg,
                 )
             }
         }
@@ -785,44 +795,79 @@ private fun <T> QuickOptionPillsRow(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
+    onCardSurface: Boolean = true,
 ) {
-    val accent = MiuixTheme.colorScheme.primary
-    val inactiveBg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    val inactiveFg = MiuixTheme.colorScheme.onSurface
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val inactiveBg = if (onCardSurface) {
+        colors.onSurface.copy(alpha = if (isDark) 0.09f else 0.06f)
+    } else {
+        colors.surfaceContainer
+    }
+    val inactiveFg = if (onCardSurface) colors.onSurface else colors.onSurfaceVariantSummary
+    val horizontalPadding = if (onCardSurface) 16.dp else 12.dp
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (title.isNotBlank()) {
             Text(
                 text = title,
                 fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = horizontalPadding),
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { (value, label) ->
                 val isSelected = value == selected
+                val interactionSource = remember { MutableInteractionSource() }
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) colors.primary else inactiveBg,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "quick_pill_bg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) colors.onPrimary else inactiveFg,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "quick_pill_fg",
+                )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (isSelected) accent else inactiveBg)
-                        .clickable(role = Role.RadioButton) { onSelect(value) }
+                        .glassPress(interactionSource)
+                        .squircleSurface(color = bg, cornerRadius = 18.dp)
+                        .then(
+                            if (isSelected || onCardSurface) {
+                                Modifier
+                            } else {
+                                Modifier.squircleBorder(
+                                    width = 0.5.dp,
+                                    color = colors.outline.copy(alpha = 0.28f),
+                                    cornerRadius = 18.dp,
+                                )
+                            },
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.RadioButton,
+                        ) { onSelect(value) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = label,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else inactiveFg,
+                        color = fg,
                     )
                 }
             }

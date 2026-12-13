@@ -93,13 +93,13 @@ private fun StatusIndicator(status: RunStatusUi) {
             painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MiuixTheme.colorScheme.primary,
+            tint = StatusSuccess,
         )
         RunStatusUi.Failed -> Icon(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MiuixTheme.colorScheme.primary,
+            tint = StatusError,
         )
         RunStatusUi.Cancelled -> Icon(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.More),

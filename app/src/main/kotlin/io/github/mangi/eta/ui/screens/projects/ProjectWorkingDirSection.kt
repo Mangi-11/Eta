@@ -32,13 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +59,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
@@ -173,30 +172,31 @@ internal fun ProjectWorkingDirSection(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isDark) colors.surface.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.045f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            DirectoryModeSegment(
-                label = stringResource(R.string.project_working_dir_linux),
-                selected = choice == WorkingDirChoice.Linux,
-                onClick = ::selectLinux,
-                modifier = Modifier.weight(1f),
-            )
-            DirectoryModeSegment(
-                label = stringResource(R.string.project_working_dir_android),
-                selected = choice == WorkingDirChoice.Android,
-                onClick = {
+        val linuxTabLabel = stringResource(R.string.project_working_dir_linux)
+        val androidTabLabel = stringResource(R.string.project_working_dir_android)
+        val modeTabs = remember(linuxTabLabel, androidTabLabel) { listOf(linuxTabLabel, androidTabLabel) }
+        val modeTabBackdrop = rememberLayerBackdrop()
+        GlassSegmentedTabRow(
+            tabs = modeTabs,
+            selectedIndex = if (choice == WorkingDirChoice.Android) 1 else 0,
+            onSelect = { index ->
+                if (index == 0) {
+                    selectLinux()
+                } else {
                     onChoiceChange(WorkingDirChoice.Android)
                     onEdited()
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
+                }
+            },
+            backdrop = modeTabBackdrop,
+            modifier = Modifier.fillMaxWidth(),
+            surfaceAlpha = 0f,
+            shadow = null,
+            height = 36.dp,
+            trackColor = if (isDark) colors.surface.copy(alpha = 0.55f) else colors.surfaceContainerHigh,
+            indicatorColor = if (isDark) colors.secondaryContainer else colors.background,
+            selectedContentColor = colors.onSurface,
+            contentColor = colors.onSurfaceVariantSummary,
+        )
 
         when (choice) {
             WorkingDirChoice.None -> Unit
@@ -404,14 +404,14 @@ private fun PathField(
             label = placeholder,
             useLabelAsPlaceholder = true,
             lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = MiuixTheme.textStyles.main.copy(fontFamily = EtaMonospace),
+            textStyle = MiuixTheme.textStyles.body2.copy(fontFamily = EtaMonospace),
             modifier = Modifier.weight(1f),
         )
         Box(
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(colors.primary.copy(alpha = 0.12f))
+                .background(colors.secondaryContainer)
                 .clickable(role = Role.Button, onClick = onBrowse),
             contentAlignment = Alignment.Center,
         ) {
@@ -419,7 +419,7 @@ private fun PathField(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
                 contentDescription = browseDescription,
                 modifier = Modifier.size(20.dp),
-                tint = colors.primary,
+                tint = colors.onSurface,
             )
         }
     }
@@ -437,42 +437,12 @@ private fun PreviewText(text: String, highlighted: Boolean = false, warning: Boo
         ),
         color = when {
             warning -> colors.error
-            highlighted -> colors.primary
+            highlighted -> colors.onSurfaceSecondary
             else -> colors.onSurfaceVariantSummary
         },
         maxLines = if (highlighted) 1 else 3,
         overflow = TextOverflow.Ellipsis,
     )
-}
-
-@Composable
-private fun DirectoryModeSegment(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MiuixTheme.colorScheme
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) colors.surface else Color.Transparent)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.footnote1.copy(
-                fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (selected) colors.primary else colors.onSurfaceVariantSummary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
-    }
 }
 
 /** 将 SAF OpenDocumentTree 返回的主外部存储 URI 映射为真实本地路径。 */

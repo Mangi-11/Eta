@@ -59,7 +59,7 @@ fun PermissionHealthCard(
                     color = if (issueCount == 0) {
                         MiuixTheme.colorScheme.onSurfaceVariantActions
                     } else {
-                        MiuixTheme.colorScheme.primary
+                        StatusWarning
                     },
                 )
             }
@@ -93,8 +93,8 @@ fun PermissionHealthCard(
 @Composable
 private fun PermissionStatusIcon(status: PermissionStatusUi) {
     val tint = when (status) {
-        PermissionStatusUi.Available -> MiuixTheme.colorScheme.primary
-        PermissionStatusUi.Warning -> MiuixTheme.colorScheme.primary
+        PermissionStatusUi.Available -> StatusSuccess
+        PermissionStatusUi.Warning -> StatusWarning
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> MiuixTheme.colorScheme.onSurfaceVariantActions
     }

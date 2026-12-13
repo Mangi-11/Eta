@@ -925,14 +925,14 @@ internal fun ModelBrandMark(
         Box(
             modifier = Modifier
                 .size(size)
-                .background(MiuixTheme.colorScheme.primaryContainer, CircleShape),
+                .background(MiuixTheme.colorScheme.secondaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.56f),
-                tint = MiuixTheme.colorScheme.primary,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }

@@ -114,17 +114,18 @@ internal object ConversationPanelMetrics {
     val DockIconSize = 20.dp
     val NewChatIconSize = 19.dp
 
-    val ShortcutRowHeight = 46.dp
+    val ShortcutRowHeight = 48.dp
+    val ShortcutCardCornerRadius = 16.dp
     // MiuixIcons.Symbol 视口四周带安全边距，22.dp 渲染对应约 17.dp 光学主体，匹配 15.5.sp 标题。
     val ShortcutIconSize = 22.dp
     val ShortcutIconGap = 13.dp
 
-    val FirstSectionTopPadding = 20.dp
+    val FirstSectionTopPadding = 18.dp
     val SectionTopPadding = 20.dp
     val SectionBottomPadding = 6.dp
     val RowMinHeight = 46.dp
     val RowGap = 2.dp
-    val RowCornerRadius = 13.dp
+    val RowCornerRadius = 14.dp
     val RowHorizontalPadding = 12.dp
     val RowVerticalPadding = 10.dp
     val CharacterAvatarSize = 24.dp
@@ -142,8 +143,20 @@ internal object ConversationPanelMetrics {
 @Composable
 internal fun conversationPaneContainerColor(): Color = MiuixTheme.colorScheme.surfaceVariant
 
+/**
+ * 侧栏内分组卡片与浅色选中态共用的抬升块底色：
+ * 浅色下取 `background`（纯白 / Monet tone 98）浮在柔和浅灰侧栏上，还原 Miuix 灰底白卡观感；
+ * 深色下取 `surfaceContainer`（`#242424` / Monet tone 15），与深灰侧栏拉开清晰层次。
+ */
 @Composable
-internal fun conversationPaneCardColor(): Color = MiuixTheme.colorScheme.surfaceContainer
+internal fun conversationPaneCardColor(): Color {
+    val colors = MiuixTheme.colorScheme
+    return if (colors.surface.luminance() < 0.5f) {
+        colors.surfaceContainer
+    } else {
+        colors.background
+    }
+}
 
 @Composable
 internal fun conversationPaneEdgeBorderColor(): Color {

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -31,6 +32,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBackground
+import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Immutable
@@ -104,13 +106,27 @@ private fun SessionRow(
     onClose: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val rowBackground = when {
+        row.active && isDark -> colors.surfaceContainerHighest
+        row.active -> colors.surfaceContainer
+        else -> colors.onSurface.copy(alpha = if (isDark) 0.05f else 0.04f)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .squircleBackground(
-                if (row.active) colors.tertiaryContainer else colors.surfaceContainer,
-                14.dp,
+            .squircleBackground(rowBackground, 14.dp)
+            .then(
+                if (row.active) {
+                    Modifier.squircleBorder(
+                        width = 0.75.dp,
+                        color = colors.onSurface.copy(alpha = if (isDark) 0.18f else 0.12f),
+                        cornerRadius = 14.dp,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .clickable(onClick = onSelect)
             .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -132,8 +148,8 @@ private fun SessionRow(
                 Text(
                     text = row.environment.displayName,
                     style = MiuixTheme.textStyles.body2,
-                    fontWeight = FontWeight.Medium,
-                    color = if (row.active) colors.onTertiaryContainer else colors.onSurface,
+                    fontWeight = if (row.active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = colors.onSurface,
                 )
                 Text(
                     text = if (row.active) {

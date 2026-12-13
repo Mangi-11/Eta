@@ -130,6 +130,7 @@ class ChatDarkModeThemeTest {
             AppearanceSettings(themeMode = AppearanceThemeMode.DARK, monetEnabled = false),
         )
         var settingsSurface = Color.Unspecified
+        var homeBackground = Color.Unspecified
         var homeCanvas = Color.Unspecified
         var homePane = Color.Unspecified
         var homeContainer = Color.Unspecified
@@ -142,6 +143,7 @@ class ChatDarkModeThemeTest {
                     settingsSurface = MiuixTheme.colorScheme.surface
                     HomeChatTheme {
                         val homeColors = MiuixTheme.colorScheme
+                        homeBackground = homeColors.background
                         homeCanvas = homeColors.surface
                         homePane = homeColors.surfaceVariant
                         homeContainer = homeColors.surfaceContainer
@@ -189,6 +191,17 @@ class ChatDarkModeThemeTest {
             assertEquals(Color.Black, homeCanvas)
             assertNotEquals("Pure black side pane should stay distinct from chat canvas", Color.Black, homePane)
             assertTrue(homePane.luminance() > 0.004f && homePane.luminance() < homeContainer.luminance())
+
+            // 经典浅色：侧栏为柔和 Miuix 浅灰，低于纯白卡片/玻璃控件与主画布，确保灰底白卡与玻璃按钮通透
+            appearance = AppearanceSettings(
+                themeMode = AppearanceThemeMode.LIGHT,
+                monetEnabled = false,
+            )
+            pumpFrames(frameClock)
+            assertTrue(
+                "Light side pane (${homePane.luminance()}) must sit below chat canvas (${homeCanvas.luminance()}) and card white (${homeBackground.luminance()})",
+                homePane.luminance() < homeCanvas.luminance() && homePane.luminance() < homeBackground.luminance(),
+            )
         } finally {
             recomposer.cancel()
             scope.cancel()
