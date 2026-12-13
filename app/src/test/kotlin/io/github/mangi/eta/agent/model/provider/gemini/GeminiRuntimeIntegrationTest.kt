@@ -138,7 +138,7 @@ class GeminiRuntimeIntegrationTest {
         )
         val failure = assertThrows(AgentModelFailure::class.java) {
             AgentContextCompactor(config, provider { _, _ -> error("不能发送摘要请求") }, AgentRunController())
-                .compact(messages, 0, emptySet())
+                .compact(messages, 0)
         }
         assertEquals("GEMINI_THINKING_CONTEXT_LOCKED", failure.code)
         messages += AgentMessage.assistant(content = "任务完成")

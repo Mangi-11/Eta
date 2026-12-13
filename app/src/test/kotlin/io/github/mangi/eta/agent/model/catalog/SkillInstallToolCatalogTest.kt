@@ -66,7 +66,7 @@ class SkillInstallToolCatalogTest {
         assertEquals(500, properties.getJSONObject("expectedReplacementId").getInt("maxLength"))
         assertTrue("repository" in parameters.requiredNames())
         assertTrue("paths" in parameters.requiredNames())
-        assertTrue(function.getString("description").contains("next turn"))
+        assertTrue(function.getString("description").contains("下一轮"))
     }
 
     private fun JSONArray.toolNames(): Set<String> =

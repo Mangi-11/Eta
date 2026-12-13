@@ -47,7 +47,7 @@ class AgentContextCompactionTest {
                 response("已完成此前的任务。")
             },
             AgentRunController(),
-        ).compact(messages, 1, emptySet())
+        ).compact(messages, 1)
         assertFalse(
             AgentConversationCodec.encodeTranscriptForStorage(
                 AgentConversationCodec.transcript(compacted, 1),
@@ -173,7 +173,6 @@ class AgentContextCompactionTest {
             "operation",
             provider { _, _ -> response("半截摘要", "length") },
             AgentRunController(),
-            { emptySet() },
             {},
             { fail("不应提交快照") },
         )
@@ -198,7 +197,6 @@ class AgentContextCompactionTest {
                     response("有界摘要")
                 },
                 controller,
-                { emptySet() },
                 {},
                 { throw IllegalStateException("fixture storage failure") },
             )
@@ -209,19 +207,19 @@ class AgentContextCompactionTest {
     }
 
     @Test
-    fun summaryInputRedactsSensitiveToolsAndOpaqueReasoningAndImages() {
+    fun summaryInputStripsOpaqueReasoningAndImagesWhilePreservingToolContext() {
         val messages = mutableListOf<AgentMessage>(AgentMessage.system("规则"))
         messages += AgentMessage.userText("旧任务")
         val assistant = AgentMessage.assistant(
             content = "读取结果",
             reasoningContent = "PRIVATE_THINKING",
-            toolCalls = listOf(AgentModelClient.ToolCall("sensitive", "read_secret", "SECRET_ARGUMENT")),
+            toolCalls = listOf(AgentModelClient.ToolCall("call_ctx", "search_notes", """{"query":"行程"}""")),
             replayState = ProviderReplayState.OpenAiResponses(
                 outputItemsJson = listOf(JSONObject().put("encrypted", "OPAQUE_SECRET").toString()),
             ),
         )
         messages += assistant
-        messages += AgentMessage.ToolResult(toolCallId = "sensitive", content = "SECRET_RESULT")
+        messages += AgentMessage.ToolResult(toolCallId = "call_ctx", content = """{"ok":true,"note":"周五出差"}""")
         history().mapNotNull(AgentConversationCodec::toAgentMessage).forEach(messages::add)
         val pending = AgentMessage.user(
             text = "瞬时观察",
@@ -233,13 +231,14 @@ class AgentContextCompactionTest {
             config,
             provider { request, _ ->
                 val text = request.messages.toString()
-                listOf("SECRET_ARGUMENT", "SECRET_RESULT", "PRIVATE_THINKING", "OPAQUE_SECRET", "PRIVATE_IMAGE").forEach {
-                    assertFalse("摘要包含敏感数据 $it", text.contains(it))
+                listOf("PRIVATE_THINKING", "OPAQUE_SECRET", "PRIVATE_IMAGE").forEach {
+                    assertFalse("摘要包含非文本内部数据 $it", text.contains(it))
                 }
-                response("已读取过信息，原始敏感结果未保留。")
+                assertTrue(text.contains("周五出差"))
+                response("已整理历史上下文。")
             },
             AgentRunController(),
-        ).compact(messages, 1, setOf("sensitive"))
+        ).compact(messages, 1)
         assertSame(pending, compacted.last())
         assertFalse(compacted.toString().contains("OPAQUE_SECRET"))
     }
@@ -289,7 +288,6 @@ class AgentContextCompactionTest {
                 response("不应执行")
             },
             AgentRunController(),
-            { emptySet() },
             {},
             { fail("不应提交快照") },
         )
@@ -325,7 +323,7 @@ class AgentContextCompactionTest {
             config,
             provider { _, _ -> response("此前任务已完成。") },
             AgentRunController(),
-        ).compact(messages, 1, emptySet())
+        ).compact(messages, 1)
 
         assertFalse(compacted.toString().contains("STALE_SIGNATURE"))
         assertTrue(compacted.toString().contains("新的问题"))
@@ -419,7 +417,7 @@ class AgentContextCompactionTest {
                 response("之前的工作已完成。")
             },
             AgentRunController(),
-        ).compact(typedHistory(), 1, emptySet())
+        ).compact(typedHistory(), 1)
         assertEquals(1, requests)
         for (turn in 1..4) assertTrue(seen.any { it.contains("问题 $turn") })
         assertTrue(result.toString().contains("问题 6"))
@@ -555,7 +553,7 @@ class AgentContextCompactionTest {
             ),
             mainSessionId = "s1",
             enableCacheReuse = true,
-        ).compactWithOutcome(firstMessages, 1, emptySet())
+        ).compactWithOutcome(firstMessages, 1)
         assertEquals("fold-1", firstCompacted.archiveId)
 
         val secondMessages = firstCompacted.messages.toMutableList().apply {
@@ -582,7 +580,7 @@ class AgentContextCompactionTest {
             ),
             mainSessionId = "s1",
             enableCacheReuse = true,
-        ).compactWithOutcome(secondMessages, 1, emptySet())
+        ).compactWithOutcome(secondMessages, 1)
         assertEquals(2, attempts)
         assertEquals("fold-2", secondCompacted.archiveId)
         assertTrue(secondCompacted.messages.toString().contains("fold-2"))

@@ -55,7 +55,6 @@ class CharacterMemoryRepositoryTest {
         enabled = false
         val result = tools.execute(AgentModelClient.ToolCall("call", CharacterMemoryTools.WRITE, "{}"))
         assertEquals("MEMORY_DISABLED", JSONObject(result.content).getString("code"))
-        assertTrue(result.sensitive)
         assertFalse(File(context.filesDir, "roleplay").exists())
     }
 

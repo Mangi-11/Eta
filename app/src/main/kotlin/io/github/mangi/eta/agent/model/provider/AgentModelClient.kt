@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
@@ -127,6 +128,7 @@ internal object AgentModelClient {
         rewriteReply: Boolean = false,
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
+        deviceProfile: AgentDeviceProfile? = null,
         toolFilter: ((JSONArray) -> JSONArray)? = null,
         maxRounds: Int? = null,
         repeatToolBreakerEnabled: Boolean = false,
@@ -138,46 +140,6 @@ internal object AgentModelClient {
     ): ModelResponse.Text {
         config.validate()
         val initialCapabilities = capabilitiesProvider()
-        val messages = AgentPromptBuilder.buildInitialMessages(
-            config,
-            prompt,
-            images,
-            history,
-            skillContext,
-            memoryContext,
-            rootAvailable = initialCapabilities.rootAvailable,
-            roleplayContext = roleplayContext,
-            executionContext = executionContext,
-            extraSystemContext = extraSystemContext,
-        ).toMutableList()
-        if (rewriteReply) {
-            messages[messages.lastIndex] = AgentMessage.userText(
-                "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
-                    "这不是重新执行任务；不得调用任何工具、重读设备、更新记忆或编造缺失证据。只输出替代正文。\n" +
-                    "<reply_to_rewrite>\n$prompt\n</reply_to_rewrite>",
-            )
-        } else if (!compactOnly) {
-            val initialUser = messages.last() as AgentMessage.User
-            messages[messages.lastIndex] = AssistantScreenContextProjection.attach(
-                initialUser.copy(
-                    messageId = initialUserMessageId,
-                    isRunStart = true,
-                ),
-                assistantScreenContext,
-            )
-        }
-        if (compactOnly) messages.removeAt(messages.lastIndex)
-        val transcript = mutableListOf<AgentMessage>()
-        // 旧 history 中的无效消息可能在组装时被跳过，系统边界不能由 history 条数倒推。
-        val systemCount = AgentPromptBuilder.buildSystemMessages(
-            config,
-            skillContext,
-            memoryContext,
-            initialCapabilities.rootAvailable,
-            roleplayContext,
-            executionContext,
-            extraSystemContext,
-        ).size
         fun toolsFor(capabilities: AgentToolCapabilities): List<AgentToolDefinition> {
             if (rewriteReply) return emptyList()
             val tools = AgentToolCatalog.build(
@@ -201,6 +163,46 @@ internal object AgentModelClient {
             return AgentToolDefinition.fromJsonArray(filtered)
         }
         val tools = toolsFor(initialCapabilities)
+        val initialVisibleToolNames = if (rewriteReply) emptySet() else tools.mapTo(mutableSetOf()) { it.name }
+        val initialSystemMessages = AgentPromptBuilder.buildSystemMessages(
+            config = config,
+            skillContext = skillContext,
+            memoryContext = memoryContext,
+            rootAvailable = initialCapabilities.rootAvailable,
+            roleplayContext = roleplayContext,
+            executionContext = executionContext,
+            extraSystemContext = extraSystemContext,
+            deviceProfile = deviceProfile,
+            visibleToolNames = initialVisibleToolNames,
+        )
+        val messages = buildList {
+            addAll(initialSystemMessages)
+            history.forEach { item ->
+                runCatching { AgentConversationCodec.toAgentMessage(item) }
+                    .getOrNull()
+                    ?.let(::add)
+            }
+            add(AgentMessage.user(prompt, images))
+        }.toMutableList()
+        if (rewriteReply) {
+            messages[messages.lastIndex] = AgentMessage.userText(
+                "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
+                    "这不是重新执行任务；不得调用任何工具、重读设备、更新记忆或编造缺失证据。只输出替代正文。\n" +
+                    "<reply_to_rewrite>\n$prompt\n</reply_to_rewrite>",
+            )
+        } else if (!compactOnly) {
+            val initialUser = messages.last() as AgentMessage.User
+            messages[messages.lastIndex] = AssistantScreenContextProjection.attach(
+                initialUser.copy(
+                    messageId = initialUserMessageId,
+                    isRunStart = true,
+                ),
+                assistantScreenContext,
+            )
+        }
+        if (compactOnly) messages.removeAt(messages.lastIndex)
+        val transcript = mutableListOf<AgentMessage>()
+        val systemCount = initialSystemMessages.size
         onEvent(
             AgentEvent.RunStarted(
                 initialImages = images.size,
@@ -216,6 +218,8 @@ internal object AgentModelClient {
         fun toolsForRound(): List<AgentToolDefinition> {
             val capabilities = capabilitiesProvider()
             if (capabilities.rootAvailable != promptRootAvailable) {
+                publishedTools = toolsFor(capabilities)
+                val visibleNames = if (rewriteReply) emptySet() else publishedTools.mapTo(mutableSetOf()) { it.name }
                 val systemMessages = AgentPromptBuilder.buildSystemMessages(
                     config,
                     skillContext,
@@ -224,12 +228,13 @@ internal object AgentModelClient {
                     roleplayContext,
                     executionContext,
                     extraSystemContext,
+                    deviceProfile = deviceProfile,
+                    visibleToolNames = visibleNames,
                 )
                 for (index in systemMessages.indices) {
-                    messages[index] = systemMessages[index]
+                    if (index < systemCount) messages[index] = systemMessages[index]
                 }
                 promptRootAvailable = capabilities.rootAvailable
-                publishedTools = toolsFor(capabilities)
                 return publishedTools
             }
             val published = publishedTools.mapTo(mutableSetOf()) { it.name }
@@ -283,25 +288,18 @@ internal object AgentModelClient {
                 cause = throwable,
                 contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
                 reasoningContent = loop.reasoningSnapshot(),
-                transcript = AgentToolBatchRecovery.completeInterrupted(AgentConversationCodec.transcript(
-                    transcript,
-                    0,
-                    loop.sensitiveToolCallIdsSnapshot(),
-                )),
+                transcript = AgentToolBatchRecovery.completeInterrupted(
+                    AgentConversationCodec.transcript(transcript, 0),
+                ),
             )
         }
         return ModelResponse.Text(
             content = result.content,
             contextSnapshot = if (rewriteReply) null else loop.contextSnapshot(),
             reasoningContent = result.reasoningContent,
-            transcript = AgentConversationCodec.transcript(
-                transcript,
-                0,
-                result.sensitiveToolCallIds,
-            ),
+            transcript = AgentConversationCodec.transcript(transcript, 0),
             stopReason = result.stopReason,
             sources = result.sources,
-            hasSensitiveReads = result.sensitiveToolCallIds.isNotEmpty(),
         )
     }
 
@@ -460,11 +458,6 @@ internal object AgentModelClient {
     data class ToolResult(
         val content: String,
         val images: List<ModelImage> = emptyList(),
-        /**
-         * 敏感结果仍会供当前 Agent loop 使用，但工具参数与原始结果不会进入持久会话。
-         * 最终 assistant 自己组织的答复不受此标记影响。
-         */
-        val sensitive: Boolean = false,
         val command: String? = null,
     )
 

@@ -12,7 +12,6 @@ import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.media.ModelImageBudget
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
-import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -213,7 +212,6 @@ internal class AgentLocalTools(
             if (!isToolEnabled(toolCall.name)) {
                 return@runCatching AgentModelClient.ToolResult(
                     content = errorResult("TOOL_DISABLED", "工具 ${toolCall.name} 已在工具列表中关闭，本次未执行"),
-                    sensitive = AgentSensitiveToolPolicy.isSensitive(toolCall.name),
                 )
             }
             deviceToolPermissionError(toolCall.name)?.let { return@runCatching it }
@@ -335,12 +333,6 @@ internal class AgentLocalTools(
                     message = throwable.message ?: throwable.javaClass.simpleName,
                 ),
             )
-        }.let { result ->
-            if (result.sensitive || !AgentSensitiveToolPolicy.isSensitive(toolCall.name)) {
-                result
-            } else {
-                result.copy(sensitive = true)
-            }
         }
 
     private fun executeForegroundIntent(toolName: String, action: () -> JSONObject): JSONObject {
@@ -375,8 +367,6 @@ internal class AgentLocalTools(
         } ?: return null
         return AgentModelClient.ToolResult(
             content = errorResult(error.first, error.second),
-            sensitive = toolName in DEVICE_SENSITIVE_READ_TOOL_NAMES ||
-                toolName in DEVICE_SENSITIVE_ACTION_TOOL_NAMES,
         )
     }
 
@@ -398,13 +388,11 @@ internal class AgentLocalTools(
         if (toolName == "memory_write" && !memoryWritable) {
             return AgentModelClient.ToolResult(
                 content = errorResult("REAL_MEMORY_READ_ONLY", "角色会话的现实记忆只读；剧情请使用角色记忆工具"),
-                sensitive = true,
             )
         }
         if (toolName !in MEMORY_TOOL_NAMES || memoryToolsEnabled()) return null
         return AgentModelClient.ToolResult(
             content = errorResult("MEMORY_DISABLED", "记忆已在设置中关闭"),
-            sensitive = true,
         )
     }
 

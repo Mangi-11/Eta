@@ -52,7 +52,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "set_clipboard",
-                    description = "把文本写入系统剪贴板。适合准备粘贴长文本、中文、emoji 或特殊字符。",
+                    description = "把文本写入系统剪贴板，供用户自行粘贴或跨应用复制；向当前输入框输入文本请直接使用 type_text，无需借助剪贴板。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(

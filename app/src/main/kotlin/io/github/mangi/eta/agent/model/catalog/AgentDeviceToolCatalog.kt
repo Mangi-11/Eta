@@ -117,7 +117,7 @@ internal object AgentDeviceToolCatalog {
             .put(
                 function(
                     "recent_notifications",
-                    "读取当前通知栏中的通知标题与正文。结果不写入持久会话。",
+                    "仅读取此刻仍停留在系统状态栏、未被清除的通知标题与正文。查询过去已经划掉或较早收到的通知，请使用 search_notification_history。",
                     properties(
                         "package_name" to string("可选的精确应用包名过滤", 255),
                         "limit" to integer("最多返回数量，默认 10", 1, 20),
@@ -127,7 +127,7 @@ internal object AgentDeviceToolCatalog {
             .put(
                 function(
                     "search_notification_history",
-                    "检索 Eta 在用户授予通知使用权后记录的最近 7 天通知。原始结果不写入持久会话。",
+                    "检索最近 7 天收到过的全部通知历史（含已被划掉的通知，涵盖聊天、短信、外卖、快递、日程等消息推送）；了解用户近期发生了什么或排查消息线索时优先调用此工具。",
                     properties(
                         "query" to string("可选标题或正文关键词", 200),
                         "package_name" to string("可选精确包名", 255),

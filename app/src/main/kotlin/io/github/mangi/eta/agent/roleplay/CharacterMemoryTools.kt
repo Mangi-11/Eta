@@ -65,7 +65,7 @@ internal class CharacterMemoryTools(
         }
     }
 
-    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString(), sensitive = true)
+    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString())
 
     private fun error(code: String, message: String) =
         JSONObject().put("ok", false).put("code", code).put("message", message)

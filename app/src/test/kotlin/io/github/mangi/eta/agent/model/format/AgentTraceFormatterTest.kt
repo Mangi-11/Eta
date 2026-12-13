@@ -218,7 +218,6 @@ class AgentTraceFormatterTest {
     fun genericQueryResultsShowPageSizeWithoutExposingRecords() {
         val result = AgentModelClient.ToolResult(
             """{"ok":true,"count":99,"items":[{"content":"private-record"},{"value":"private-value"}],"has_more":true,"partial":true}""",
-            sensitive = true,
         )
         assertEquals("找到 2 条短信 · 还有更多 · 采集范围有限", formatter.summarizeResult("search_messages", result))
 
@@ -417,7 +416,6 @@ class AgentTraceFormatterTest {
             "memory_get",
             AgentModelClient.ToolResult(
                 content = """{"ok":true,"bytes":321,"line_count":9,"content":"private memory"}""",
-                sensitive = true,
             ),
         )
 

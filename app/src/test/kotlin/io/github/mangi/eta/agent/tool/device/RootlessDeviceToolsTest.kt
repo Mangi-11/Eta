@@ -83,7 +83,6 @@ class RootlessDeviceToolsTest {
             assertEquals("DEVICE_UNSUPPORTED", result.getJSONObject("system_memory").getString("code"))
             val personalContext = tools.execute("create_note", JSONObject().put("content", "测试"))!!
             assertEquals("DEVICE_UNSUPPORTED", JSONObject(personalContext.content).getString("code"))
-            assertTrue(personalContext.sensitive)
         }
     }
 
@@ -105,7 +104,6 @@ class RootlessDeviceToolsTest {
             rejectingRootExecutor().use { root ->
                 val tools = AgentStructuredDeviceTools(context, NoOpLogger, root, rootAvailable = { false })
                 val result = tools.execute("recent_notifications", JSONObject().put("package_name", "example.target"))!!
-                assertTrue(result.sensitive)
                 val json = JSONObject(result.content)
                 assertTrue(json.getBoolean("ok"))
                 assertEquals(1, json.getInt("count"))

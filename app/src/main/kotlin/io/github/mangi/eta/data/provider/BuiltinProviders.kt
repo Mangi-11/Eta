@@ -13,9 +13,15 @@ import io.github.mangi.eta.data.model.ProviderSourceTypes
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object BuiltinProviders {
-    const val DEFAULT_SYSTEM_PROMPT =
+    /** 留空时完全使用内置 Agent 系统提示词，避免与 `<identity>`、`<style>` 重复或冲突。 */
+    const val DEFAULT_SYSTEM_PROMPT = ""
+
+    /** 历史上预填进内置服务商的默认系统提示词，升级时自动清空，保留用户自行编写的内容。 */
+    val LEGACY_DEFAULT_SYSTEM_PROMPTS = listOf(
+        "你是运行在 Android 设备上的手机 Agent。回答要简洁、直接，并保留必要的操作上下文。",
         "你是 Eta，运行在 Android 设备上的 AI 助手。你可以回答问题、与用户交流，也可以通过当前可用的工具了解设备情况并执行操作。" +
-            "回答使用用户的语言，简洁、直接、自然。"
+            "回答使用用户的语言，简洁、直接、自然。",
+    )
 
     const val OPENAI_ID = "builtin-openai"
     const val ANTHROPIC_ID = "builtin-anthropic"

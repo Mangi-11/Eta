@@ -147,7 +147,6 @@ class AgentContextRecoveryTest {
                 response("历史已完成。")
             },
             AgentRunController(),
-            { emptySet() },
             {},
             {},
         )
@@ -174,7 +173,6 @@ class AgentContextRecoveryTest {
                     throw AgentModelFailure(code, true, "fixture")
                 },
                 AgentRunController(),
-                { emptySet() },
                 {},
                 { fail("失败摘要不能提交") },
             )
@@ -202,7 +200,6 @@ class AgentContextRecoveryTest {
                     response(content, stop)
                 },
                 AgentRunController(),
-                { emptySet() },
                 {},
                 { fail("不应提交无效摘要") },
             )
@@ -276,7 +273,6 @@ class AgentContextRecoveryTest {
                 response("不应提交")
             },
             controller,
-            { emptySet() },
             {},
             { fail("取消时不能提交") },
         )

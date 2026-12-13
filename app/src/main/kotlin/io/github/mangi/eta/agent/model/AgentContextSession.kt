@@ -14,7 +14,6 @@ internal class AgentContextSession(
     private val operationId: String,
     private val provider: AgentProviderClient,
     private val runController: AgentRunController,
-    private val sensitiveIds: () -> Set<String>,
     private val onEvent: (AgentEvent) -> Unit,
     private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
     private val transcriptSize: () -> Int = { 0 },
@@ -115,7 +114,6 @@ internal class AgentContextSession(
             ).compactWithOutcome(
                 messages,
                 systemCount,
-                sensitiveIds(),
             )
             val candidate = outcome.messages
             runController.throwIfCancelled()
@@ -158,7 +156,7 @@ internal class AgentContextSession(
     private fun durableHistory(source: List<AgentMessage>): List<AgentModelClient.ConversationMessage> {
         val durable = source.subList(systemCount, source.size)
             .filterNot { it is AgentMessage.User && it.isTransientObservation }
-        return AgentConversationCodec.transcript(durable, 0, sensitiveIds())
+        return AgentConversationCodec.transcript(durable, 0)
     }
 
     private companion object {

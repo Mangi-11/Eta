@@ -72,6 +72,12 @@ internal interface ProviderDao {
     )
     suspend fun activateRestoredOAuthProvider(providerId: String, authMode: String, isEnabled: Boolean): Int
 
+    @Query(
+        "UPDATE model_providers SET system_prompt = '' " +
+            "WHERE TRIM(COALESCE(system_prompt, '')) IN (:legacyPrompts)"
+    )
+    suspend fun clearLegacySystemPrompts(legacyPrompts: List<String>): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertModels(models: List<ProviderModelEntity>)
 

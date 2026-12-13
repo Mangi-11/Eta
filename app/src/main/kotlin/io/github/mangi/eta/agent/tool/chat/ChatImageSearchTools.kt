@@ -55,7 +55,7 @@ internal class ChatImageSearchTools(private val root: BoundedRootCommandExecutor
                 timeoutMillis = QUERY_TIMEOUT_MS,
                 maxOutputBytes = MAX_OUTPUT_BYTES,
             )
-        if (!result.ok) return sensitive(error(unavailableCode, unavailableMessage))
+        if (!result.ok) return text(error(unavailableCode, unavailableMessage))
 
         val keyword = args.optString("query").trim().lowercase(Locale.ROOT)
         val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
@@ -73,7 +73,7 @@ internal class ChatImageSearchTools(private val root: BoundedRootCommandExecutor
                 }
                 .take(limit)
                 .toList()
-        return sensitive(
+        return text(
             JSONObject()
                 .put("ok", true)
                 .put("tool", tool)
@@ -119,8 +119,8 @@ internal class ChatImageSearchTools(private val root: BoundedRootCommandExecutor
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun sensitive(content: String) =
-        AgentModelClient.ToolResult(content = content, sensitive = true)
+    private fun text(content: String) =
+        AgentModelClient.ToolResult(content = content)
 
     private companion object {
         const val DEFAULT_LIMIT = 10

@@ -2,8 +2,8 @@ package io.github.mangi.eta.agent.subagent
 
 import android.content.Context
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
-import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
@@ -54,6 +54,7 @@ internal class SubagentExecutor(
     private val memoryContext: AgentMemoryContext,
     private val roleplayContext: RoleplayRunContext? = null,
     private val extraSystemContext: String = "",
+    private val deviceProfile: AgentDeviceProfile? = null,
     private val additionalToolsProvider: () -> JSONArray,
     private val parentToolFilter: ((JSONArray) -> JSONArray)? = null,
     private val forkHistoryProvider: () -> List<AgentModelClient.ConversationMessage> = ::emptyList,
@@ -321,6 +322,7 @@ internal class SubagentExecutor(
                 sessionId = if (effectiveForked) sessionScopeKey else "$sessionScopeKey-$subagentId",
                 operationId = "${toolCall.id}-$subagentId",
                 extraSystemContext = extraSystemContext,
+                deviceProfile = deviceProfile,
                 toolFilter = parentToolFilter,
                 maxRounds = settings.effectiveMaxSteps,
                 repeatToolBreakerEnabled = true,
@@ -426,7 +428,7 @@ internal class SubagentExecutor(
                 errorText = errorMessage,
                 usage = tracker.currentUsage(),
                 totalToolSteps = tracker.toolCount(),
-                hasSensitiveReads = tracker.hadSensitiveStep(),
+                hasSensitiveReads = false,
             )
             val terminalSnapshot = publishSnapshot(force = true)
 
@@ -722,7 +724,6 @@ internal class SubagentExecutor(
         private val lock = Any()
         private val steps = mutableListOf<SubagentStepSnapshot>()
         private var totalToolSteps = 0
-        private var sensitiveStepSeen = false
         private var status = SubagentActivitySnapshot.STATUS_RUNNING
         private var stopReason = ""
         private var currentAction = AppStrings.get(R.string.subagent_i18n_action_thinking, "正在思考…")
@@ -825,15 +826,9 @@ internal class SubagentExecutor(
 
                 is AgentEvent.ToolStarted -> {
                     finishRunningThinkingSteps()
-                    val isSensitive = AgentSensitiveToolPolicy.isSensitive(event.name)
-                    if (isSensitive) sensitiveStepSeen = true
                     val stepId = "tool-${event.round}-${event.toolCallId}"
                     val title = event.argsPreview.ifBlank { event.name }
-                    val detail = if (isSensitive) {
-                        ""
-                    } else {
-                        event.command?.trim().orEmpty().takeUtf16Safe(MAX_STEP_DETAIL_CHARS)
-                    }
+                    val detail = event.command?.trim().orEmpty().takeUtf16Safe(MAX_STEP_DETAIL_CHARS)
                     if (steps.none { it.id == stepId }) {
                         totalToolSteps += 1
                         appendStepBounded(
@@ -852,8 +847,6 @@ internal class SubagentExecutor(
                 }
 
                 is AgentEvent.ToolFinished -> {
-                    val isSensitive = AgentSensitiveToolPolicy.isSensitive(event.name)
-                    if (isSensitive) sensitiveStepSeen = true
                     val stepId = "tool-${event.round}-${event.toolCallId}"
                     val existingIndex = steps.indexOfLast { it.id == stepId }
                     val stepStatus = if (event.success == false) {
@@ -863,14 +856,10 @@ internal class SubagentExecutor(
                     }
                     if (existingIndex >= 0) {
                         val current = steps[existingIndex]
-                        val combinedDetail = if (isSensitive) {
-                            ""
-                        } else {
-                            listOfNotNull(
-                                current.detail.takeIf { it.isNotBlank() },
-                                event.resultSummary.trim().takeIf { it.isNotBlank() },
-                            ).joinToString("\n").takeUtf16Safe(MAX_STEP_DETAIL_CHARS)
-                        }
+                        val combinedDetail = listOfNotNull(
+                            current.detail.takeIf { it.isNotBlank() },
+                            event.resultSummary.trim().takeIf { it.isNotBlank() },
+                        ).joinToString("\n").takeUtf16Safe(MAX_STEP_DETAIL_CHARS)
                         steps[existingIndex] = current.copy(
                             status = stepStatus,
                             detail = combinedDetail,
@@ -966,8 +955,6 @@ internal class SubagentExecutor(
         }
 
         fun toolCount(): Int = synchronized(lock) { totalToolSteps }
-
-        fun hadSensitiveStep(): Boolean = synchronized(lock) { sensitiveStepSeen }
 
         fun fullSteps(): List<SubagentStepSnapshot> = synchronized(lock) { steps.toList() }
 

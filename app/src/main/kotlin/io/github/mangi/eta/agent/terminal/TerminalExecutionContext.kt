@@ -85,56 +85,49 @@ internal data class TerminalExecutionContext(
     fun description(rootAvailable: Boolean): String = buildString {
         val androidIdentity = identityFor(TerminalEnvironment.ANDROID, rootAvailable)
         val androidCwd = androidCwdFor(androidIdentity)
-        append("本次运行的命令和文件工具共用默认执行上下文。")
-        append("environment=linux 使用已选择的 ")
-        append(linuxEnvironment.wireName)
-        append("，backend=")
-        append(linuxBackend.wireName)
-        append("，identity=")
-        append(linuxIdentity)
-        append("，ready=")
-        append(linuxReady)
-        append("，common_tools=")
-        append(linuxCommonToolsReady)
-        append("，profiles=")
-        append(linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/"))
-        append("，默认 cwd=")
-        append(JSONObject.quote(effectiveLinuxCwd))
-        if (!projectLinuxCwd.isNullOrBlank()) append("（项目目录）")
-        append("。environment=android（工具默认）identity=")
-        append(androidIdentity)
-        append("，默认 cwd=")
-        append(JSONObject.quote(androidCwd))
-        if (!projectAndroidCwd.isNullOrBlank()) append("（项目目录）")
-        append("；已授权 Root 时直接使用 Root，未确认授权时使用 App 身份，identity=user 可显式选择普通身份。\n")
-        append("工作区：Linux ")
-        append(JSONObject.quote(linuxWorkspacePath))
-        append(" 与 Android ")
-        append(JSONObject.quote(linuxHostWorkspacePath))
-        append(" 是同一物理文件夹（bind mount，双向实时同步）")
+        val profiles = linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/")
+        appendLine("<execution_context>")
+        append("linux: ")
+            .append(linuxEnvironment.wireName)
+            .append(" (backend=").append(linuxBackend.wireName)
+            .append(", identity=").append(linuxIdentity)
+            .append(", ready=").append(linuxReady)
+            .append(", common_tools=").append(linuxCommonToolsReady)
+            .append(", profiles=").append(profiles)
+            .append(", cwd=").append(JSONObject.quote(effectiveLinuxCwd))
+            .also { if (!projectLinuxCwd.isNullOrBlank()) it.append(" [project]") }
+            .appendLine(")")
+        append("android (default): identity=")
+            .append(androidIdentity)
+            .append(", cwd=").append(JSONObject.quote(androidCwd))
+            .also { if (!projectAndroidCwd.isNullOrBlank()) it.append(" [project]") }
+            .appendLine()
+        append("workspace_bind: Linux ")
+            .append(JSONObject.quote(linuxWorkspacePath))
+            .append(" <-> Android ")
+            .append(JSONObject.quote(linuxHostWorkspacePath))
         if (linuxHostWorkspacePath != userWorkspacePath) {
-            append("，Android 侧需 Root 身份访问；identity=user 的默认目录是 App 私有工作区 ")
-            append(JSONObject.quote(userWorkspacePath))
-            append("，与工作区不互通")
+            append(" (Android Root; identity=user uses private ")
+                .append(JSONObject.quote(userWorkspacePath))
+                .append(")")
         }
-        append("。")
+        appendLine()
         if (sharedMounts.isEmpty()) {
-            append("当前未配置共享文件夹（/workspace/mounts 仅在配置后出现）。")
+            appendLine("shared_mounts: none")
         } else {
-            append("共享文件夹（Linux 挂载点 <-> Android 源目录，同一物理文件夹，Android 侧请使用源目录）：")
-            append(
-                sharedMounts.joinToString("，") { mount ->
+            append("shared_mounts: ")
+            appendLine(
+                sharedMounts.joinToString(", ") { mount ->
                     "${JSONObject.quote("${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}")} <-> ${JSONObject.quote(mount.sourcePath)}"
                 },
             )
-            append("。")
         }
         if (linuxBackend == LinuxExecutionBackend.CHROOT) {
-            append("chroot 下宿主 \"/storage/emulated/0\"（及符号链接 \"/sdcard\"）与 \"/data/local/tmp\" 已挂载至 Linux 同路径。")
+            appendLine("host_storage_in_linux: \"/storage/emulated/0\" (symlink \"/sdcard\") and \"/data/local/tmp\" mounted at same paths")
         } else {
-            append("PRoot 下若已授予所有文件访问权限，宿主 \"/storage/emulated/0\" 也会挂载至 Linux 同路径。")
+            appendLine("host_storage_in_linux: \"/storage/emulated/0\" mounted at same path when all-files permission is granted")
         }
-        append("Linux 路径按 Linux 环境解释。")
+        append("</execution_context>")
     }
 
     companion object {

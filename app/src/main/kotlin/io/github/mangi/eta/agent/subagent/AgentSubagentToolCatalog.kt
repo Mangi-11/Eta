@@ -22,17 +22,9 @@ internal object AgentSubagentToolCatalog {
     }
 
     fun schema(): JSONObject {
-        val description = buildString {
-            append("Spawn an isolated child agent to execute a focused subtask and return a structured handoff summary, keeping bulky intermediate tool outputs out of the main conversation context. ")
-            append("When multiple independent subtasks can run in parallel, issue multiple `subagent` tool calls in the same assistant turn — the runtime schedules them concurrently.\n\n")
-            append("Choosing options:\n")
-            append("- `readonly=true`: Lock the child in an executor-enforced read-only sandbox (ideal for parallel multi-source scouting across personal data, files, logs, and web pages).\n")
-            append("- `readonly=false` (default): Allow full cross-domain execution (files, Linux/Android terminal, isolated offscreen browser, and serialized background virtual-display GUI when needed).\n")
-            append("- `fork=false` (default): Start with a clean conversation history. State the goal, known paths, time ranges, package names, and expected output clearly in `prompt`.\n")
-            append("- `fork=true`: Clone all completed turns of this conversation so far (reusing the cached prompt prefix). Write only incremental instructions in `prompt` without repeating prior context.\n")
-            append("- `name`: Optional short unique slug for this subagent (e.g. `crash-log`, `gradle-build`, `web-docs`); omitted names default to `agent-1`, `agent-2`, etc.\n")
-            append("- `resume`: Pass a previous `subagent_id` (its `name` or `agent-N`) from this conversation to continue its persisted context instead of starting over.")
-        }
+        val description = "派发独立子智能体执行聚焦子任务并返回汇总结果，将冗长的中间工具输出隔离在子上下文之外。" +
+            "互不依赖的多个子任务可在同一轮并行调用。readonly=true 启用只读沙箱，适合多源检索与取证；" +
+            "fork=true 继承当前会话已完成轮次并复用前缀缓存，fork=false 以干净上下文启动。"
         val properties = JSONObject()
             .put(
                 "description",
@@ -40,7 +32,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 120)
-                    .put("description", "Short task title (3-6 words, in the user's language) shown in the chat timeline."),
+                    .put("description", "展示在时间线上的简短任务标题（3–8 字，使用用户语言）。"),
             )
             .put(
                 "name",
@@ -49,7 +41,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 32)
                     .put(
                         "description",
-                        "Optional short semantic name for a new subagent, unique in this conversation: 1-32 lower-case letters, digits, and hyphens starting with a letter (e.g. \"log-scanner\", \"ui-fixer\"); \"lead\" is reserved. Omitted names default to \"agent-1\", \"agent-2\", etc.",
+                        "可选的语义化短名，在当前会话内唯一：1–32 位小写字母、数字或连字符，以小写字母开头（如 \"crash-log\"、\"ui-fixer\"），不能为 \"lead\"；省略时默认 \"agent-1\"、\"agent-2\"。",
                     ),
             )
             .put(
@@ -58,7 +50,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 24_000)
-                    .put("description", "Task instructions for the subagent (self-contained when `fork=false`, incremental when `fork=true` or `resume` is set)."),
+                    .put("description", "交给子智能体的任务指令：fork=false 时写清目标、路径、范围与验收标准；fork=true 或使用 resume 时只写增量指令。"),
             )
             .put(
                 "readonly",
@@ -66,7 +58,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "boolean")
                     .put(
                         "description",
-                        "Optional (default false). Set true for pure research/scouting tasks so file writes, terminal execution, device mutations, and screen gestures are blocked at the execution boundary.",
+                        "可选（默认 false）。设为 true 启用执行器级只读沙箱，阻止文件写入、终端执行、设备修改与屏幕手势，适合纯调研与取证。",
                     ),
             )
             .put(
@@ -75,7 +67,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "boolean")
                     .put(
                         "description",
-                        "Optional (default false). Set true to seed the subagent with all completed turns of this conversation so far. Do not combine with `resume`.",
+                        "可选（默认 false）。设为 true 时继承当前会话截至本轮前已完成的全部轮次并复用缓存；不可与 resume 同时使用。",
                     ),
             )
             .put(
@@ -85,7 +77,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 64)
                     .put(
                         "description",
-                        "Optional `subagent_id` (e.g. \"log-scanner\" or \"agent-1\") from an earlier `subagent` result in this conversation to continue its persisted session.",
+                        "可选，传入当前会话先前返回的 subagent_id（如 \"crash-log\" 或 \"agent-1\"）以续接其上下文。",
                     ),
             )
         val parameters = JSONObject()

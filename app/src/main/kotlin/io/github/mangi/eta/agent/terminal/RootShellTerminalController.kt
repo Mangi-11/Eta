@@ -30,11 +30,49 @@ internal class RootShellTerminalController(
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     executionContext: TerminalExecutionContext? = null,
 ) : AutoCloseable {
-    private companion object {
-        const val USER_STORAGE = "/storage/emulated/0"
-        const val MAX_TIMEOUT_SECONDS = 180
-        const val MAX_OUTPUT_CHARS = 16_000
-        const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+    companion object {
+        private const val USER_STORAGE = "/storage/emulated/0"
+        private const val MAX_TIMEOUT_SECONDS = 180
+        private const val MAX_OUTPUT_CHARS = 16_000
+        private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+
+        internal fun androidCommandNotFoundHint(
+            environment: TerminalEnvironment,
+            exitCode: Int,
+            linuxReady: Boolean,
+        ): String? = if (environment == TerminalEnvironment.ANDROID && exitCode == 127 && linuxReady) {
+            "当前在 Android Shell 中未找到该命令；完整 Linux 环境已就绪，开发、脚本或数据处理请显式传 environment=\"linux\"。"
+        } else {
+            null
+        }
+
+        internal fun attachLinuxPathHintIfNeeded(
+            rawResult: String,
+            environment: TerminalEnvironment,
+            args: JSONObject,
+            linuxReady: Boolean,
+        ): String {
+            if (environment != TerminalEnvironment.ANDROID || !linuxReady) return rawResult
+            val candidatePath = args.optString("path").ifBlank { args.optString("cwd") }.trim()
+            if (!looksLikeLinuxGuestPath(candidatePath)) return rawResult
+            val json = runCatching { JSONObject(rawResult) }.getOrNull() ?: return rawResult
+            if (json.optBoolean("ok") || json.optString("code") != "FILE_NOT_FOUND" || json.has("hint")) {
+                return rawResult
+            }
+            return json.put(
+                "hint",
+                "路径 \"$candidatePath\" 属于 Linux 环境，当前为 environment=\"android\"；请显式传入 environment=\"linux\" 重试。",
+            ).toString()
+        }
+
+        private fun looksLikeLinuxGuestPath(path: String): Boolean =
+            path == "/workspace" ||
+                path.startsWith("/workspace/") ||
+                path == "/root" ||
+                path.startsWith("/root/") ||
+                path.startsWith("/home/") ||
+                path.startsWith("/usr/") ||
+                path.startsWith("/opt/")
     }
 
     private val sessions = linkedMapOf<String, TerminalSession>()
@@ -424,6 +462,10 @@ internal class RootShellTerminalController(
             .put("stderr_truncated", !mergeStderr && result.stderr.length > MAX_OUTPUT_CHARS)
             .put("output_truncated", rawStdout.length > MAX_OUTPUT_CHARS || (!mergeStderr && result.stderr.length > MAX_OUTPUT_CHARS))
             .put("session_closed", result.timedOut || session.closed)
+            .also { json ->
+                androidCommandNotFoundHint(session.environment, result.exitCode, executionContext.linuxReady)
+                    ?.let { json.put("hint", it) }
+            }
             .toString()
     }
 
@@ -575,6 +617,10 @@ internal class RootShellTerminalController(
             .put("stdout_truncated", result.outputTruncated || rawStdout.length > MAX_OUTPUT_CHARS || (mergeStderr && result.stderrTruncated))
             .put("stderr_truncated", !mergeStderr && (result.stderrTruncated || result.stderr.length > MAX_OUTPUT_CHARS))
             .put("output_truncated", result.outputTruncated || result.stderrTruncated || rawStdout.length > MAX_OUTPUT_CHARS || result.stderr.length > MAX_OUTPUT_CHARS)
+            .also { json ->
+                androidCommandNotFoundHint(environment, result.exitCode, executionContext.linuxReady)
+                    ?.let { json.put("hint", it) }
+            }
             .toString()
     }
 
@@ -622,7 +668,12 @@ internal class RootShellTerminalController(
                     )
                 }
             }
-            FileToolDispatcher.execute(backend, name, args)
+            attachLinuxPathHintIfNeeded(
+                rawResult = FileToolDispatcher.execute(backend, name, args),
+                environment = environment,
+                args = args,
+                linuxReady = executionContext.linuxReady,
+            )
         } catch (failure: FileToolException) {
             errorJson(failure.code, failure.message ?: "文件操作失败")
         } catch (_: IllegalArgumentException) {

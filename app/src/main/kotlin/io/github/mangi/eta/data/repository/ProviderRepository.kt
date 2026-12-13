@@ -195,6 +195,7 @@ internal object ProviderRepository {
                     seedOfficialModelsIfEmpty(provider.withSortOrder(nextOrder + index))
                 })
             }
+            dao().clearLegacySystemPrompts(BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS)
             val appliedRevision = SettingsDataStore.officialModelCatalogRevision()
             if (appliedRevision < OfficialModelCatalog.CURRENT_REVISION) {
                 if (appliedRevision < 2) {

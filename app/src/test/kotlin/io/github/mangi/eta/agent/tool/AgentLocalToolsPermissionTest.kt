@@ -130,15 +130,16 @@ class AgentLocalToolsPermissionTest {
     }
 
     @Test
-    fun personalContextRechecksSensitiveReadPermissionAndRedactsDeniedCalls() {
+    fun personalContextRechecksSensitiveReadPermissionBeforeExecution() {
         val enabled = AtomicBoolean(true)
         val tools = tools(rootAvailable = { true }, sensitiveReadEnabled = enabled::get,
             beforeToolExecution = { error("已关闭个人信息读取时不能进入数据源执行阶段") })
         tools.use {
             enabled.set(false)
-            val result = it.execute(AgentModelClient.ToolCall("personal", "search_bills", "{}"))
-            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(result.content).getString("code"))
-            assertTrue(result.sensitive)
+            val bills = it.execute(AgentModelClient.ToolCall("personal", "search_bills", "{}"))
+            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(bills.content).getString("code"))
+            val secret = it.execute(AgentModelClient.ToolCall("wifi", "wifi_credentials", "{}"))
+            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(secret.content).getString("code"))
         }
     }
 
@@ -201,7 +202,6 @@ class AgentLocalToolsPermissionTest {
         )
 
         assertEquals("MEMORY_DISABLED", JSONObject(result.content).getString("code"))
-        assertEquals(true, result.sensitive)
         tools.close()
     }
 
@@ -211,7 +211,6 @@ class AgentLocalToolsPermissionTest {
         try {
             val result = tools.execute(AgentModelClient.ToolCall("write", "memory_write", "{}"))
             assertEquals("REAL_MEMORY_READ_ONLY", JSONObject(result.content).getString("code"))
-            assertTrue(result.sensitive)
         } finally {
             tools.close()
         }
@@ -451,7 +450,6 @@ class AgentLocalToolsPermissionTest {
         val json = JSONObject(result.content)
         assertFalse(json.getBoolean("ok"))
         assertEquals("TOOL_DISABLED", json.getString("code"))
-        assertTrue(result.sensitive)
         tools.close()
     }
 

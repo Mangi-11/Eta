@@ -34,13 +34,11 @@ internal class AgentContextCompactor(
     fun compact(
         messages: List<AgentMessage>,
         systemCount: Int,
-        sensitiveIds: Set<String>,
-    ): List<AgentMessage> = compactWithOutcome(messages, systemCount, sensitiveIds).messages
+    ): List<AgentMessage> = compactWithOutcome(messages, systemCount).messages
 
     fun compactWithOutcome(
         messages: List<AgentMessage>,
         systemCount: Int,
-        sensitiveIds: Set<String>,
     ): CompactionOutcome {
         controller.throwIfCancelled()
         if (SignedToolContext.hasPendingResponse(messages)) {
@@ -59,7 +57,7 @@ internal class AgentContextCompactor(
         val protectedUser = history.getOrNull(latestUser)?.takeIf { latestUser < end }
         val foldedSlice = history.take(end)
         val source = foldedSlice.filterNot { it === protectedUser }
-        val durable = AgentConversationCodec.transcript(source, 0, sensitiveIds)
+        val durable = AgentConversationCodec.transcript(source, 0)
         if (durable.isEmpty()) {
             throw failure(
                 "CONTEXT_NOT_COMPACTABLE",
@@ -177,7 +175,7 @@ internal class AgentContextCompactor(
             }
         }
 
-        if (estimatedContextSize(result, sensitiveIds) >= estimatedContextSize(messages, sensitiveIds)) {
+        if (estimatedContextSize(result) >= estimatedContextSize(messages)) {
             throw failure(
                 "CONTEXT_NO_REDUCTION",
                 AppStrings.get(R.string.compactor_err_no_reduction, "摘要未能缩小上下文，原始上下文已保留。"),
@@ -199,8 +197,8 @@ internal class AgentContextCompactor(
             message
         }
 
-    private fun estimatedContextSize(messages: List<AgentMessage>, sensitiveIds: Set<String>): Int =
-        AgentConversationCodec.encodedSize(AgentConversationCodec.transcript(messages, 0, sensitiveIds))
+    private fun estimatedContextSize(messages: List<AgentMessage>): Int =
+        AgentConversationCodec.encodedSize(AgentConversationCodec.transcript(messages, 0))
 
     companion object {
         private val ARCHIVE_ID_REGEX = Regex("^fold-(\\d+)$")

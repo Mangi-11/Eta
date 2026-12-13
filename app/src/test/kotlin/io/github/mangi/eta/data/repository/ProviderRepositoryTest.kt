@@ -493,6 +493,27 @@ class ProviderRepositoryTest {
         assertTrue(expectedModelCounts.getValue(BuiltinProviders.ZHIPU_ID) > 0)
         assertTrue(expectedModelCounts.getValue(BuiltinProviders.HUNYUAN_ID) > 0)
     }
+
+    @Test
+    fun ensureBuiltInsMergedClearsLegacyDefaultSystemPromptsWhileKeepingCustomPrompts() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val openAi = (ProviderRepository.providerById(BuiltinProviders.OPENAI_ID) as OpenAiCompatibleProviderSetting)
+            .copy(systemPrompt = BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS[0])
+        val zhipu = (ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID) as OpenAiCompatibleProviderSetting)
+            .copy(systemPrompt = "  ${BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS[1]}  ")
+        val deepSeek = (ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID) as AnthropicProviderSetting)
+            .copy(systemPrompt = "思考过程请使用中文")
+
+        ProviderRepository.updateProvider(openAi)
+        ProviderRepository.updateProvider(zhipu)
+        ProviderRepository.updateProvider(deepSeek)
+
+        ProviderRepository.ensureBuiltInsMerged()
+
+        assertEquals("", ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)?.systemPrompt)
+        assertEquals("", ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID)?.systemPrompt)
+        assertEquals("思考过程请使用中文", ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID)?.systemPrompt)
+    }
 }
 
 private fun ProviderSetting.copyForTest(

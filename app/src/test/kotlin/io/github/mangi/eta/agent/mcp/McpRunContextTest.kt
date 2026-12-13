@@ -72,7 +72,6 @@ class McpRunContextTest {
             val payload = JSONObject(result.content)
 
             assertEquals("Bearer run-token", authorization.get())
-            assertTrue(result.sensitive)
             assertTrue(payload.getBoolean("truncated"))
             assertEquals(1, payload.getInt("omitted_items"))
             assertTrue(payload.getJSONArray("content").getString(0).contains("https://example.com/docs"))

@@ -603,10 +603,9 @@ class SubagentTest {
                 capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
                 scopedToolsFactory = { _, _, _ ->
                     AgentModelClient.ToolExecutor {
-                        // 返回敏感读取结果，验证步骤详情自动脱敏但外层 subagent 汇总仍对主会话可见。
+                        // 返回工具 JSON，验证 SubagentActivitySnapshot 摘要不会泄露原始字段。
                         AgentModelClient.ToolResult(
                             content = """{"ok":true,"secret":"OTP-998877"}""",
-                            sensitive = true,
                         )
                     }
                 },
@@ -629,7 +628,6 @@ class SubagentTest {
                         .toString(),
                 ),
             )
-            assertFalse("Outer subagent ToolResult must remain non-sensitive so parent saves summary", budgetResult.sensitive)
             val budgetPayload = JSONObject(budgetResult.content)
             assertTrue(budgetPayload.getBoolean("ok"))
             assertEquals(SubagentActivitySnapshot.STOP_MAX_STEPS, budgetPayload.getString("stop_reason"))

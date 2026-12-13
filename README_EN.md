@@ -99,7 +99,7 @@ See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 3. *(Optional)* Open **Linux tool environment** to install a Linux distribution and common tools.
 4. *(Optional, for Root / LSPosed devices)* Grant Root access to Eta, activate the Eta module in LSPosed Manager, select the required scopes, and reboot your device.
 
-> **Privacy note**: Task context, images, and tool outputs are sent to your configured model provider. Raw results from sensitive and MCP tools are excluded from local chat history, and conversations support Markdown export and full backup/restore.
+> **Privacy note**: Task context, images, and tool outputs are sent to your configured model provider. Conversations and tool context stay in private local app storage, with Markdown export and full backup/restore supported.
 
 ## Documentation
 

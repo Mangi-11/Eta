@@ -17,8 +17,6 @@ import org.json.JSONTokener
  */
 internal object AgentConversationCodec {
     const val IMAGE_OMITTED_TEXT = "[图片观察已在当前回合使用，未写入持久会话]"
-    const val SENSITIVE_TOOL_OMITTED_TEXT =
-        "[敏感工具参数与原始结果仅供当前回合使用，未写入持久会话]"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -178,20 +176,11 @@ internal object AgentConversationCodec {
     fun transcript(
         messages: List<AgentMessage>,
         startIndex: Int = 0,
-        sensitiveToolCallIds: Set<String> = emptySet(),
     ): List<AgentModelClient.ConversationMessage> {
         if (startIndex >= messages.size) return emptyList()
-        val redactedIds = sensitiveToolCallIds.toMutableSet()
-        for (index in startIndex until messages.size) {
-            val assistant = messages[index] as? AgentMessage.Assistant ?: continue
-            assistant.toolCalls
-                .filter { AgentSensitiveToolPolicy.isSensitive(it.name) }
-                .forEach { redactedIds += it.id }
-        }
         return buildList {
             for (index in startIndex until messages.size) {
-                val redacted = redactSensitiveToolData(messages[index], redactedIds)
-                add(durableMessage(redacted))
+                add(durableMessage(messages[index]))
             }
         }
     }
@@ -246,36 +235,6 @@ internal object AgentConversationCodec {
                     ),
                 )
             }
-        }
-    }
-
-    private fun redactSensitiveToolData(
-        source: AgentMessage,
-        sensitiveToolCallIds: Set<String>,
-    ): AgentMessage {
-        if (sensitiveToolCallIds.isEmpty()) return source
-        return when (source) {
-            is AgentMessage.ToolResult ->
-                if (source.toolCallId in sensitiveToolCallIds) {
-                    source.copy(content = SENSITIVE_TOOL_OMITTED_TEXT, images = emptyList())
-                } else {
-                    source
-                }
-            is AgentMessage.Assistant -> {
-                var changed = false
-                val blocks = source.blocks.map { block ->
-                    if (block is AgentAssistantBlock.ToolCall && block.id in sensitiveToolCallIds) {
-                        changed = true
-                        block.copy(argumentsJson = JSONObject().put("redacted", true).toString())
-                    } else {
-                        block
-                    }
-                }
-                if (changed) source.copy(blocks = blocks) else source
-            }
-            is AgentMessage.System,
-            is AgentMessage.User,
-            -> source
         }
     }
 

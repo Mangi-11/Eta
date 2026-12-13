@@ -47,13 +47,13 @@ internal object AgentFileToolCatalog {
 
     private fun properties(): JSONObject = JSONObject()
         .put("environment", JSONObject().put("type", "string").put("enum", JSONArray(listOf("android", "linux")))
-            .put("description", "文件路径所属环境（默认 android）：读写或搜索 Linux 环境内的路径（如 /workspace、/workspace/mounts/<name>、/root）时必须显式传 linux；使用 Android 宿主路径时传 android。不能使用宿主 rootfs 路径代替 guest 路径。"))
+            .put("description", "路径所属环境（默认 android；Linux 路径必传 linux，勿用宿主 rootfs 路径）。"))
         .put("identity", JSONObject().put("type", "string").put("enum", JSONArray(listOf("user", "root")))
-            .put("description", "可选的宿主执行身份；Android 已确认 Root 授权时默认 root，否则 user，与终端一致。Linux 按所选后端解析，PRoot 使用 user，chroot 使用 root。"))
-        .put("cwd", text("可选的工作目录；省略时与终端共用当前环境的默认工作区，实际路径见本次执行上下文。", 4096))
+            .put("description", "可选宿主身份（android 已授 Root 默认 root，否则 user；linux 由后端决定）。"))
+        .put("cwd", text("可选工作目录，默认当前环境工作区。", 4096))
 
-    private fun path(): JSONObject = text("绝对路径或相对于 cwd 的路径；仅接受文件系统路径，不接受 content URI。使用已导入文件的路径时操作的是该副本。", 4096)
-    private fun revision(): JSONObject = text("上一次文件或目录结果中的 revision；不同环境和身份的版本不能混用。", 256)
+    private fun path(): JSONObject = text("绝对或相对 cwd 的文件系统路径（不支持 content URI）。", 4096)
+    private fun revision(): JSONObject = text("上次返回的 revision（勿跨环境或身份混用）。", 256)
     private fun text(description: String, max: Int): JSONObject = JSONObject().put("type", "string").put("description", description).put("maxLength", max)
     private fun integer(description: String, minimum: Int, maximum: Int? = null): JSONObject =
         JSONObject().put("type", "integer").put("description", description).put("minimum", minimum)
