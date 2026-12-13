@@ -1668,4 +1668,64 @@
     <item quantity="one">%1$d chat</item>
     <item quantity="other">%1$d chats</item>
   </plurals>
+
+  <!-- File activity timeline card & full inspector sheet -->
+  <string name="file_activity_title_edit">Edit %1$s</string>
+  <string name="file_activity_title_write">Write %1$s</string>
+  <string name="file_activity_title_append">Append %1$s</string>
+  <string name="file_activity_title_read">Read %1$s</string>
+  <string name="file_activity_title_grep">Search \"%1$s\"</string>
+  <string name="file_activity_title_glob">Find %1$s</string>
+  <string name="file_activity_title_list">List %1$s</string>
+  <string name="file_activity_title_stat">Inspect %1$s</string>
+  <plurals name="file_activity_badge_lines">
+    <item quantity="one">%1$d line</item>
+    <item quantity="other">%1$d lines</item>
+  </plurals>
+  <plurals name="file_activity_badge_matches">
+    <item quantity="one">%1$d hit</item>
+    <item quantity="other">%1$d hits</item>
+  </plurals>
+  <plurals name="file_activity_badge_files">
+    <item quantity="one">%1$d file</item>
+    <item quantity="other">%1$d files</item>
+  </plurals>
+  <plurals name="file_activity_badge_items">
+    <item quantity="one">%1$d item</item>
+    <item quantity="other">%1$d items</item>
+  </plurals>
+  <plurals name="file_activity_replacements">
+    <item quantity="one">%1$d replacement</item>
+    <item quantity="other">%1$d replacements</item>
+  </plurals>
+  <plurals name="file_activity_matched_files">
+    <item quantity="one">In %1$d file</item>
+    <item quantity="other">In %1$d files</item>
+  </plurals>
+  <plurals name="file_activity_fold_lines">
+    <item quantity="one">%1$d line hidden</item>
+    <item quantity="other">%1$d lines hidden</item>
+  </plurals>
+  <plurals name="file_activity_fold_matches">
+    <item quantity="one">%1$d match hidden</item>
+    <item quantity="other">%1$d matches hidden</item>
+  </plurals>
+  <plurals name="file_activity_fold_items">
+    <item quantity="one">%1$d item hidden</item>
+    <item quantity="other">%1$d items hidden</item>
+  </plurals>
+  <string name="file_activity_open_full_diff">View full diff</string>
+  <string name="file_activity_open_full_content">View full content</string>
+  <string name="file_activity_open_all_matches">View all matches</string>
+  <string name="file_activity_open_all_items">View all items</string>
+  <string name="file_activity_wrap_on">Wrap lines</string>
+  <string name="file_activity_wrap_off">Scroll horizontally</string>
+  <string name="file_activity_truncated_notice">Content truncated to head and tail excerpts</string>
+  <string name="file_activity_meta_path">Path</string>
+  <string name="file_activity_meta_kind">Type</string>
+  <string name="file_activity_meta_size">Size</string>
+  <string name="file_activity_meta_env">Environment</string>
+  <string name="file_activity_kind_file">File</string>
+  <string name="file_activity_copy_content">Copy content</string>
+  <string name="terminal_exit_code_badge">Exit %1$d</string>
 </resources>

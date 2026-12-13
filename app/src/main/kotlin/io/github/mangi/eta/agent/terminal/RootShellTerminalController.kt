@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.terminal.files.FileToolDispatcher
 import io.github.mangi.eta.agent.terminal.files.FileToolException
 import io.github.mangi.eta.agent.terminal.files.LocalFileToolBackend
@@ -624,14 +625,19 @@ internal class RootShellTerminalController(
             .toString()
     }
 
-    fun fileTool(name: String, args: JSONObject): String {
+    fun fileTool(name: String, args: JSONObject): String =
+        fileToolResult(name, args).content
+
+    fun fileToolResult(name: String, args: JSONObject): AgentModelClient.ToolResult {
         return try {
             val environment = normalizeEnvironment(args.optString("environment", "android"))
             val rootfsPath = rootfsPathFor(environment)
             val identity = args.optString("identity").ifBlank {
                 defaultIdentity(environment)
             }.let(::normalizeIdentity)
-            environmentPreflight(identity, environment, rootfsPath)?.let { return it }
+            environmentPreflight(identity, environment, rootfsPath)?.let {
+                return AgentModelClient.ToolResult(it)
+            }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             fun checkActive() {
                 if (processSupervisor.isClosing) throw FileToolException("CANCELLED", "文件操作已取消")
@@ -668,23 +674,28 @@ internal class RootShellTerminalController(
                     )
                 }
             }
-            attachLinuxPathHintIfNeeded(
-                rawResult = FileToolDispatcher.execute(backend, name, args),
+            val detailed = FileToolDispatcher.executeDetailed(backend, name, args)
+            val content = attachLinuxPathHintIfNeeded(
+                rawResult = detailed.content,
                 environment = environment,
                 args = args,
                 linuxReady = executionContext.linuxReady,
             )
+            AgentModelClient.ToolResult(
+                content = content,
+                command = detailed.activityPayload?.encodeForWire(),
+            )
         } catch (failure: FileToolException) {
-            errorJson(failure.code, failure.message ?: "文件操作失败")
+            AgentModelClient.ToolResult(errorJson(failure.code, failure.message ?: "文件操作失败"))
         } catch (_: IllegalArgumentException) {
-            errorJson("INVALID_ARGUMENT", "文件环境、路径或参数无效")
+            AgentModelClient.ToolResult(errorJson("INVALID_ARGUMENT", "文件环境、路径或参数无效"))
         } catch (failure: org.json.JSONException) {
-            errorJson("INVALID_ARGUMENT", failure.message ?: "文件参数缺失或类型错误")
+            AgentModelClient.ToolResult(errorJson("INVALID_ARGUMENT", failure.message ?: "文件参数缺失或类型错误"))
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            errorJson("CANCELLED", "文件操作已取消")
+            AgentModelClient.ToolResult(errorJson("CANCELLED", "文件操作已取消"))
         } catch (_: java.io.IOException) {
-            errorJson("FILE_IO_ERROR", "文件环境不可访问")
+            AgentModelClient.ToolResult(errorJson("FILE_IO_ERROR", "文件环境不可访问"))
         }
     }
 

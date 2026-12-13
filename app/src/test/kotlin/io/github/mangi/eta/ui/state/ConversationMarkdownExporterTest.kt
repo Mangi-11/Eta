@@ -3,6 +3,9 @@ package io.github.mangi.eta.ui.state
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.terminal.files.DiffLine
+import io.github.mangi.eta.agent.terminal.files.DiffLineKind
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.RunTraceMessageUi
 import io.github.mangi.eta.ui.model.SuggestionChipsMessageUi
@@ -224,5 +227,35 @@ class ConversationMarkdownExporterTest {
         val match = Regex("^Eta-(.+)-\\d{8}-\\d{4}\\.md$").matchEntire(name)
         assertTrue(match != null)
         assertEquals(40, match!!.groupValues[1].length)
+    }
+
+    @Test
+    fun exportFormatsFileActivityPayloadAsReadableDiffInsteadOfRawJson() {
+        val payload = FileActivityPayload(
+            tool = "edit_file",
+            path = "/workspace/Demo.kt",
+            addedLines = 1,
+            removedLines = 1,
+            diffLines = listOf(
+                DiffLine(DiffLineKind.REMOVE, 3, null, "val x = 1"),
+                DiffLine(DiffLineKind.ADD, null, 3, "val x = 2"),
+            ),
+        )
+        val message = ToolActivityMessageUi(
+            id = "file-1",
+            toolName = "edit_file",
+            status = ToolActivityStatusUi.Success,
+            argumentsSummary = "精确编辑文件",
+            command = payload.encodeForWire(),
+            resultSummary = "已替换 1 处",
+        )
+
+        val exported = ConversationMarkdownExporter.export("t", listOf(message), labels)
+
+        assertTrue(exported.contains("`/workspace/Demo.kt`"))
+        assertTrue(exported.contains("+1 -1"))
+        assertTrue(exported.contains("```diff"))
+        assertTrue(exported.contains("+ val x = 2"))
+        assertFalse(exported.contains(FileActivityPayload.SCHEMA_V1))
     }
 }

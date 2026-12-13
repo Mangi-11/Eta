@@ -1642,4 +1642,55 @@
   <plurals name="project_conversation_count">
     <item quantity="other">%1$d 条对话</item>
   </plurals>
+
+  <!-- 文件工具时间线卡片与全量检视面板 -->
+  <string name="file_activity_title_edit">编辑 %1$s</string>
+  <string name="file_activity_title_write">写入 %1$s</string>
+  <string name="file_activity_title_append">追加 %1$s</string>
+  <string name="file_activity_title_read">读取 %1$s</string>
+  <string name="file_activity_title_grep">搜索 \"%1$s\"</string>
+  <string name="file_activity_title_glob">查找 %1$s</string>
+  <string name="file_activity_title_list">列出 %1$s</string>
+  <string name="file_activity_title_stat">查看 %1$s</string>
+  <plurals name="file_activity_badge_lines">
+    <item quantity="other">%1$d 行</item>
+  </plurals>
+  <plurals name="file_activity_badge_matches">
+    <item quantity="other">%1$d 处</item>
+  </plurals>
+  <plurals name="file_activity_badge_files">
+    <item quantity="other">%1$d 个</item>
+  </plurals>
+  <plurals name="file_activity_badge_items">
+    <item quantity="other">%1$d 项</item>
+  </plurals>
+  <plurals name="file_activity_replacements">
+    <item quantity="other">%1$d 处替换</item>
+  </plurals>
+  <plurals name="file_activity_matched_files">
+    <item quantity="other">命中 %1$d 个文件</item>
+  </plurals>
+  <plurals name="file_activity_fold_lines">
+    <item quantity="other">省略 %1$d 行</item>
+  </plurals>
+  <plurals name="file_activity_fold_matches">
+    <item quantity="other">省略 %1$d 处匹配</item>
+  </plurals>
+  <plurals name="file_activity_fold_items">
+    <item quantity="other">省略 %1$d 项</item>
+  </plurals>
+  <string name="file_activity_open_full_diff">查看完整 Diff</string>
+  <string name="file_activity_open_full_content">查看完整内容</string>
+  <string name="file_activity_open_all_matches">查看全部匹配</string>
+  <string name="file_activity_open_all_items">查看全部条目</string>
+  <string name="file_activity_wrap_on">自动换行</string>
+  <string name="file_activity_wrap_off">横向滑动</string>
+  <string name="file_activity_truncated_notice">内容较长，仅保留头尾摘要片段</string>
+  <string name="file_activity_meta_path">路径</string>
+  <string name="file_activity_meta_kind">类型</string>
+  <string name="file_activity_meta_size">大小</string>
+  <string name="file_activity_meta_env">环境</string>
+  <string name="file_activity_kind_file">文件</string>
+  <string name="file_activity_copy_content">复制内容</string>
+  <string name="terminal_exit_code_badge">退出 %1$d</string>
 </resources>

@@ -879,10 +879,13 @@ internal object AgentRuntimeWire {
                 putString("name", event.name)
                 putString("args_preview", event.argsPreview)
                 event.command?.let { raw ->
-                    val safeCommand = if (event.name == AgentSubagentToolCatalog.TOOL_NAME) {
-                        SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
-                    } else {
-                        raw
+                    val safeCommand = when {
+                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                            SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
+                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
+                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        else -> raw
                     }
                     putString("command", safeCommand)
                 }
@@ -898,11 +901,14 @@ internal object AgentRuntimeWire {
                 putInt("image_bytes", event.imageBytes)
                 event.success?.let { putBoolean("success", it) }
                 event.command?.let { raw ->
-                    val safeCommand = if (event.name == AgentSubagentToolCatalog.TOOL_NAME) {
-                        SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
-                            ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
-                    } else {
-                        raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                    val safeCommand = when {
+                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                            SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
+                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
                     putString("command", safeCommand)
                 }
