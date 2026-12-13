@@ -82,6 +82,8 @@ class DeviceStateMutationsTest {
     fun bluetoothTransitionDoesNotPretendToBeAStableState() {
         assertEquals(true, DeviceStateMutations.bluetoothState("Bluetooth Status\n state: ON\n"))
         assertEquals(false, DeviceStateMutations.bluetoothState("Bluetooth Status\n state: OFF\n"))
+        assertEquals(true, DeviceStateMutations.bluetoothState("Bluetooth Status:\n  State:         ON\n"))
+        assertEquals(false, DeviceStateMutations.bluetoothState("Bluetooth Status:\n  State:         OFF\n"))
         assertNull(DeviceStateMutations.bluetoothState("Bluetooth Status\n enabled: true\n state: TURNING_ON\n"))
         assertNull(DeviceStateMutations.bluetoothState("Permission denied"))
     }

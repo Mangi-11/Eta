@@ -173,7 +173,7 @@ internal class DeviceStateMutations(
         private val ROTATION_LOG_KEYS = setOf("accelerometer_rotation", "user_rotation")
 
         internal fun bluetoothState(output: String): Boolean? =
-            when (Regex("(?m)^\\s*state:\\s*(ON|OFF|10|12)\\s*$").find(output)?.groupValues?.get(1)) {
+            when (Regex("(?mi)^\\s*state:\\s*(ON|OFF|10|12)\\s*$").find(output)?.groupValues?.get(1)?.uppercase(Locale.ROOT)) {
                 "ON", "12" -> true
                 "OFF", "10" -> false
                 else -> null
