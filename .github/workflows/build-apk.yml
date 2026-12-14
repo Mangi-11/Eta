@@ -2,6 +2,9 @@ name: Build Release APK (self-signed)
 
 # 只为产出可下载的 APK；签名证书在 runner 上临时生成，不涉及仓库 Secrets。
 on:
+  push:
+    branches:
+      - ci-build
   workflow_dispatch:
     inputs:
       ref_label:
