@@ -11,7 +11,11 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal class LoopbackAuthorizationReceiver(port: Int = CodexOAuth.CALLBACK_PORT) : AutoCloseable {
+internal class LoopbackAuthorizationReceiver(
+    port: Int = CodexOAuth.CALLBACK_PORT,
+    private val expectedIssuer: String? = OAuthProvider.OPENAI.issuer,
+    private val requireIssuer: Boolean = false,
+) : AutoCloseable {
     private val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 1_000 }
     val redirectUri: String = "http://127.0.0.1:${server.localPort}/auth/callback"
 
@@ -87,7 +91,9 @@ internal class LoopbackAuthorizationReceiver(port: Int = CodexOAuth.CALLBACK_POR
         }
         val receivedState = value("state") ?: invalid()
         if (!MessageDigest.isEqual(state.toByteArray(Charsets.UTF_8), receivedState.toByteArray(Charsets.UTF_8))) invalid()
-        value("iss")?.let { if (it != OAuthProvider.OPENAI.issuer) invalid() }
+        val receivedIssuer = value("iss")
+        if (requireIssuer && expectedIssuer != null && receivedIssuer == null) invalid()
+        if (receivedIssuer != null && expectedIssuer != null && receivedIssuer != expectedIssuer) invalid()
         value("error")?.let {
             throw ProviderAuthException(
                 "oauth_access_denied",

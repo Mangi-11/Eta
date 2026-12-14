@@ -47,4 +47,10 @@
     <string name="mcp_err_http_status">MCP request failed: HTTP %1$d %2$s</string>
     <string name="mcp_err_protocol_code">MCP protocol error: code=%1$d %2$s</string>
     <string name="mcp_err_invalid_url">Invalid MCP URL.</string>
+    <string name="mcp_oauth_err_discovery_failed">Could not discover OAuth metadata for this MCP server.</string>
+    <string name="mcp_oauth_err_invalid_metadata">OAuth authorization metadata is invalid.</string>
+    <string name="mcp_oauth_err_pkce_unsupported">This OAuth server does not advertise required PKCE S256 support.</string>
+    <string name="mcp_oauth_err_registration_unsupported">Dynamic client registration is not supported; enter a pre-registered Client ID in advanced options.</string>
+    <string name="mcp_oauth_err_registration_failed">Dynamic OAuth client registration failed (HTTP %1$d).</string>
+    <string name="mcp_oauth_err_reauth_required">MCP OAuth authorization has expired; please authorize again.</string>
 </resources>

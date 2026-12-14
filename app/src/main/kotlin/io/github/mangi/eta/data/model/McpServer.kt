@@ -11,6 +11,47 @@ internal object McpProtocolMode {
 internal object McpAuthorizationType {
     const val NONE = "none"
     const val BEARER = "bearer"
+    const val OAUTH = "oauth"
+}
+
+/** 单个 MCP 服务器的 OAuth 2.1 加密凭据快照；仅保存于 Android Keystore 密文存储中。 */
+@Serializable
+internal data class McpOAuthCredential(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresAt: Long? = null,
+    val scope: String = "",
+    val clientId: String = "",
+    val clientSecret: String = "",
+    val tokenEndpointAuthMethod: String = "none",
+    val issuer: String = "",
+    val authorizationEndpoint: String = "",
+    val tokenEndpoint: String = "",
+    val revocationEndpoint: String? = null,
+    val resource: String = "",
+    val customClientId: String = "",
+    val customClientSecret: String = "",
+    val customScope: String = "",
+    val needsReauthorization: Boolean = false,
+) {
+    val isAuthorized: Boolean
+        get() = !needsReauthorization && accessToken.isNotBlank()
+
+    fun isExpiredOrExpiring(nowMillis: Long, marginMillis: Long = 60_000L): Boolean {
+        val expiry = expiresAt ?: return false
+        return expiry <= nowMillis + marginMillis
+    }
+
+    fun withoutTokens(needsReauth: Boolean = true): McpOAuthCredential = copy(
+        accessToken = "",
+        refreshToken = "",
+        expiresAt = null,
+        needsReauthorization = needsReauth,
+    )
+
+    override fun toString(): String =
+        "McpOAuthCredential(authorized=$isAuthorized, hasRefresh=${refreshToken.isNotBlank()}, " +
+            "needsReauthorization=$needsReauthorization)"
 }
 
 internal enum class McpDiscoveryTruncation(val wireValue: String) {

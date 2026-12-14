@@ -47,4 +47,10 @@
     <string name="mcp_err_http_status">MCP 請求失敗：HTTP %1$d %2$s</string>
     <string name="mcp_err_protocol_code">MCP 協定錯誤：code=%1$d %2$s</string>
     <string name="mcp_err_invalid_url">MCP 位址無效</string>
+    <string name="mcp_oauth_err_discovery_failed">無法發現此 MCP 伺服器的 OAuth 授權設定</string>
+    <string name="mcp_oauth_err_invalid_metadata">OAuth 授權中繼資料無效</string>
+    <string name="mcp_oauth_err_pkce_unsupported">此 OAuth 授權服務不支援必需的 PKCE S256 驗證</string>
+    <string name="mcp_oauth_err_registration_unsupported">此伺服器不支援動態用戶端註冊，請在進階選項中填寫預先註冊的 Client ID</string>
+    <string name="mcp_oauth_err_registration_failed">動態註冊 OAuth 用戶端失敗（HTTP %1$d）</string>
+    <string name="mcp_oauth_err_reauth_required">MCP OAuth 授權已失效，請重新授權</string>
 </resources>

@@ -4,6 +4,7 @@ import android.util.Base64
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
@@ -75,17 +76,34 @@ internal class McpRunSnapshot(
             val loaded = mutableListOf<Pair<McpServerSetting, String?>>()
             val now = System.currentTimeMillis()
             McpServerRepository.enabledServers().forEach { configured ->
-                val bearerToken = McpServerRepository.bearerToken(configured.id)
+                val bearerToken = runCatching {
+                    McpOAuthManager.resolveAccessToken(configured)
+                }.getOrElse { failure ->
+                    if (failure is McpOAuthException) {
+                        AndroidAgentLogger.warn(
+                            "MCP OAuth token unavailable for run: serverId=${configured.id} code=${failure.code}",
+                        )
+                    }
+                    null
+                }
                 val needsRefresh = configured.lastProtocolVersion == null ||
                     configured.lastProtocolVersion == McpProtocolMode.LATEST &&
                     (configured.toolsExpireAt == null || configured.toolsExpireAt <= now)
-                val server = if (needsRefresh) {
+                val canAttemptRefresh = configured.authorizationType != McpAuthorizationType.OAUTH ||
+                    !bearerToken.isNullOrBlank()
+                val server = if (needsRefresh && canAttemptRefresh) {
                     runCatching {
-                        McpServerManager.discover(configured, bearerToken).also {
+                        McpServerManager.discover(
+                            server = configured,
+                            bearerToken = bearerToken,
+                            onUnauthorizedRefresh = { rejected ->
+                                McpOAuthManager.refreshOnUnauthorized(configured, rejected)
+                            },
+                        ).also {
                             McpServerRepository.update(it)
                         }
                     }.getOrNull()
-                        ?: return@forEach
+                        ?: if (configured.tools.isNotEmpty()) configured else return@forEach
                 } else {
                     configured
                 }
@@ -215,19 +233,51 @@ internal class McpToolExecutor(
         }
     }
 
-    private fun invokeTool(tool: McpRunTool, arguments: JSONObject): AgentModelClient.ToolResult =
-        runCatching {
+    private fun invokeTool(tool: McpRunTool, arguments: JSONObject): AgentModelClient.ToolResult {
+        if (tool.server.authorizationType == McpAuthorizationType.OAUTH && tool.bearerToken.isNullOrBlank()) {
+            return failure(
+                code = "MCP_OAUTH_REAUTH_REQUIRED",
+                message = "MCP 服务器「${tool.server.name}」的 OAuth 授权已失效或未完成，请前往「设置 → MCP 服务器」重新授权",
+            )
+        }
+        return runCatching {
             val client = synchronized(lifecycleLock) {
                 if (closed) return failure("MCP_EXECUTOR_CLOSED", "MCP 工具执行器已关闭")
                 clients[tool.server.id] ?: McpHttpClient(
                     server = tool.server,
                     bearerToken = tool.bearerToken,
+                    onUnauthorizedRefresh = if (tool.server.authorizationType == McpAuthorizationType.OAUTH) {
+                        { rejected -> McpOAuthManager.refreshOnUnauthorized(tool.server, rejected) }
+                    } else {
+                        null
+                    },
                 ).also { clients[tool.server.id] = it }
             }
             adaptResult(tool, client.callTool(tool.definition, arguments))
-        }.getOrElse {
-            failure("MCP_CALL_FAILED", "MCP 工具调用失败")
+        }.getOrElse { failure ->
+            when {
+                failure is McpOAuthException && failure.requiresReauthorization -> failure(
+                    code = "MCP_OAUTH_REAUTH_REQUIRED",
+                    message = "MCP 服务器「${tool.server.name}」的 OAuth 授权已过期，请前往「设置 → MCP 服务器」重新授权",
+                )
+                failure is McpHttpStatusException && isOAuthAuthFailure(tool.server, failure) -> failure(
+                    code = "MCP_OAUTH_REAUTH_REQUIRED",
+                    message = "MCP 服务器「${tool.server.name}」需要重新完成 OAuth 授权，请前往「设置 → MCP 服务器」重新授权",
+                )
+                else -> failure("MCP_CALL_FAILED", "MCP 工具调用失败")
+            }
         }
+    }
+
+    private fun isOAuthAuthFailure(server: McpServerSetting, failure: McpHttpStatusException): Boolean {
+        if (server.authorizationType != McpAuthorizationType.OAUTH) return false
+        if (failure.code == 401) return true
+        if (failure.code == 403) {
+            val challenge = failure.wwwAuthenticate?.let { McpOAuthClient.parseBearerChallenge(it.lines()) }
+            return challenge?.error == "insufficient_scope"
+        }
+        return false
+    }
 
     private fun adaptResult(tool: McpRunTool, result: JSONObject): AgentModelClient.ToolResult {
         val resultType = result.optString("resultType")

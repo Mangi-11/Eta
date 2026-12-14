@@ -10,7 +10,8 @@ internal object McpServerManager {
     fun discover(
         server: McpServerSetting,
         bearerToken: String?,
-    ): McpServerSetting = McpHttpClient(server, bearerToken).use { client ->
+        onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
+    ): McpServerSetting = McpHttpClient(server, bearerToken, onUnauthorizedRefresh).use { client ->
         val discovery = client.discoverTools()
         discovery.truncation?.let { reason ->
             AndroidAgentLogger.warn(
@@ -36,7 +37,12 @@ internal object McpServerManager {
         val server = requireNotNull(McpServerRepository.serverById(serverId)) {
             AppStrings.get(R.string.mcp_err_server_not_found, "MCP 服务器不存在")
         }
-        val refreshed = discover(server, McpServerRepository.bearerToken(serverId))
+        val accessToken = McpOAuthManager.resolveAccessToken(server)
+        val refreshed = discover(
+            server = server,
+            bearerToken = accessToken,
+            onUnauthorizedRefresh = { rejected -> McpOAuthManager.refreshOnUnauthorized(server, rejected) },
+        )
         McpServerRepository.update(refreshed)
         return refreshed
     }
