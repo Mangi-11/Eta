@@ -55,6 +55,8 @@
     <string name="trace_arg_skills_list_curated">Browse curated skills</string>
     <string name="trace_arg_skills_inspect_github">Inspect skill details</string>
     <string name="trace_arg_skills_install_from_github">Install skill</string>
+    <string name="trace_arg_mcp_search_tools">Search MCP tools</string>
+    <string name="trace_arg_mcp_call_tool">Call MCP tool</string>
     <string name="trace_arg_search_notes">Search notes</string>
     <string name="trace_arg_search_system_memories">Search system memories</string>
     <string name="trace_arg_read_personal_item">Read item details</string>

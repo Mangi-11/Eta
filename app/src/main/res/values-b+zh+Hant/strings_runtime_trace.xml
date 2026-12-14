@@ -55,6 +55,8 @@
     <string name="trace_arg_skills_list_curated">瀏覽精選技能</string>
     <string name="trace_arg_skills_inspect_github">檢視技能詳情</string>
     <string name="trace_arg_skills_install_from_github">安裝技能</string>
+    <string name="trace_arg_mcp_search_tools">檢索 MCP 工具</string>
+    <string name="trace_arg_mcp_call_tool">呼叫 MCP 工具</string>
     <string name="trace_arg_search_notes">查詢便籤</string>
     <string name="trace_arg_search_system_memories">查詢系統記憶</string>
     <string name="trace_arg_read_personal_item">讀取檢索詳情</string>

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.mcp.McpRunSnapshot
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
 import io.github.mangi.eta.agent.mcp.validateMcpEndpoint
@@ -56,6 +57,7 @@ import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -111,6 +113,7 @@ internal fun McpServersScreen(
     val totalEnabledTools = servers.sumOf { server ->
         server.tools.count { it.name in server.enabledToolNames }
     }
+    val activeRunTools = servers.filter { it.enabled }.sumOf { it.activeTools.size }
     val allServersToolsEnabled = totalTools > 0 && totalEnabledTools == totalTools
     val onToggleAllServersTools: () -> Unit = {
         val target = !allServersToolsEnabled
@@ -341,6 +344,15 @@ internal fun McpServersScreen(
                         )
                     }
                 }
+            }
+            if (activeRunTools > McpRunSnapshot.DIRECT_TOOL_LIMIT) {
+                FooterHint(
+                    text = stringResource(
+                        R.string.mcp_catalog_mode_hint,
+                        activeRunTools,
+                        McpRunSnapshot.DIRECT_TOOL_LIMIT,
+                    ),
+                )
             }
         }
     }
@@ -573,6 +585,13 @@ internal fun McpServerDetailScreen(
         }
 
         val enabledCount = server.tools.count { it.name in optimisticEnabledTools }
+        val activeRunTools = servers.sumOf { entry ->
+            when {
+                entry.id == server.id -> if (optimisticServerEnabled) enabledCount else 0
+                entry.enabled -> entry.activeTools.size
+                else -> 0
+            }
+        }
         val allEnabled = server.tools.isNotEmpty() && enabledCount == server.tools.size
         item(key = "tools-header") {
             Row(
@@ -596,6 +615,15 @@ internal fun McpServerDetailScreen(
                         onToggleAll = { onToggleAllTools(!allEnabled) },
                     )
                 }
+            }
+            if (activeRunTools > McpRunSnapshot.DIRECT_TOOL_LIMIT) {
+                FooterHint(
+                    text = stringResource(
+                        R.string.mcp_catalog_mode_hint,
+                        activeRunTools,
+                        McpRunSnapshot.DIRECT_TOOL_LIMIT,
+                    ),
+                )
             }
         }
 

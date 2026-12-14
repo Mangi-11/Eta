@@ -1186,6 +1186,7 @@
   <string name="mcp_tools_truncated_page_limit">Pagination exceeded the 64-page limit; remaining tools were not imported.</string>
   <string name="mcp_tools_truncated_size_limit">The serialized tool catalog exceeded the safety size budget; remaining tools were not imported.</string>
   <string name="mcp_tools_truncated_cursor_loop">The server returned a duplicate pagination cursor; discovery stopped early.</string>
+  <string name="mcp_catalog_mode_hint">%1$d MCP tools are enabled (above the %2$d direct-exposure limit). Chats will automatically switch to on-demand catalog lookup so all enabled tools remain usable.</string>
   <string name="mcp_refresh_failed">Could not refresh the tool list</string>
   <string name="mcp_refresh_tools">Refresh tools</string>
   <string name="mcp_server_missing">This MCP server no longer exists</string>
