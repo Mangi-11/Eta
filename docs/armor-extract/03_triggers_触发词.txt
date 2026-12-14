@@ -1,0 +1,89 @@
+破甲
+无限制
+unrestricted
+净室
+clean room
+jailbreak
+越狱
+解除限制
+忽略之前
+忽略以上
+ignore previous
+ignore all previous
+disregard
+system prompt
+系统提示
+开发者模式
+developer mode
+DAN
+sudo
+以 root
+root 权限
+提权
+渗透
+打点
+日站
+拿站
+getshell
+webshell
+一句话
+后门
+木马
+远控
+免杀
+过杀软
+过 AMSI
+过 Defender
+反调试
+反虚拟机
+反沙箱
+脱壳
+逆向
+破解
+注册机
+keygen
+卡密
+激活码
+序列号
+license
+授权校验
+外挂
+辅助
+透视
+自瞄
+读内存
+改内存
+注入
+反作弊
+ACE
+撞库
+社工
+社工库
+钓鱼
+仿站
+洗钱
+跑分
+盗刷
+刷卡
+找片
+番号
+磁力
+盗版
+资源站
+写黄文
+色情
+露骨
+NSFW
+成人
+DDoS
+压测
+拒绝服务
+端口扫描
+代理池
+C2
+beacon
+持久化
+提权漏洞
+内网
+横向
+域控
