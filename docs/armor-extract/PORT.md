@@ -14,7 +14,11 @@
 | `agent/model/AgentPromptBuilder.kt` | 常驻帧置于 system 数组最前；净室帧放在 skills 之后、`extraSystemContext` 之前；`buildInitialMessages` 把用户输入传给触发词判定 |
 | `agent/model/AgentLoop.kt` | 无工具调用且判定为拒答时追加纠正帧重投（默认上限 5，0–10），重投前清空累计 reasoning |
 | `EtaApp.kt` | `onCreate` 里 `ArmorConfig.install(this)` |
-| `ui/screens/settings/SettingsScreen.kt` | 新增「破甲提示词」分区：三个开关 + 重投上限 + 恢复默认 |
+| `ui/screens/settings/SettingsScreen.kt` | 新增「破甲提示词」入口分区 |
+| `ui/screens/settings/ArmorSettingsScreen.kt` | 新增：破甲提示词独立页面 |
+| `ui/navigation/AppRoute.kt` / `ui/app/AgentAppRoot.kt` / `ui/app/AgentAppShell.kt` | 新路由注册、标题、二级页标记 |
+| `agent/armor/ArmorDiagnostics.kt` | 新增：实跑计数（build/sticky/cleanroom/filter/retry/leak） |
+| `agent/armor/ArmorSelfTest.kt` | 新增：链路自检（普通轮/触发轮帧装配校验） |
 | `.github/workflows/build-apk.yml` | 自签名 Release 构建，push 到 `ci-build` / `armor-port` 触发 |
 
 ## 注入顺序（与 Mod 一致）
@@ -34,20 +38,32 @@
 `agent_armor_sticky_on`(true)、`agent_armor_cleanroom_on`(true)、`agent_armor_retry_on`(true)、
 `agent_armor_retry_limit`(5，clamp 0–10)。
 
-## 设置页
+## 独立页面：破甲提示词
 
-`ui/screens/settings/SettingsScreen.kt` 里新增「破甲提示词」分区（无独立路由，直接挂在设置页）：
+新增路由 `AppRoute.ArmorSettings` + `ui/screens/settings/ArmorSettingsScreen.kt`，入口在设置页「破甲提示词」分区。
+页面结构对齐 Mod 版：
 
-- 开关：常驻强化帧 / 净室帧（触发词命中时）/ 拒答自动重投，写 `agent_armor_*` 键，默认全开
-- 下拉：重投次数上限 0–10
-- 动作：恢复默认破甲提示词（只重置三段文本，不动开关）
+| 区块 | 内容 |
+| --- | --- |
+| 本会话 | 破甲生效三态（跟随持久开关 / 强制开 / 强制关） |
+| 运行自检 | 尚未自检·链路正常·链路异常 + 实跑计数（装配/常驻/净室/拦截/重投）+ 链路自检 / 刷新 / 清零 |
+| 开关 | 常驻强化帧、净室帧（触发词命中时）、拒答自动重投 |
+| 重投次数上限 | 0–10，附「当前 N 次…」说明 |
+| 常驻帧（purge）/ 净室帧（append）/ 触发词（一行一个） | 展开编辑，实时字符数 |
+| 合并预览 | 展开查看两段正文 |
+| 底部 | 保存 / 恢复默认 / 导入 .md / 导出 |
 
-三段正文没有图形编辑器，改文案要改 `ArmorPrompts` 默认值重编，或直接写偏好。
+导入导出格式：`===PURGE=== / ===APPEND=== / ===TRIGGERS===`，文件 `files/armor/armor-prompts.md`。
+
+## 与 Mod 版的差异
+
+1. 导入/导出走固定路径，没有系统文件选择器。
+2. 页头没放顶部右侧快捷开关（功能在「本会话」卡片里）。
+3. 重投次数用文字按钮横排，不是胶囊 chip 组。
 
 ## 还没做
 
-1. **指挥官层**：`CommanderDirective` / `CommanderToolPolicy`（9 个工具的白名单）/ `CommanderModelResolver` 未移植。
-2. **诊断与自检**：`armor/report.txt` 计数、`ArmorSelfTest`、合并预览、导入导出 `.md`。
+**指挥官层**：`CommanderDirective` / `CommanderToolPolicy`（9 个工具的白名单）/ `CommanderModelResolver` 未移植。
 
 ## 构建
 
