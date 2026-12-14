@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - ci-build
+      - armor-port
   workflow_dispatch:
     inputs:
       ref_label:
@@ -34,20 +35,35 @@ jobs:
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
 
-      - name: 生成本次构建用的签名证书
+      - name: 还原发布证书（优先仓库 Secrets，缺失时临时生成）
+        env:
+          ETA_RELEASE_KEYSTORE_BASE64: ${{ secrets.ETA_RELEASE_KEYSTORE_BASE64 }}
+          ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_RELEASE_STORE_PASSWORD }}
+          ETA_RELEASE_KEY_ALIAS: ${{ secrets.ETA_RELEASE_KEY_ALIAS }}
+          ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          PASS="etabuild-$(date +%s)"
-          keytool -genkeypair -noprompt \
-            -keystore "$RUNNER_TEMP/build.jks" -storetype PKCS12 \
-            -alias etabuild -keyalg RSA -keysize 4096 -validity 10000 \
-            -storepass "$PASS" -keypass "$PASS" \
-            -dname "CN=Eta CI Build, OU=CI, O=Eta, L=Unknown, ST=Unknown, C=CN"
+          if [[ -n "${ETA_RELEASE_KEYSTORE_BASE64:-}" && -n "${ETA_RELEASE_STORE_PASSWORD:-}" \
+                && -n "${ETA_RELEASE_KEY_ALIAS:-}" && -n "${ETA_RELEASE_KEY_PASSWORD:-}" ]]; then
+            printf '%s' "$ETA_RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/eta-release.jks"
+            echo "签名方式：仓库 Secrets 中的固定证书"
+          else
+            PASS="etabuild-$(date +%s)"
+            keytool -genkeypair -noprompt \
+              -keystore "$RUNNER_TEMP/eta-release.jks" -storetype PKCS12 \
+              -alias etabuild -keyalg RSA -keysize 4096 -validity 36500 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Eta CI Build, OU=CI, O=Eta, L=Unknown, ST=Unknown, C=CN"
+            ETA_RELEASE_STORE_PASSWORD="$PASS"
+            ETA_RELEASE_KEY_ALIAS=etabuild
+            ETA_RELEASE_KEY_PASSWORD="$PASS"
+            echo "::warning::未配置 ETA_RELEASE_* Secrets，本次使用临时证书，安装包无法覆盖升级。"
+          fi
           {
-            echo "ETA_RELEASE_STORE_FILE=$RUNNER_TEMP/build.jks"
-            echo "ETA_RELEASE_STORE_PASSWORD=$PASS"
-            echo "ETA_RELEASE_KEY_ALIAS=etabuild"
-            echo "ETA_RELEASE_KEY_PASSWORD=$PASS"
+            echo "ETA_RELEASE_STORE_FILE=$RUNNER_TEMP/eta-release.jks"
+            echo "ETA_RELEASE_STORE_PASSWORD=$ETA_RELEASE_STORE_PASSWORD"
+            echo "ETA_RELEASE_KEY_ALIAS=$ETA_RELEASE_KEY_ALIAS"
+            echo "ETA_RELEASE_KEY_PASSWORD=$ETA_RELEASE_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
       - name: 构建 Release
