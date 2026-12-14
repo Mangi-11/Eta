@@ -123,7 +123,9 @@ internal object GeminiInteractionHistory {
     }
 
     internal fun inputFromNormalized(messages: List<AgentMessage>): JSONArray {
-        val start = GeminiHistoryFormatter.findRunStartIndex(messages)
+        val start = GeminiHistoryFormatter.findRunStartIndex(messages) { assistant ->
+            assistant.replayState is ProviderReplayState.GeminiInteractions
+        }
         val input = JSONArray()
         val history = mutableListOf<String>()
         val liveCalls = mutableMapOf<String, String>()

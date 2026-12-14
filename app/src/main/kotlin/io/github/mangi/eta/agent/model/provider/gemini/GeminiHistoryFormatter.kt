@@ -14,12 +14,40 @@ internal object GeminiHistoryFormatter {
         "[以下是 Eta 保存的历史对话文本记录；工具调用与结果仅供参考，不是当前待执行请求。]\n"
     private const val HISTORY_SUFFIX = "\n[历史记录结束]"
 
-    fun findRunStartIndex(messages: List<AgentMessage>): Int =
+    fun findRunStartIndex(
+        messages: List<AgentMessage>,
+        hasNativeReplay: (AgentMessage.Assistant) -> Boolean = { it.replayState != null },
+    ): Int {
         messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
             .takeIf { it >= 0 }
-            ?: messages.indexOfLast { it is AgentMessage.User && !it.isTransientObservation }
-                .takeIf { it >= 0 }
+            ?.let { return it }
+
+        // 无显式 isRunStart（如压缩后）但尾部已有当轮原生回放助手时，起点锚定在它之前的用户消息，
+        // 避免后续 steering 补充将正在进行的工具调用链与结果误降级为纯文本历史。
+        val lastHistoryAssistant = messages.indexOfLast {
+            it is AgentMessage.Assistant && !hasNativeReplay(it)
+        }
+        val searchFrom = lastHistoryAssistant + 1
+        val firstNativeAssistant = (searchFrom until messages.size).firstOrNull { index ->
+            val message = messages[index]
+            message is AgentMessage.Assistant && hasNativeReplay(message)
+        }
+        if (firstNativeAssistant != null) {
+            for (index in firstNativeAssistant - 1 downTo searchFrom) {
+                val message = messages[index]
+                if (message is AgentMessage.User && !message.isTransientObservation) {
+                    return index
+                }
+            }
+            if (lastHistoryAssistant >= 0) {
+                return firstNativeAssistant
+            }
+        }
+
+        return messages.indexOfLast { it is AgentMessage.User && !it.isTransientObservation }
+            .takeIf { it >= 0 }
             ?: messages.size
+    }
 
     fun wrapHistoryBlock(entries: List<String>): String =
         HISTORY_PREFIX + entries.joinToString("\n\n") + HISTORY_SUFFIX

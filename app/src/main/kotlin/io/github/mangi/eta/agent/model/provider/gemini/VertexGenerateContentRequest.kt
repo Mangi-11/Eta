@@ -122,6 +122,12 @@ internal object VertexContentHistory {
         val originalId: String?,
     )
 
+    private enum class TurnKind {
+        USER_CONTENT,
+        FUNCTION_RESPONSE,
+        MODEL,
+    }
+
     fun contents(
         rawMessages: List<AgentMessage>,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
@@ -140,52 +146,88 @@ internal object VertexContentHistory {
         messages: List<AgentMessage>,
         endpoint: EndpointKind = EndpointKind.VERTEX_GENERATE_CONTENT,
     ): JSONArray {
-        val start = GeminiHistoryFormatter.findRunStartIndex(messages)
+        val start = GeminiHistoryFormatter.findRunStartIndex(messages) { assistant ->
+            nativeReplayParts(assistant, endpoint) != null
+        }
 
         val result = JSONArray()
+        var lastTurnKind: TurnKind? = null
         val history = mutableListOf<String>()
-        val liveCalls = mutableMapOf<String, LiveCall>()
+        val activeBatchOrder = mutableListOf<String>()
+        val pendingCalls = mutableMapOf<String, LiveCall>()
+        val recordedResponses = mutableMapOf<String, JSONObject>()
+        val deferredUserParts = mutableListOf<JSONObject>()
 
-        fun appendTurn(role: String, parts: JSONArray) {
+        fun appendTurn(role: String, kind: TurnKind, parts: JSONArray) {
             if (parts.length() == 0) return
             val last = result.optJSONObject(result.length() - 1)
-            if (last != null && last.optString("role") == role) {
+            // Gemini GenerateContent / Vertex AI 将仅含 functionResponse 的 user turn 视为工具步骤，
+            // 与普通用户输入（如运行中 steering 补充或提醒）混放同一 Content.parts 会破坏回合边界并触发 400。
+            if (last != null && lastTurnKind == kind) {
                 val existing = last.getJSONArray("parts")
                 for (i in 0 until parts.length()) existing.put(parts.get(i))
             } else {
                 result.put(JSONObject().put("role", role).put("parts", parts))
+                lastTurnKind = kind
+            }
+        }
+
+        fun appendUserContent(parts: JSONArray) {
+            if (parts.length() == 0) return
+            if (pendingCalls.isNotEmpty()) {
+                for (i in 0 until parts.length()) deferredUserParts += parts.getJSONObject(i)
+            } else {
+                appendTurn("user", TurnKind.USER_CONTENT, parts)
             }
         }
 
         fun flushHistory() {
             if (history.isEmpty()) return
-            appendTurn("user", JSONArray().put(JSONObject().put("text", GeminiHistoryFormatter.wrapHistoryBlock(history))))
+            appendUserContent(
+                JSONArray().put(JSONObject().put("text", GeminiHistoryFormatter.wrapHistoryBlock(history))),
+            )
             history.clear()
+        }
+
+        fun flushActiveToolBatch() {
+            if (recordedResponses.isNotEmpty()) {
+                val responseParts = JSONArray()
+                // 按模型发出 functionCall 的原始顺序排列 functionResponse，确保无 id 端点也能按位置准确配对。
+                for (callId in activeBatchOrder) {
+                    recordedResponses.remove(callId)?.let(responseParts::put)
+                }
+                for (remaining in recordedResponses.values) {
+                    responseParts.put(remaining)
+                }
+                recordedResponses.clear()
+                appendTurn("user", TurnKind.FUNCTION_RESPONSE, responseParts)
+            }
+            activeBatchOrder.clear()
+            pendingCalls.clear()
+            if (deferredUserParts.isNotEmpty()) {
+                val trailing = JSONArray()
+                deferredUserParts.forEach(trailing::put)
+                deferredUserParts.clear()
+                appendTurn("user", TurnKind.USER_CONTENT, trailing)
+            }
         }
 
         for ((index, message) in messages.withIndex()) {
             if (message is AgentMessage.System) continue
-            val nativeParts = (message as? AgentMessage.Assistant)?.let { assistant ->
-                when (val replay = assistant.replayState) {
-                    is ProviderReplayState.VertexGenerateContent ->
-                        replay.partsJson.takeIf { endpoint == EndpointKind.VERTEX_GENERATE_CONTENT }
-                    is ProviderReplayState.GeminiGenerateContent ->
-                        replay.partsJson.takeIf { endpoint == EndpointKind.GEMINI_GENERATE_CONTENT }
-                    else -> null
-                }
-            }
+            val nativeParts = (message as? AgentMessage.Assistant)?.let { nativeReplayParts(it, endpoint) }
             if (
                 index < start ||
                 (message is AgentMessage.Assistant && nativeParts == null) ||
-                (message is AgentMessage.ToolResult && message.toolCallId !in liveCalls)
+                (message is AgentMessage.ToolResult && message.toolCallId !in pendingCalls)
             ) {
                 history += GeminiHistoryFormatter.formatMessage(message)
                 continue
             }
             flushHistory()
             when (message) {
-                is AgentMessage.User -> appendTurn("user", userParts(message))
+                is AgentMessage.User -> appendUserContent(userParts(message))
                 is AgentMessage.Assistant -> if (nativeParts != null) {
+                    flushActiveToolBatch()
                     val clonedParts = JSONArray()
                     val toolCalls = message.toolCalls
                     var callCursor = 0
@@ -198,15 +240,16 @@ internal object VertexContentHistory {
                             val mappedId = requireNotNull(toolCalls.getOrNull(callCursor)?.id?.takeIf(String::isNotBlank)) {
                                 AppStrings.get(R.string.provider_err_vertex_tool_call_id_missing, "Vertex AI 工具调用缺少 Eta 调用标识。")
                             }
-                            liveCalls[mappedId] = LiveCall(fn.getString("name"), originalId)
+                            activeBatchOrder += mappedId
+                            pendingCalls[mappedId] = LiveCall(fn.getString("name"), originalId)
                             callCursor += 1
                         }
                     }
-                    appendTurn("model", clonedParts)
+                    appendTurn("model", TurnKind.MODEL, clonedParts)
                 }
                 is AgentMessage.ToolResult -> {
                     val callId = message.toolCallId
-                    val call = liveCalls.remove(callId) ?: continue
+                    val call = pendingCalls.remove(callId) ?: continue
                     val responsePayload = parseResponseObject(message.content)
                     val functionResponse = JSONObject()
                         .put("name", call.name)
@@ -218,13 +261,28 @@ internal object VertexContentHistory {
                         for (image in images) parts.put(imagePart(image.reference, image.mimeType))
                         functionResponse.put("parts", parts)
                     }
-                    appendTurn("user", JSONArray().put(JSONObject().put("functionResponse", functionResponse)))
+                    recordedResponses[callId] = JSONObject().put("functionResponse", functionResponse)
+                    if (pendingCalls.isEmpty()) {
+                        flushActiveToolBatch()
+                    }
                 }
                 is AgentMessage.System -> Unit
             }
         }
         flushHistory()
+        flushActiveToolBatch()
         return result
+    }
+
+    private fun nativeReplayParts(
+        assistant: AgentMessage.Assistant,
+        endpoint: EndpointKind,
+    ): List<String>? = when (val replay = assistant.replayState) {
+        is ProviderReplayState.VertexGenerateContent ->
+            replay.partsJson.takeIf { endpoint == EndpointKind.VERTEX_GENERATE_CONTENT }
+        is ProviderReplayState.GeminiGenerateContent ->
+            replay.partsJson.takeIf { endpoint == EndpointKind.GEMINI_GENERATE_CONTENT }
+        else -> null
     }
 
     private fun parseResponseObject(raw: String): JSONObject {
