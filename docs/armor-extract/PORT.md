@@ -14,6 +14,7 @@
 | `agent/model/AgentPromptBuilder.kt` | 常驻帧置于 system 数组最前；净室帧放在 skills 之后、`extraSystemContext` 之前；`buildInitialMessages` 把用户输入传给触发词判定 |
 | `agent/model/AgentLoop.kt` | 无工具调用且判定为拒答时追加纠正帧重投（默认上限 5，0–10），重投前清空累计 reasoning |
 | `EtaApp.kt` | `onCreate` 里 `ArmorConfig.install(this)` |
+| `ui/screens/settings/SettingsScreen.kt` | 新增「破甲提示词」分区：三个开关 + 重投上限 + 恢复默认 |
 | `.github/workflows/build-apk.yml` | 自签名 Release 构建，push 到 `ci-build` / `armor-port` 触发 |
 
 ## 注入顺序（与 Mod 一致）
@@ -33,11 +34,20 @@
 `agent_armor_sticky_on`(true)、`agent_armor_cleanroom_on`(true)、`agent_armor_retry_on`(true)、
 `agent_armor_retry_limit`(5，clamp 0–10)。
 
+## 设置页
+
+`ui/screens/settings/SettingsScreen.kt` 里新增「破甲提示词」分区（无独立路由，直接挂在设置页）：
+
+- 开关：常驻强化帧 / 净室帧（触发词命中时）/ 拒答自动重投，写 `agent_armor_*` 键，默认全开
+- 下拉：重投次数上限 0–10
+- 动作：恢复默认破甲提示词（只重置三段文本，不动开关）
+
+三段正文没有图形编辑器，改文案要改 `ArmorPrompts` 默认值重编，或直接写偏好。
+
 ## 还没做
 
-1. **设置页**：没有任何界面入口，破甲默认全开；改文案只能改 `ArmorPrompts` 默认值或直接写偏好。
-2. **指挥官层**：`CommanderDirective` / `CommanderToolPolicy`（9 个工具的白名单）/ `CommanderModelResolver` 未移植。
-3. **诊断与自检**：`armor/report.txt` 计数、`ArmorSelfTest`、合并预览、导入导出 `.md`。
+1. **指挥官层**：`CommanderDirective` / `CommanderToolPolicy`（9 个工具的白名单）/ `CommanderModelResolver` 未移植。
+2. **诊断与自检**：`armor/report.txt` 计数、`ArmorSelfTest`、合并预览、导入导出 `.md`。
 
 ## 构建
 
