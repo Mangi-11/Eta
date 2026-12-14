@@ -52,7 +52,7 @@ jobs:
 
       - name: 构建 Release
         run: |
-          ./.gradlew --no-daemon --no-configuration-cache \
+          ./gradlew --no-daemon --no-configuration-cache \
             "-Peta.buildMetadata=${GITHUB_SHA::7}" :app:assembleRelease
 
       - name: 整理产物
