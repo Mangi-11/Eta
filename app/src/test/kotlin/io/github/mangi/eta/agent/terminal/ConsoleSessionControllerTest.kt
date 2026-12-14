@@ -82,6 +82,28 @@ class ConsoleSessionControllerTest {
         assertTrue(result is ConsoleSessionController.OpenResult.Failed)
     }
 
+    @Test
+    fun bootstrapCommandLoadsProfilesThenBashrcAndPassesPosixSyntaxCheck() {
+        val controller = ConsoleSessionController(logger = NoopLogger)
+        val bootstrap = controller.buildBootstrapCommand(defaultCwd = "/workspace", cwd = "/workspace/demo")
+
+        val etcProfile = bootstrap.indexOf(". /etc/profile")
+        val homeProfile = bootstrap.indexOf(". \"\$HOME/.profile\"")
+        val bashGuard = bootstrap.indexOf("BASH_VERSION")
+        val etcBashrc = bootstrap.indexOf(". /etc/bash.bashrc")
+        val homeBashrc = bootstrap.indexOf(". \"\$HOME/.bashrc\"")
+        assertTrue(etcProfile in 0 until homeProfile)
+        assertTrue(homeProfile < bashGuard)
+        assertTrue(bashGuard < etcBashrc)
+        assertTrue(etcBashrc < homeBashrc)
+        assertTrue(bootstrap.contains("cd '/workspace/demo' 2>/dev/null || cd '/workspace'"))
+        assertTrue(bootstrap.endsWith("&& clear\n"))
+
+        val syntax = ProcessBuilder("sh", "-n", "-c", bootstrap).redirectErrorStream(true).start()
+        val output = syntax.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, syntax.waitFor())
+    }
+
     private object NoopLogger : AgentLogger {
         override fun debug(message: () -> String) = Unit
         override fun info(message: String) = Unit

@@ -207,6 +207,7 @@ internal class ShellProcessSupervisor(
                 command = managedCommand,
                 sharedMounts = linuxSharedMounts,
                 termType = if (pty) PTY_TERM_TYPE else "dumb",
+                interactivePty = pty && command == null,
             )
         }
 
@@ -292,12 +293,24 @@ internal class ShellProcessSupervisor(
         command: String?,
         sharedMounts: List<SharedFolderMount> = emptyList(),
         termType: String = "dumb",
+        interactivePty: Boolean = false,
     ): String {
+        val effectiveTermType = if (interactivePty && termType == "dumb") PTY_TERM_TYPE else termType
         if (LinuxEnvironmentPaths.backendOf(rootfsPath) == LinuxExecutionBackend.PROOT) {
-            return ProotCommandBuilder.payload(rootfsPath, command, sharedMounts, termType)
+            return ProotCommandBuilder.payload(
+                rootfsPath = rootfsPath,
+                command = command,
+                sharedMounts = sharedMounts,
+                termType = effectiveTermType,
+                interactivePty = interactivePty,
+            )
         }
         val rootfs = shellQuote(rootfsPath)
-        val mode = if (command == null) "session" else "command"
+        val mode = when {
+            command != null -> "command"
+            interactivePty -> "interactive"
+            else -> "session"
+        }
         val payload = shellQuote(command.orEmpty())
         // name 经 SharedFolderMounts 校验只含 [A-Za-z0-9._-]，可安全拼进双引号路径。
         // /workspace 即宿主 Root 工作区，挂载点若直接建在其中会在宿主留下同名空目录，被误当作共享内容写入；
@@ -342,34 +355,7 @@ internal class ShellProcessSupervisor(
             "${'$'}eta_busybox" mkdir -p /data/local/tmp/eta || exit 125
             eta_mount_required /data/local/tmp/eta "${'$'}eta_rootfs/workspace" bind
         """.trimIndent()
-        val innerScriptTail = """
-            if [ "${'$'}eta_mode" = command ]; then
-              if [ -x "${'$'}eta_rootfs/usr/bin/env" ]; then
-                exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /usr/bin/env -i \
-                  HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType NO_COLOR=1 \
-                  LANG=C.UTF-8 LC_ALL=C.UTF-8 \
-                  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-                  /bin/sh -lc "${'$'}eta_payload"
-              fi
-              exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /bin/busybox env -i \
-                HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType NO_COLOR=1 \
-                LANG=C.UTF-8 LC_ALL=C.UTF-8 \
-                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-                /bin/sh -lc "${'$'}eta_payload"
-            fi
-            if [ -x "${'$'}eta_rootfs/usr/bin/env" ]; then
-              exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /usr/bin/env -i \
-                HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType \
-                LANG=C.UTF-8 LC_ALL=C.UTF-8 \
-                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-                /bin/sh
-            fi
-            exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /bin/busybox env -i \
-              HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType \
-              LANG=C.UTF-8 LC_ALL=C.UTF-8 \
-              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-              /bin/sh
-        """.trimIndent()
+        val innerScriptTail = buildLinuxChrootExecScript(effectiveTermType)
         val innerScript = if (mountsBlock.isEmpty()) {
             "$innerScriptHead\n$innerScriptTail"
         } else {
@@ -389,6 +375,43 @@ internal class ShellProcessSupervisor(
             "\"${'$'}eta_busybox\" sh -c ${shellQuote(innerScript)} eta-linux " +
             "\"${'$'}eta_rootfs\" \"${'$'}eta_busybox\" $mode $payload"
     }
+
+    internal fun buildLinuxChrootExecScript(termType: String): String = """
+        if [ "${'$'}eta_mode" = command ]; then
+          if [ -x "${'$'}eta_rootfs/usr/bin/env" ]; then
+            exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /usr/bin/env -i \
+              HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType NO_COLOR=1 \
+              LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              /bin/sh -lc "${'$'}eta_payload"
+          fi
+          exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /bin/busybox env -i \
+            HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=$termType NO_COLOR=1 \
+            LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/sh -lc "${'$'}eta_payload"
+        fi
+        eta_shell=/bin/sh
+        if [ "${'$'}eta_mode" = interactive ]; then
+          if [ -x "${'$'}eta_rootfs/bin/bash" ] || [ -h "${'$'}eta_rootfs/bin/bash" ]; then
+            eta_shell=/bin/bash
+          elif [ -x "${'$'}eta_rootfs/usr/bin/bash" ] || [ -h "${'$'}eta_rootfs/usr/bin/bash" ]; then
+            eta_shell=/usr/bin/bash
+          fi
+        fi
+        if [ -x "${'$'}eta_rootfs/usr/bin/env" ]; then
+          exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /usr/bin/env -i \
+            HOME=/root USER=root LOGNAME=root SHELL="${'$'}eta_shell" TERM=$termType \
+            LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            "${'$'}eta_shell"
+        fi
+        exec "${'$'}eta_busybox" chroot "${'$'}eta_rootfs" /bin/busybox env -i \
+          HOME=/root USER=root LOGNAME=root SHELL="${'$'}eta_shell" TERM=$termType \
+          LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+          "${'$'}eta_shell"
+    """.trimIndent()
 
     private fun terminateProcessTree(
         process: Process,

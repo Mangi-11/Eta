@@ -26,6 +26,25 @@ internal class ConsoleSessionController(
         const val MAX_SESSIONS = 6
     }
 
+    internal fun buildBootstrapCommand(defaultCwd: String, cwd: String?): String {
+        // 项目目录可能尚未创建或当前身份无权访问，进不去时落回环境默认目录。
+        val enterCwd = cwd?.takeIf { it.isNotBlank() }
+            ?.let { "{ cd ${shellQuote(it)} 2>/dev/null || cd ${shellQuote(defaultCwd)}; }" }
+            ?: "cd ${shellQuote(defaultCwd)}"
+        // Debian 的 /etc/profile 会重置 PATH，在 bash 会话里按 profile -> bashrc 顺序补齐，
+        // 并在确认最后一条历史为本引导命令时将其移除，避免刚打开控制台按上箭头调出引导语句。
+        return "mkdir -p ${shellQuote(defaultCwd)}; " +
+            "[ -f /etc/profile ] && . /etc/profile; " +
+            "[ -f \"\$HOME/.profile\" ] && . \"\$HOME/.profile\"; " +
+            "if [ -n \"\${BASH_VERSION:-}\" ]; then " +
+            "[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc; " +
+            "[ -f \"\$HOME/.bashrc\" ] && . \"\$HOME/.bashrc\"; " +
+            "case \"\$(HISTTIMEFORMAT= history 1 2>/dev/null)\" in *'/etc/profile'*'clear') " +
+            "history -d -1 2>/dev/null || history -d \$((HISTCMD-1)) 2>/dev/null;; esac; " +
+            "fi; " +
+            "$enterCwd && clear\n"
+    }
+
     sealed interface OpenResult {
         data class Ready(val sessionId: String) : OpenResult
         data class Failed(val code: String, val message: String) : OpenResult
@@ -120,14 +139,7 @@ internal class ConsoleSessionController(
             // 落到环境默认工作目录；clear 清掉这条引导命令本身的回显。
             // 用户工具的安装器常把 PATH 写进 profile；控制台 shell 不是 login shell，这里显式补齐。
             val defaultCwd = if (environment.isLinux) "/workspace" else TerminalRuntime.workspace(identity)
-            // 项目目录可能尚未创建或当前身份无权访问，进不去时落回环境默认目录。
-            val enterCwd = cwd?.takeIf { it.isNotBlank() }
-                ?.let { "{ cd ${shellQuote(it)} 2>/dev/null || cd ${shellQuote(defaultCwd)}; }" }
-                ?: "cd ${shellQuote(defaultCwd)}"
-            val bootstrap = "mkdir -p ${shellQuote(defaultCwd)}; " +
-                "[ -f /etc/profile ] && . /etc/profile; " +
-                "[ -f \"\$HOME/.profile\" ] && . \"\$HOME/.profile\"; " +
-                "$enterCwd && clear\n"
+            val bootstrap = buildBootstrapCommand(defaultCwd = defaultCwd, cwd = cwd)
             runCatching {
                 process.outputStream.write(PtyInputFrames.data(bootstrap.toByteArray(Charsets.UTF_8)))
                 process.outputStream.flush()
