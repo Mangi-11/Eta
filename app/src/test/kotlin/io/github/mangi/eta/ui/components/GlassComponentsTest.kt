@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.components
 import android.app.Application
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -464,11 +465,19 @@ class GlassComponentsTest {
         val recomposer = Recomposer(scope.coroutineContext)
         val state = TextFieldState("example", TextRange(1, 4))
         var visible by mutableStateOf(false)
+        var capturedEditorInfo: EditorInfo? = null
 
         try {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
-                    SecureTextField(state = state, label = "密钥", visible = visible)
+                    InterceptPlatformTextInput(interceptor = { request, _ ->
+                        val info = EditorInfo()
+                        request.createInputConnection(info)
+                        capturedEditorInfo = info
+                        awaitCancellation()
+                    }) {
+                        SecureTextField(state = state, label = "密钥", visible = visible)
+                    }
                 }
             }
             for (reveal in listOf(false, true, false)) {
@@ -482,6 +491,17 @@ class GlassComponentsTest {
                 assertEquals("example", state.text.toString())
                 assertEquals(TextRange(1, 4), state.selection)
             }
+            val field = collectSemanticsNodes(activity.window.decorView).single {
+                it.config.contains(SemanticsProperties.Password)
+            }
+            controller.windowFocusChanged(true)
+            assertEquals(true, field.config[SemanticsActions.RequestFocus].action!!.invoke())
+            pumpFrames(activity, frameClock)
+            val editorInfo = requireNotNull(capturedEditorInfo)
+            assertEquals(InputType.TYPE_CLASS_TEXT, editorInfo.inputType and InputType.TYPE_MASK_CLASS)
+            assertEquals(0, editorInfo.inputType and InputType.TYPE_MASK_VARIATION)
+            assertEquals(0, editorInfo.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+            assertTrue((editorInfo.imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII) != 0)
         } finally {
             recomposer.cancel()
             scope.cancel()
