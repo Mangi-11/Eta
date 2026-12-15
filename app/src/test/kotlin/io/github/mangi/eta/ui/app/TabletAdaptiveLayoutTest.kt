@@ -36,6 +36,7 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.ui.components.pane.ConversationSidePaneScaffold
+import io.github.mangi.eta.ui.components.pane.rememberConversationPaneState
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
 import io.github.mangi.eta.ui.model.ConversationModeUi
@@ -150,10 +151,8 @@ class TabletAdaptiveLayoutTest {
                 AgentAppTheme(appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)) {
                     ConversationSidePaneScaffold(
                         state = paneState,
-                        visible = false,
+                        paneState = rememberConversationPaneState(initialOpen = false),
                         backHandlerEnabled = true,
-                        onOpen = {},
-                        onDismiss = {},
                         onSearchChange = {},
                         onNewConversation = {},
                         onConversationSelected = { selectedConversationId = it },
@@ -163,9 +162,6 @@ class TabletAdaptiveLayoutTest {
                         onConversationDelete = {},
                         onOpenSettings = {},
                         onOpenModelProviders = {},
-                        onOpenTools = {},
-                        onOpenSkills = {},
-                        onOpenCharacters = {},
                         onOpenPermissions = {},
                         dockedExpanded = dockedExpanded,
                         onToggleDocked = { dockedExpanded = !dockedExpanded },

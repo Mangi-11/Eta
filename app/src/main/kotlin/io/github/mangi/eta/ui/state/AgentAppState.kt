@@ -1121,6 +1121,14 @@ internal class AgentAppState(
     fun selectConversation(conversationId: String) {
         if (homeState.messageEdit != null) cancelMessageEdit()
         val state = conversationsById[conversationId] ?: return
+        if (conversationId == selectedConversationId &&
+            draftProjectId == null &&
+            state.isConversationLoaded &&
+            !conversationLoadFailed &&
+            homeState === state
+        ) {
+            return
+        }
         draftProjectId = null
         val selectionVersion = ++conversationSelectionVersion
         cancelHistoryPageLoad()

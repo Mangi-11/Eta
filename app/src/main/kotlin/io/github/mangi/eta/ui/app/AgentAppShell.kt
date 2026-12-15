@@ -40,6 +40,7 @@ import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.components.AdaptiveTopAppBar
 import io.github.mangi.eta.ui.components.AgentTopBarChatHeader
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
+import io.github.mangi.eta.ui.components.pane.ConversationPaneState
 import io.github.mangi.eta.ui.components.pane.ConversationSidePaneScaffold
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.RoleplayChatUi
@@ -86,7 +87,6 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import io.github.mangi.eta.ui.state.displayName
 
 /**
  * Agent App 统一壳层。
@@ -101,10 +101,8 @@ internal fun AgentAppShell(
     currentRoute: AppRoute?,
     isCurrentRoute: Boolean,
     conversationPaneState: ConversationPaneUiState?,
-    isConversationPaneOpen: Boolean,
+    conversationPaneController: ConversationPaneState,
     onBack: () -> Unit,
-    onOpenConversationPane: () -> Unit,
-    onDismissConversationPane: () -> Unit,
     onSearchConversations: (String) -> Unit,
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
@@ -123,10 +121,7 @@ internal fun AgentAppShell(
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
-    onOpenTools: () -> Unit,
-    onOpenSkills: () -> Unit,
     onOpenScheduledTasks: () -> Unit = {},
-    onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenModelProviders: () -> Unit,
@@ -147,13 +142,18 @@ internal fun AgentAppShell(
     val isDockedMode = conversationPaneState != null &&
         currentRoute is AppRoute.Home &&
         rememberWindowWidthDp() >= DockedConversationPaneMinWidth
+    val paneScope = rememberCoroutineScope()
     val handleToggleConversationPane: () -> Unit = {
         if (isDockedMode && onToggleDockedPane != null) {
             onToggleDockedPane()
-        } else if (isConversationPaneOpen) {
-            onDismissConversationPane()
         } else {
-            onOpenConversationPane()
+            paneScope.launch {
+                if (conversationPaneController.isOpen || conversationPaneController.isRevealed) {
+                    conversationPaneController.close()
+                } else {
+                    conversationPaneController.open()
+                }
+            }
         }
     }
 
@@ -211,10 +211,8 @@ internal fun AgentAppShell(
         if (conversationPaneState != null && currentRoute is AppRoute.Home) {
             ConversationSidePaneScaffold(
                 state = conversationPaneState,
-                visible = isConversationPaneOpen,
+                paneState = conversationPaneController,
                 backHandlerEnabled = isCurrentRoute,
-                onOpen = onOpenConversationPane,
-                onDismiss = onDismissConversationPane,
                 onSearchChange = onSearchConversations,
                 onNewConversation = onNewConversation,
                 onConversationSelected = onSelectConversation,
@@ -234,12 +232,8 @@ internal fun AgentAppShell(
                 onConversationsMoveToProject = onConversationsMoveToProject,
                 onOpenSettings = onOpenSettings,
                 onOpenModelProviders = onOpenModelProviders,
-                onOpenTools = onOpenTools,
-                onOpenSkills = onOpenSkills,
                 onOpenScheduledTasks = onOpenScheduledTasks,
-                onOpenCharacters = onOpenCharacters,
                 onOpenPermissions = onOpenPermissions,
-                activeModelLabel = homeModelPickerState?.selectedModel?.displayName,
                 hasPermissionAttention = hasPermissionAttention,
                 dockedExpanded = isDockedPaneExpanded,
                 onToggleDocked = onToggleDockedPane,
