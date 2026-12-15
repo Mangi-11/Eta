@@ -62,12 +62,13 @@ internal fun MoveToProjectSheet(
     ) { innerPadding ->
         if (!show) return@GlassBottomSheet
         val colors = MiuixTheme.colorScheme
+        // verticalScroll 置于 innerPadding 之前，使列表滚动时平滑进入 GlassBottomSheet 顶栏渐进模糊带背后。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(innerPadding)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp)
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
