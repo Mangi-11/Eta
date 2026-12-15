@@ -197,10 +197,13 @@ internal object ProviderReasoning {
     }
 
     private fun clampBudgetToCompletionLimit(request: JSONObject, requestedBudget: Int): Int {
-        if (!request.has("max_completion_tokens") || request.isNull("max_completion_tokens")) {
-            return requestedBudget
+        val completionLimit = when {
+            request.has("max_completion_tokens") && !request.isNull("max_completion_tokens") ->
+                request.optInt("max_completion_tokens", requestedBudget)
+            request.has("max_tokens") && !request.isNull("max_tokens") ->
+                request.optInt("max_tokens", requestedBudget)
+            else -> return requestedBudget
         }
-        val completionLimit = request.optInt("max_completion_tokens", requestedBudget)
         if (completionLimit <= 0) return requestedBudget
         val answerReserve = max(2_048, completionLimit / 8)
         return requestedBudget.coerceAtMost((completionLimit - answerReserve).coerceAtLeast(1))

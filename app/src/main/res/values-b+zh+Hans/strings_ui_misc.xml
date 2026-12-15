@@ -142,6 +142,9 @@
   <string name="provider_i18n_model_section_basic">基础信息</string>
   <string name="provider_i18n_model_section_thinking">思考能力</string>
   <string name="provider_i18n_model_not_found">模型不存在</string>
+  <string name="provider_i18n_max_output_tokens_label">最大输出长度（tokens，留空自动）</string>
+  <string name="provider_i18n_max_output_tokens_invalid">最大输出长度必须是正整数</string>
+  <string name="provider_i18n_max_output_tokens_fallback">留空将沿用目录默认最大输出（%1$s tokens）</string>
   <string name="provider_i18n_gemini_platform">接入平台</string>
   <string name="provider_i18n_gemini_vertex_summary">标准 Vertex AI 接入（Gemini 4）</string>
   <string name="provider_i18n_gemini_ai_studio_summary">原生 Interactions API（AI Studio API Key）</string>

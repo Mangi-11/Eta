@@ -14,6 +14,7 @@ data class Model(
     val contextWindow: Int? = null,
     val contextWindowOverride: Int? = null,
     val maxOutputTokens: Int? = null,
+    val maxOutputTokensOverride: Int? = null,
     val inputModalities: List<String> = listOf(TEXT_MODALITY),
     val outputModalities: List<String> = listOf(TEXT_MODALITY),
     val attachment: Boolean? = null,
@@ -34,6 +35,9 @@ data class Model(
 ) {
     val effectiveContextWindow: Int?
         get() = contextWindowOverride ?: contextWindow
+
+    val effectiveMaxOutputTokens: Int?
+        get() = maxOutputTokensOverride ?: maxOutputTokens
 
     val effectiveReasoning: Boolean?
         get() = reasoningOverride ?: reasoning

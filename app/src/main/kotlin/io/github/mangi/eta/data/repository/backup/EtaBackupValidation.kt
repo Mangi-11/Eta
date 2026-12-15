@@ -188,6 +188,7 @@ internal object EtaBackupValidation {
             }
             if (provider.models.any { model ->
                     (model.maxOutputTokens != null && model.maxOutputTokens <= 0) ||
+                        (model.maxOutputTokensOverride != null && model.maxOutputTokensOverride <= 0) ||
                         (model.reasoningField != null && model.reasoningField.trim().lowercase() !in Model.KNOWN_REASONING_FIELDS) ||
                         (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
                         (model.baseUrlOverride != null && (model.baseUrlOverride.isBlank() || !ProviderUrls.isValidHttpBaseUrl(model.baseUrlOverride)))

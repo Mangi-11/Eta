@@ -30,7 +30,7 @@ import androidx.room.migration.Migration
         ProjectEntity::class,
         SubagentSessionEntity::class,
     ],
-    version = 36,
+    version = 37,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -86,6 +86,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_33_34,
                         MIGRATION_34_35,
                         MIGRATION_35_36,
+                        MIGRATION_36_37,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -314,6 +315,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
             createTextChunkCleanup(database)
             createSubagentCleanup(database)
+        }
+
+        internal val MIGRATION_36_37 = Migration(36, 37) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER")
         }
 
         private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

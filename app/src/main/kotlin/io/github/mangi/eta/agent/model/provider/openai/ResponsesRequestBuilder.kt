@@ -62,6 +62,17 @@ internal object ResponsesRequestBuilder {
         request.remove("reasoning")
         ProviderReasoning.applyResponsesRequest(request, config)
         SubscriptionResponsesRequest.configure(request, config)
+        if (compat.supportsMaxOutputTokens && !request.has("max_output_tokens")) {
+            val estimatedChars = instructions.length + input.toString().length + responseTools.toString().length
+            ProtocolCompat.resolveMaxOutputTokens(
+                requestedMaxTokens = config.knownMaxOutputTokens,
+                contextWindow = config.knownContextWindow,
+                estimatedInputChars = estimatedChars,
+                minFloor = ProtocolCompat.OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
+            )?.let { limit ->
+                request.put("max_output_tokens", limit)
+            }
+        }
         val sentEffort = request.optJSONObject("reasoning")?.optString("effort")?.takeIf(String::isNotBlank)
         if (!ProtocolCompat.allowsTemperature(compat.supportsTemperature, sentEffort)) {
             request.remove("temperature")

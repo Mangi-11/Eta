@@ -201,6 +201,9 @@ private fun ProviderModelEditContent(
         // 早先拉取、未写入窗口的模型也带着远端标注，打开编辑时直接预填。
         TextFieldState((initialModel.contextWindowOverride ?: initialModel.contextWindow)?.toString().orEmpty())
     }
+    val maxOutputTokensState = remember(formKey) {
+        TextFieldState(initialModel.effectiveMaxOutputTokens?.toString().orEmpty())
+    }
 
     var reasoningOverrideActive by rememberSaveable(formKey) {
         mutableStateOf(
@@ -243,6 +246,13 @@ private fun ProviderModelEditContent(
     val contextText = contextWindowState.text.toString()
     val contextError = contextWindowInputError(contextText)
     val contextValue = contextText.toIntOrNull()
+    val maxOutputText = maxOutputTokensState.text.toString()
+    val maxOutputValue = maxOutputText.trim().takeIf(String::isNotEmpty)?.toIntOrNull()
+    val maxOutputError = if (maxOutputText.isNotBlank() && (maxOutputValue == null || maxOutputValue <= 0)) {
+        stringResource(R.string.provider_i18n_max_output_tokens_invalid)
+    } else {
+        null
+    }
     val rawBaseUrlOverride = baseUrlOverrideState.text.toString().trim()
     val showBaseUrlOverride = protocolOverride != null || rawBaseUrlOverride.isNotEmpty()
     val baseUrlOverrideError = if (
@@ -281,6 +291,7 @@ private fun ProviderModelEditContent(
         modelIdError == null &&
         baseUrlOverrideError == null &&
         contextError == null &&
+        maxOutputError == null &&
         customBodyParsed is CustomBodyFilter.ParseResult.Valid
 
     fun resetAutomaticReasoning() {
@@ -311,6 +322,7 @@ private fun ProviderModelEditContent(
         apiProtocolOverride = if (allowProtocolOverride) protocolOverride?.wireId else initialModel.apiProtocolOverride,
         baseUrlOverride = if (allowProtocolOverride) rawBaseUrlOverride.takeIf(String::isNotEmpty) else initialModel.baseUrlOverride,
         contextWindowOverride = contextText.trim().takeIf(String::isNotEmpty)?.toInt(),
+        maxOutputTokensOverride = maxOutputValue?.takeUnless { it == initialModel.maxOutputTokens },
         reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive },
         reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
             val canDisable = !nativeGemini && ReasoningEffort.OFF in selectedReasoningEfforts
@@ -495,7 +507,7 @@ private fun ProviderModelEditContent(
                         label = stringResource(R.string.ui_context_length_tokens_227860),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
+                            imeAction = ImeAction.Next,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -512,18 +524,40 @@ private fun ProviderModelEditContent(
                             )
                         }
                     }
+                    TextField(
+                        state = maxOutputTokensState,
+                        enabled = !isSaving,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        inputTransformation = DecimalDigits,
+                        label = stringResource(R.string.provider_i18n_max_output_tokens_label),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
-            val contextHintText = when {
+            val basicFootnoteError = when {
+                contextError != null && contextText.isNotBlank() ->
+                    stringResource(R.string.provider_context_window_invalid)
+                maxOutputError != null -> maxOutputError
+                else -> null
+            }
+            val basicFootnoteText = basicFootnoteError ?: when {
                 contextText.isBlank() -> stringResource(R.string.provider_context_window_hint)
-                contextError != null -> stringResource(R.string.provider_context_window_invalid)
+                maxOutputText.isBlank() && initialModel.maxOutputTokens != null ->
+                    stringResource(
+                        R.string.provider_i18n_max_output_tokens_fallback,
+                        formatCompactTokenCount(initialModel.maxOutputTokens),
+                    )
                 contextValue != null && contextValue !in contextWindowPresets ->
                     stringResource(R.string.provider_context_window_value, formatCompactTokenCount(contextValue))
                 else -> stringResource(R.string.provider_context_window_usage)
             }
             SectionFootnote(
-                text = contextHintText,
-                color = if (contextError != null && contextText.isNotBlank()) {
+                text = basicFootnoteText,
+                color = if (basicFootnoteError != null) {
                     StatusError
                 } else {
                     MiuixTheme.colorScheme.onSurfaceVariantSummary

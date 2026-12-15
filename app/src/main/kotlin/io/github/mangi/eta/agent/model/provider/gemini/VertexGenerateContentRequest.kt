@@ -98,6 +98,18 @@ internal object VertexGenerateContentRequest {
         // 思考配置由运行参数统一控制，避免自定义 JSON 绕过模型能力与档位约束。
         generation.remove("thinkingConfig")
         generation.remove("thinking_config")
+        if (!generation.has("maxOutputTokens") && !generation.has("max_output_tokens")) {
+            val estimatedChars = system.length +
+                body.optJSONArray("contents")?.toString().orEmpty().length +
+                declarations.toString().length
+            ProtocolCompat.resolveMaxOutputTokens(
+                requestedMaxTokens = config.knownMaxOutputTokens,
+                contextWindow = config.knownContextWindow,
+                estimatedInputChars = estimatedChars,
+            )?.let { maxOut ->
+                generation.put("maxOutputTokens", maxOut)
+            }
+        }
         val effort = config.effectiveReasoningEffort
         val thinking = JSONObject().put("includeThoughts", true)
         if (effort != ReasoningEffort.DEFAULT) {

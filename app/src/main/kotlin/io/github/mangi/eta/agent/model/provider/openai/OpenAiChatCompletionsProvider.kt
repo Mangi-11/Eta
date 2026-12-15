@@ -158,6 +158,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 if (compat.supportsStreamUsageOptions) {
                     request.put("stream_options", JSONObject().put("include_usage", true))
                 }
+                applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
             }
@@ -174,9 +175,28 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 }
                 mergeExtraBody(request, config.extraBodyJson)
                 RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
+                applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
             }
+    }
+
+    private fun applyDefaultMaxTokens(
+        request: JSONObject,
+        config: AgentModelClient.ModelConfig,
+        compat: OpenAiChatProtocolCompat,
+        messages: JSONArray,
+        tools: JSONArray,
+    ) {
+        if (request.has("max_tokens") || request.has("max_completion_tokens")) return
+        val estimatedChars = messages.toString().length + tools.toString().length
+        ProtocolCompat.resolveMaxOutputTokens(
+            requestedMaxTokens = config.knownMaxOutputTokens,
+            contextWindow = config.knownContextWindow,
+            estimatedInputChars = estimatedChars,
+        )?.let { limit ->
+            request.put(compat.maxTokensField.wireKey, limit)
+        }
     }
 
     private fun sanitizeTemperature(request: JSONObject, compat: OpenAiChatProtocolCompat) {

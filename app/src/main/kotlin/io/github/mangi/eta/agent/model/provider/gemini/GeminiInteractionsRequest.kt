@@ -81,6 +81,18 @@ internal object GeminiInteractionsRequest {
         generation.remove("tool_choice")
         generation.remove("thinking_level")
         generation.remove("thinking_summaries")
+        if (!generation.has("max_output_tokens") && !generation.has("maxOutputTokens")) {
+            val estimatedChars = system.length +
+                body.optJSONArray("input")?.toString().orEmpty().length +
+                converted.toString().length
+            ProtocolCompat.resolveMaxOutputTokens(
+                requestedMaxTokens = config.knownMaxOutputTokens,
+                contextWindow = config.knownContextWindow,
+                estimatedInputChars = estimatedChars,
+            )?.let { maxOut ->
+                generation.put("max_output_tokens", maxOut)
+            }
+        }
         if (purpose == ProviderRequestPurpose.COMPACTION && converted.length() > 0) {
             generation.put("tool_choice", "none")
         } else if (searchEnabled && tools.isNotEmpty()) {

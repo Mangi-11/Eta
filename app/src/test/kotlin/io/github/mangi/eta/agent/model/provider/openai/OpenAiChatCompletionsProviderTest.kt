@@ -1044,6 +1044,66 @@ class OpenAiChatCompletionsProviderTest {
         assertEquals("enabled", request.getJSONObject("thinking").getString("type"))
     }
 
+    @Test
+    fun chatCompletionsSelectsDialectMaxTokensFieldClampsToContextAndRespectsCustomBody() {
+        val officialOpenAi = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "openai",
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "test-key",
+                model = "gpt-5.4",
+                systemPrompt = "",
+                contextWindow = 128_000,
+                maxOutputTokens = 32_768,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+        )
+        assertEquals(32_768, officialOpenAi.getInt("max_completion_tokens"))
+        assertTrue(!officialOpenAi.has("max_tokens"))
+
+        val deepSeek = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "deepseek",
+                baseUrl = "https://api.deepseek.com",
+                apiKey = "test-key",
+                model = "deepseek-chat",
+                systemPrompt = "",
+                contextWindow = 10_000,
+                maxOutputTokens = 10_000,
+            ),
+            messages = listOf(AgentMessage.userText("a".repeat(24_000))),
+        )
+        assertTrue(!deepSeek.has("max_completion_tokens"))
+        assertTrue(deepSeek.getInt("max_tokens") in 1_024 until 5_000)
+
+        val customOverride = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "openai",
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "test-key",
+                model = "gpt-5.4",
+                systemPrompt = "",
+                maxOutputTokens = 32_768,
+                customBody = listOf(CustomBody("max_completion_tokens", JsonPrimitive(4_096))),
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+        )
+        assertEquals(4_096, customOverride.getInt("max_completion_tokens"))
+
+        val unset = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "custom",
+                baseUrl = "https://relay.example.test/v1",
+                apiKey = "test-key",
+                model = "custom-model",
+                systemPrompt = "",
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+        )
+        assertTrue(!unset.has("max_tokens"))
+        assertTrue(!unset.has("max_completion_tokens"))
+    }
+
     private fun providerRequest(
         baseUrl: String,
         configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },

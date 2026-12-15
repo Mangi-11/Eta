@@ -73,11 +73,30 @@ class CodexResponsesRequestTest {
             assertTrue(failure.message.orEmpty().contains(field))
         }
         val apiRequest = OpenAiResponsesProvider.buildRequestJson(
-            config().copy(authMode = ProviderAuthModes.API_KEY, extraBodyJson = """{"temperature":0.2}"""),
+            config().copy(
+                authMode = ProviderAuthModes.API_KEY,
+                maxOutputTokens = 16_384,
+                extraBodyJson = """{"temperature":0.2}""",
+            ),
             emptyList(),
             tools(),
         )
         assertEquals(0.2, apiRequest.getDouble("temperature"), 0.0)
+        assertEquals(16_384, apiRequest.getInt("max_output_tokens"))
+
+        val codexWithModelOutputCap = OpenAiResponsesProvider.buildRequestJson(
+            config().copy(maxOutputTokens = 16_384),
+            emptyList(),
+            tools(),
+        )
+        assertTrue(!codexWithModelOutputCap.has("max_output_tokens"))
+
+        val responsesMinFloor = OpenAiResponsesProvider.buildRequestJson(
+            config().copy(authMode = ProviderAuthModes.API_KEY, maxOutputTokens = 8),
+            emptyList(),
+            tools(),
+        )
+        assertEquals(16, responsesMinFloor.getInt("max_output_tokens"))
     }
 
     @Test

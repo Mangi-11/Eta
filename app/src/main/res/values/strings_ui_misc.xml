@@ -146,6 +146,9 @@
   <string name="provider_i18n_model_section_basic">Basic info</string>
   <string name="provider_i18n_model_section_thinking">Thinking</string>
   <string name="provider_i18n_model_not_found">Model does not exist</string>
+  <string name="provider_i18n_max_output_tokens_label">Max output tokens (optional)</string>
+  <string name="provider_i18n_max_output_tokens_invalid">Max output tokens must be a positive integer</string>
+  <string name="provider_i18n_max_output_tokens_fallback">Leave blank to follow catalog default (%1$s tokens)</string>
   <string name="provider_i18n_gemini_platform">Platform</string>
   <string name="provider_i18n_gemini_vertex_summary">Standard Vertex AI endpoint (Gemini 4)</string>
   <string name="provider_i18n_gemini_ai_studio_summary">Native Interactions API (AI Studio API Key)</string>

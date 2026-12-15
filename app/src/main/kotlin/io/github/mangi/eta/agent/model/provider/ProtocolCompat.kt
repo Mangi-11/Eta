@@ -40,6 +40,11 @@ internal enum class OpenAiChatToolCallIdFormat {
     ALNUM_9,
 }
 
+internal enum class OpenAiChatMaxTokensField(val wireKey: String) {
+    MAX_TOKENS("max_tokens"),
+    MAX_COMPLETION_TOKENS("max_completion_tokens"),
+}
+
 internal enum class OpenAiTemperatureSupport {
     ALWAYS,
     NEVER,
@@ -77,6 +82,7 @@ internal data class OpenAiChatProtocolCompat(
     val supportsTemperature: OpenAiTemperatureSupport = OpenAiTemperatureSupport.ALWAYS,
     val supportsStreamUsageOptions: Boolean = true,
     val toolCallIdFormat: OpenAiChatToolCallIdFormat = OpenAiChatToolCallIdFormat.STANDARD,
+    val maxTokensField: OpenAiChatMaxTokensField = OpenAiChatMaxTokensField.MAX_TOKENS,
 )
 
 internal data class OpenAiResponsesProtocolCompat(
@@ -88,6 +94,7 @@ internal data class OpenAiResponsesProtocolCompat(
     val promptCacheKeyMaxLength: Int = 64,
     val requestsEncryptedReasoningInStatelessMode: Boolean = true,
     val supportsTemperature: OpenAiTemperatureSupport = OpenAiTemperatureSupport.ALWAYS,
+    val supportsMaxOutputTokens: Boolean = true,
 )
 
 internal data class GeminiGenerateContentProtocolCompat(
@@ -111,6 +118,7 @@ internal object ProtocolCompat {
     private const val CONTEXT_SAFETY_RATIO = 0.15
     private const val MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768
     private const val MIN_CLAMPED_MAX_TOKENS = 1_024
+    const val OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
     private val GEMINI_LEVEL_MODEL_REGEX = Regex(
         """gemini-3(?:\.\d+)?-(?:pro|flash)|gemini(?:-live)?-([4-9]|\d{2,})|gemma-?4""",
@@ -233,6 +241,33 @@ internal object ProtocolCompat {
         }
         val floor = minOf(MIN_CLAMPED_MAX_TOKENS, requestedMaxTokens).coerceAtLeast(1)
         return minOf(requestedMaxTokens, max(floor, room))
+    }
+
+    /**
+     * 按上下文窗口与估算输入字符长度裁切可选的最大输出上限。
+     *
+     * 仅在模型存在有效输出上限时返回结果；若目录误标为不小于上下文窗口则先做半窗保护，
+     * 再按当前请求占用动态收缩，避免长对话触发超窗 400。
+     */
+    fun resolveMaxOutputTokens(
+        requestedMaxTokens: Int?,
+        contextWindow: Int?,
+        estimatedInputChars: Int,
+        minFloor: Int = 1,
+    ): Int? {
+        val raw = requestedMaxTokens?.takeIf { it > 0 } ?: return null
+        val window = contextWindow?.takeIf { it > 0 }
+        val capped = if (window != null && raw >= window) {
+            (window / 2).coerceAtLeast(minFloor)
+        } else {
+            raw
+        }
+        val estimatedInputTokens = (estimatedInputChars / 4).coerceAtLeast(0)
+        return clampMaxTokensToContext(
+            requestedMaxTokens = capped,
+            contextWindow = window,
+            estimatedInputTokens = estimatedInputTokens,
+        ).coerceAtLeast(minFloor)
     }
 
     fun openAiChat(config: AgentModelClient.ModelConfig): OpenAiChatProtocolCompat {
@@ -387,6 +422,11 @@ internal object ProtocolCompat {
             } else {
                 OpenAiChatToolCallIdFormat.STANDARD
             },
+            maxTokensField = if (resolvedSource == ProviderSourceTypes.OPENAI) {
+                OpenAiChatMaxTokensField.MAX_COMPLETION_TOKENS
+            } else {
+                OpenAiChatMaxTokensField.MAX_TOKENS
+            },
         )
     }
 
@@ -394,6 +434,7 @@ internal object ProtocolCompat {
         val resolvedSource = sourceType(config)
         val model = config.model.trim().lowercase()
         val profile = ProviderConnectionProfile.forAuthMode(config.authMode)
+        val supportsMaxOutputTokens = profile != ProviderConnectionProfile.OPENAI_CODEX
         val temperatureSupport = if (profile == ProviderConnectionProfile.OPENAI_CODEX) {
             OpenAiTemperatureSupport.NEVER
         } else {
@@ -407,6 +448,7 @@ internal object ProtocolCompat {
                 effortMap = VOLCENGINE_EFFORT_MAP,
                 supportsPromptCacheKey = profile == null,
                 supportsTemperature = temperatureSupport,
+                supportsMaxOutputTokens = supportsMaxOutputTokens,
             )
             ProviderSourceTypes.ZHIPU -> OpenAiResponsesProtocolCompat(
                 sourceType = resolvedSource,
@@ -415,6 +457,7 @@ internal object ProtocolCompat {
                 effortMap = ZHIPU_EFFORT_MAP,
                 supportsPromptCacheKey = profile == null,
                 supportsTemperature = temperatureSupport,
+                supportsMaxOutputTokens = supportsMaxOutputTokens,
             )
             ProviderSourceTypes.HUNYUAN -> OpenAiResponsesProtocolCompat(
                 sourceType = resolvedSource,
@@ -423,6 +466,7 @@ internal object ProtocolCompat {
                 effortMap = emptyMap(),
                 supportsPromptCacheKey = profile == null,
                 supportsTemperature = temperatureSupport,
+                supportsMaxOutputTokens = supportsMaxOutputTokens,
             )
             else -> OpenAiResponsesProtocolCompat(
                 sourceType = resolvedSource,
@@ -430,6 +474,7 @@ internal object ProtocolCompat {
                 thinkingFormat = OpenAiResponsesThinkingFormat.OPENAI_REASONING,
                 supportsPromptCacheKey = profile == null,
                 supportsTemperature = temperatureSupport,
+                supportsMaxOutputTokens = supportsMaxOutputTokens,
             )
         }
     }

@@ -264,6 +264,35 @@ class GeminiGenerateContentTest {
         assertEquals("用户补充指令：改成输出英文", steerTurnParts.getJSONObject(0).getString("text"))
     }
 
+    @Test
+    fun allGeminiProtocolsClampAndForwardMaxOutputTokensWithoutOverridingCustomBody() {
+        val longPrompt = "x".repeat(24_000)
+        val genContent = GeminiGenerateContentRequest.build(
+            config = baseConfig("gemini-4-argon").copy(
+                contextWindow = 10_000,
+                maxOutputTokens = 10_000,
+            ),
+            messages = listOf(AgentMessage.userText(longPrompt)),
+        )
+        assertTrue(genContent.getJSONObject("generationConfig").getInt("maxOutputTokens") in 1_024 until 5_000)
+
+        val vertex = VertexGenerateContentRequest.build(
+            config = baseConfig("gemini-4-argon").copy(
+                maxOutputTokens = 16_384,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+        )
+        assertEquals(16_384, vertex.getJSONObject("generationConfig").getInt("maxOutputTokens"))
+
+        val interactions = GeminiInteractionsRequest.build(
+            config = baseConfig("gemini-4-argon").copy(
+                maxOutputTokens = 8_192,
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+        )
+        assertEquals(8_192, interactions.getJSONObject("generation_config").getInt("max_output_tokens"))
+    }
+
     private fun sseChunk(json: String): String = "data: $json\n\n"
 
     private fun catalogModel(modelId: String): Model = Model(
