@@ -70,7 +70,7 @@ class GrokResponsesRequestTest {
 
     @Test
     fun completeToolCatalogPreservesObjectVariantsAndSelectsOnlyOneSearchImplementation() {
-        val catalog = fullToolCatalog()
+        val catalog = fullToolCatalog().apply { put(shorthandUnionTool()) }
         val original = catalog.toString()
         val functions = catalog.objects().map { it.getJSONObject("function") }
 
@@ -95,14 +95,17 @@ class GrokResponsesRequestTest {
                 assertEquals(source.getString("description"), projected.getString("description"))
                 assertFalse(projected.getBoolean("strict"))
                 val parameters = projected.getJSONObject("parameters")
-                if (projected.getString("name") != "fetch_url") {
+                if (projected.getString("name") != "mcp_read_resource") {
                     assertJsonEquals(source.getJSONObject("parameters"), parameters)
                 }
                 assertObjectParameters(projected.getString("name"), parameters)
             }
             val fetch = projectedFunctions.single { it.getString("name") == "fetch_url" }
                 .getJSONObject("parameters")
-            val variants = fetch.getJSONArray("oneOf").objects()
+            assertFalse(fetch.has("oneOf"))
+            val externalUnion = projectedFunctions.single { it.getString("name") == "mcp_read_resource" }
+                .getJSONObject("parameters")
+            val variants = externalUnion.getJSONArray("oneOf").objects()
             assertEquals(
                 setOf("url", "document_id"),
                 variants.map { it.getJSONArray("required").getString(0) }.toSet(),
@@ -110,10 +113,8 @@ class GrokResponsesRequestTest {
             for (variant in variants) {
                 val required = variant.getJSONArray("required").getString(0)
                 assertTrue(variant.getJSONObject("properties").has(required))
-                assertJsonEquals(fetch.getJSONObject("properties"), variant.getJSONObject("properties"))
+                assertJsonEquals(externalUnion.getJSONObject("properties"), variant.getJSONObject("properties"))
                 assertFalse(variant.getBoolean("additionalProperties"))
-                assertTrue(variant.getJSONObject("properties").has("offset_chars"))
-                assertTrue(variant.getJSONObject("properties").has("max_chars"))
             }
         }
         assertEquals(original, catalog.toString())
@@ -227,8 +228,8 @@ class GrokResponsesRequestTest {
     }
 
     @Test
-    fun grokProjectionDoesNotChangeSharedToolsOrOtherResponsesConnections() {
-        val catalog = fullToolCatalog()
+    fun responsesSchemaNormalizationAppliesUniformlyWithoutMutatingSharedCatalog() {
+        val catalog = fullToolCatalog().apply { put(shorthandUnionTool()) }
         val original = catalog.toString()
         fun request(mode: String) = OpenAiResponsesProvider.buildHttpRequest(
             ProviderRequest(
@@ -237,27 +238,40 @@ class GrokResponsesRequestTest {
                 AgentToolDefinition.fromJsonArray(catalog),
             ),
         ).jsonBody().getJSONArray("tools")
-        val modes = listOf(ProviderAuthModes.API_KEY, ProviderAuthModes.OPENAI_CHATGPT)
-        val before = modes.associateWith { request(it).toString() }
-
-        request(ProviderAuthModes.XAI_GROK)
+        val modes = listOf(ProviderAuthModes.API_KEY, ProviderAuthModes.OPENAI_CHATGPT, ProviderAuthModes.XAI_GROK)
+        val projectedByMode = modes.associateWith(::request)
 
         assertEquals(original, catalog.toString())
         for (mode in modes) {
-            val after = request(mode)
-            assertEquals(before.getValue(mode), after.toString())
-            for ((source, tool) in catalog.objects().zip(after.objects())) {
-                assertEquals(
-                    source.getJSONObject("function").getJSONObject("parameters").toString(),
-                    tool.getJSONObject("parameters").toString(),
-                )
+            val tools = projectedByMode.getValue(mode).objects()
+            for (tool in tools) {
+                assertObjectParameters(tool.getString("name"), tool.getJSONObject("parameters"))
             }
         }
-        val fetch = catalog.objects().map { it.getJSONObject("function") }
-            .single { it.getString("name") == "fetch_url" }.getJSONObject("parameters")
-        assertEquals(1, fetch.getJSONArray("oneOf").getJSONObject(0).length())
-        assertFalse(fetch.getJSONArray("oneOf").getJSONObject(0).has("type"))
+        val sourceUnion = catalog.objects().map { it.getJSONObject("function") }
+            .single { it.getString("name") == "mcp_read_resource" }.getJSONObject("parameters")
+        assertEquals(1, sourceUnion.getJSONArray("oneOf").getJSONObject(0).length())
+        assertFalse(sourceUnion.getJSONArray("oneOf").getJSONObject(0).has("type"))
     }
+
+    private fun shorthandUnionTool(): JSONObject = JSONObject(
+        """{
+            "type":"function",
+            "function":{
+                "name":"mcp_read_resource",
+                "description":"外部简写联合工具",
+                "parameters":{
+                    "type":"object",
+                    "properties":{
+                        "url":{"type":"string"},
+                        "document_id":{"type":"string"}
+                    },
+                    "oneOf":[{"required":["url"]},{"required":["document_id"]}],
+                    "additionalProperties":false
+                }
+            }
+        }""",
+    )
 
     private fun config() = AgentModelClient.ModelConfig(
         providerId = "grok-account-fixture",

@@ -14,16 +14,6 @@ internal object SubscriptionResponsesRequest {
             require(unsupported.isEmpty()) { "Codex 不支持请求参数：${unsupported.joinToString()}" }
             if (!request.has("parallel_tool_calls")) request.put("parallel_tool_calls", true)
         }
-        if (profile == ProviderConnectionProfile.XAI_GROK) {
-            request.optJSONArray("tools")?.let { tools ->
-                for (index in 0 until tools.length()) {
-                    val tool = tools.optJSONObject(index) ?: continue
-                    if (tool.optString("type") != "function") continue
-                    val parameters = tool.optJSONObject("parameters") ?: continue
-                    tool.put("parameters", GrokToolSchema.project(parameters))
-                }
-            }
-        }
         val include = request.optJSONArray("include") ?: JSONArray()
         if ((0 until include.length()).none { include.optString(it) == "reasoning.encrypted_content" }) {
             include.put("reasoning.encrypted_content")

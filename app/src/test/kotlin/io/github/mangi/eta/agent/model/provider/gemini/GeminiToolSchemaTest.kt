@@ -16,10 +16,34 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
 class GeminiToolSchemaTest {
     @Test
-    fun nativeRequestProjectsWebCatalogWithoutChangingItsExclusiveArgumentContract() {
-        val catalog = JSONArray().also { AgentWebToolCatalog.appendTo(it) }
+    fun nativeRequestProjectsExclusiveUnionToolWithoutChangingItsArgumentContract() {
+        val catalog = JSONArray().also { array ->
+            AgentWebToolCatalog.appendTo(array)
+            array.put(
+                JSONObject(
+                    """{
+                        "type":"function",
+                        "function":{
+                            "name":"exclusive_fetch",
+                            "description":"互斥参数工具",
+                            "parameters":{
+                                "type":"object",
+                                "properties":{
+                                    "url":{"type":"string","minLength":1,"maxLength":8192},
+                                    "document_id":{"type":"string","minLength":1,"maxLength":128},
+                                    "offset_chars":{"type":"integer","minimum":0,"default":0},
+                                    "max_chars":{"type":"integer","minimum":1000,"maximum":16000,"default":12000}
+                                },
+                                "oneOf":[{"required":["url"]},{"required":["document_id"]}],
+                                "additionalProperties":false
+                            }
+                        }
+                    }""",
+                ),
+            )
+        }
         val original = catalog.toString()
-        val source = catalog.getJSONObject(1).getJSONObject("function").getJSONObject("parameters")
+        val source = catalog.getJSONObject(2).getJSONObject("function").getJSONObject("parameters")
         val request = GeminiInteractionsRequest.build(
             AgentModelClient.ModelConfig(
                 baseUrl = "https://example.test/v1beta", apiKey = "test-key", model = "gemini-3.8-flash",
@@ -28,7 +52,9 @@ class GeminiToolSchemaTest {
             ),
             listOf(AgentMessage.userText("测试")), AgentToolDefinition.fromJsonArray(catalog),
         )
-        val projected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
+        val fetchProjected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
+        assertFalse(fetchProjected.has("oneOf"))
+        val projected = request.getJSONArray("tools").getJSONObject(2).getJSONObject("parameters")
         assertEquals(original, catalog.toString())
         assertFalse(projected.getBoolean("additionalProperties"))
         for ((index, name) in listOf("url", "document_id").withIndex()) {

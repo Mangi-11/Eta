@@ -196,7 +196,7 @@ internal object ResponsesRequestBuilder {
                     .put("type", "function")
                     .put("name", tool.name)
                     .put("description", tool.description)
-                    .put("parameters", tool.parametersObject())
+                    .put("parameters", OpenAiToolSchema.normalize(tool.parametersObject()))
                     .put("strict", false),
             )
         }

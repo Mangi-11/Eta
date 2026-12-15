@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
-class GrokToolSchemaTest {
+class OpenAiToolSchemaTest {
     @Test
     fun requiredBranchesInheritObjectConstraintsWithoutMutatingTheSource() {
         for (union in listOf("oneOf", "anyOf")) {
@@ -16,7 +16,7 @@ class GrokToolSchemaTest {
               "$union":[{"required":["a"]},{"required":["b"]}]
             }""")
             val original = source.toString()
-            val projected = GrokToolSchema.project(source)
+            val projected = OpenAiToolSchema.normalize(source)
             val branches = projected.getJSONArray(union)
             for (index in 0 until branches.length()) {
                 val branch = branches.getJSONObject(index)
@@ -34,14 +34,17 @@ class GrokToolSchemaTest {
     @Test
     fun completeBranchesNestedUnionsAndReferencesAreNotRewritten() {
         val fixtures = listOf(
+            """{"type":"object","properties":{"url":{"type":"string"}},"additionalProperties":false}""",
             """{"type":"object","oneOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}]}""",
             """{"type":"object","properties":{"value":{"anyOf":[{"type":"string"},{"type":"integer"}]}}}""",
             """{"type":"object","properties":{"value":{"${'$'}ref":"#/${'$'}defs/value"}},"oneOf":[{"required":["value"]}]}""",
             """{"type":"object","oneOf":[{"required":["a"]},{"properties":{"b":{"type":"number"}},"required":["b"]}]}""",
         )
         for (fixture in fixtures) {
-            assertEquals(Json.parseToJsonElement(fixture),
-                Json.parseToJsonElement(GrokToolSchema.project(JSONObject(fixture)).toString()))
+            assertEquals(
+                Json.parseToJsonElement(fixture),
+                Json.parseToJsonElement(OpenAiToolSchema.normalize(JSONObject(fixture)).toString()),
+            )
         }
     }
 }

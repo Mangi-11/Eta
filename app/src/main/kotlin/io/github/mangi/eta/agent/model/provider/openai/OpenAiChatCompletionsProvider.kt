@@ -135,7 +135,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             supportsImages = config.supportsImageInput,
             compat = compat,
         )
-        val wireTools = tools.toOpenAiJsonArray()
+        val wireTools = tools.toOpenAiJsonArray(OpenAiToolSchema::normalize)
         if (compat.cacheControlFormat == OpenAiChatCacheControlFormat.ANTHROPIC) {
             applyAnthropicCacheControl(wireMessages, wireTools)
         }

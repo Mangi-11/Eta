@@ -20,7 +20,9 @@ internal data class AgentToolDefinition(
 
     fun parametersObject(): JSONObject = JSONObject(parametersJson)
 
-    fun toOpenAiToolJson(): JSONObject =
+    fun toOpenAiToolJson(
+        transformParameters: (JSONObject) -> JSONObject = { it },
+    ): JSONObject =
         JSONObject()
             .put("type", "function")
             .put(
@@ -28,7 +30,7 @@ internal data class AgentToolDefinition(
                 JSONObject()
                     .put("name", name)
                     .put("description", description)
-                    .put("parameters", parametersObject()),
+                    .put("parameters", transformParameters(parametersObject())),
             )
 
     companion object {
@@ -63,7 +65,9 @@ internal data class AgentToolDefinition(
     }
 }
 
-internal fun List<AgentToolDefinition>.toOpenAiJsonArray(): JSONArray =
+internal fun List<AgentToolDefinition>.toOpenAiJsonArray(
+    transformParameters: (JSONObject) -> JSONObject = { it },
+): JSONArray =
     JSONArray().also { array ->
-        forEach { array.put(it.toOpenAiToolJson()) }
+        forEach { array.put(it.toOpenAiToolJson(transformParameters)) }
     }

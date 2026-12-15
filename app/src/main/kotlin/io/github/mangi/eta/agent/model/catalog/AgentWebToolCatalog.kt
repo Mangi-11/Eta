@@ -27,9 +27,6 @@ internal object AgentWebToolCatalog {
                     .put("document_id", text("本次运行内先前返回的文档 ID，与 url 二选一；用于读取同一份缓存正文。", 128))
                     .put("offset_chars", integer("正文起始字符偏移，默认 0；续页使用上次 next_offset_chars。", 0, Int.MAX_VALUE).put("default", 0))
                     .put("max_chars", integer("本页最多正文字符数，默认 12000。", 1_000, 16_000).put("default", 12_000)))
-                .put("oneOf", JSONArray()
-                    .put(JSONObject().put("required", JSONArray().put("url")))
-                    .put(JSONObject().put("required", JSONArray().put("document_id"))))
                 .put("additionalProperties", false),
         ))
     }

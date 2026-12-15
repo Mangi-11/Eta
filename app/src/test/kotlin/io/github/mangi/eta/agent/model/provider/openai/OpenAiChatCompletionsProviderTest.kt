@@ -948,6 +948,53 @@ class OpenAiChatCompletionsProviderTest {
         assertTrue(!strippedAssistant.has("reasoning_content"))
     }
 
+    @Test
+    fun chatCompletionsNormalizesShorthandRootOneOfToolSchemasForRelays() {
+        val rawSchema = JSONObject(
+            """{
+                "type":"object",
+                "properties":{
+                    "url":{"type":"string"},
+                    "document_id":{"type":"string"}
+                },
+                "oneOf":[{"required":["url"]},{"required":["document_id"]}],
+                "additionalProperties":false
+            }""",
+        )
+        val tool = AgentToolDefinition.of(
+            name = "mcp_fetch",
+            description = "外部工具",
+            parameters = rawSchema,
+        )
+
+        val request = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "custom",
+                baseUrl = "https://relay.example.test/v1",
+                apiKey = "test-key",
+                model = "grok-4.7",
+                systemPrompt = "",
+            ),
+            messages = listOf(AgentMessage.userText("读取网页")),
+            tools = listOf(tool),
+        )
+
+        val sentParameters = request.getJSONArray("tools")
+            .getJSONObject(0)
+            .getJSONObject("function")
+            .getJSONObject("parameters")
+        val branches = sentParameters.getJSONArray("oneOf")
+        assertEquals(2, branches.length())
+        for (index in 0 until branches.length()) {
+            val branch = branches.getJSONObject(index)
+            assertEquals("object", branch.getString("type"))
+            assertEquals(false, branch.getBoolean("additionalProperties"))
+            assertTrue(branch.getJSONObject("properties").has("url"))
+            assertTrue(branch.getJSONObject("properties").has("document_id"))
+        }
+        assertTrue(!tool.parametersObject().getJSONArray("oneOf").getJSONObject(0).has("type"))
+    }
+
     private fun providerRequest(
         baseUrl: String,
         configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },

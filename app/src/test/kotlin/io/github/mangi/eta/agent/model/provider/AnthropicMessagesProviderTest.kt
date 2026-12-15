@@ -255,6 +255,26 @@ class AnthropicMessagesProviderTest {
             AgentWebToolCatalog.appendTo(array)
             array.put(
                 AgentToolSchema.function(
+                    name = "top_level_union",
+                    description = "顶层组合子",
+                    parameters = JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put("url", JSONObject().put("type", "string"))
+                                .put("document_id", JSONObject().put("type", "string")),
+                        )
+                        .put(
+                            "oneOf",
+                            JSONArray()
+                                .put(JSONObject().put("required", JSONArray().put("url")))
+                                .put(JSONObject().put("required", JSONArray().put("document_id"))),
+                        ),
+                ),
+            )
+            array.put(
+                AgentToolSchema.function(
                     name = "nested",
                     description = "嵌套组合子",
                     parameters = JSONObject().put("type", "object").put(
