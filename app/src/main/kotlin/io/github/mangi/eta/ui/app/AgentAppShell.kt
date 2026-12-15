@@ -293,7 +293,7 @@ private fun AgentTopBar(
             onOpenTerminal = onOpenTerminal,
             onOpenBrowser = onOpenBrowser,
             onEditCurrentProject = onEditCurrentProject,
-        ) {
+        ) { topBarBackdrop ->
             AgentTopBarChatHeader(
                 conversationTitle = homeTitle,
                 character = homeCharacter,
@@ -301,6 +301,7 @@ private fun AgentTopBar(
                 isStreaming = isHomeStreaming,
                 onModelSelected = onHomeModelSelected,
                 onOpenCharacter = onOpenCharacter,
+                backdrop = topBarBackdrop,
             )
         }
         return
@@ -326,7 +327,7 @@ private fun HomeTopBar(
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
     onEditCurrentProject: (() -> Unit)? = null,
-    centerContent: @Composable () -> Unit,
+    centerContent: @Composable (Backdrop?) -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
     val horizontalCutoutSides = LocalHorizontalCutoutSides.current
@@ -397,7 +398,7 @@ private fun HomeTopBar(
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                centerContent()
+                centerContent(buttonBackdrop)
             }
             TopBarOverflowMenu(
                 backdrop = buttonBackdrop,
