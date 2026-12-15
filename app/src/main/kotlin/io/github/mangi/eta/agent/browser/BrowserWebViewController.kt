@@ -14,6 +14,12 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.util.Locale
 
+internal data class BrowserViewportSpec(
+    val widthPx: Int,
+    val heightPx: Int,
+    val densityDpi: Int,
+)
+
 /**
  * 统一管理 Android WebView 与 Jetpack androidx.webkit 1.18 能力探测与安全配置。
  *
@@ -27,10 +33,13 @@ internal object BrowserWebViewController {
     private const val MOBILE_CHROME_HINT_SUFFIX =
         " Chrome/136.0.0.0 Mobile Safari/537.36"
 
+    private const val MOBILE_CSS_WIDTH_DP = 390f
+    private const val TABLET_MOBILE_CSS_WIDTH_DP = 412f
+    private const val MOBILE_STAGE_ASPECT_HEIGHT = 1.80f
     private const val OFFSCREEN_MOBILE_MIN_WIDTH = 720
-    private const val OFFSCREEN_MOBILE_MAX_WIDTH = 1_080
+    private const val OFFSCREEN_MOBILE_MAX_WIDTH = 1_440
     private const val OFFSCREEN_MOBILE_MIN_HEIGHT = 1_280
-    private const val OFFSCREEN_MOBILE_MAX_HEIGHT = 2_160
+    private const val OFFSCREEN_MOBILE_MAX_HEIGHT = 2_592
     private const val DESKTOP_LOGICAL_WIDTH = 1_280
     private const val DESKTOP_LOGICAL_HEIGHT = 800
 
@@ -82,7 +91,8 @@ internal object BrowserWebViewController {
                     settings.userAgentString = normalizedMobileUa
                 }
                 settings.useWideViewPort = true
-                settings.loadWithOverviewMode = true
+                // 移动视口不主动缩略概览，避免横向滚动子元素把整页拉窄、在右侧露出空白条。
+                settings.loadWithOverviewMode = false
             }
             BrowserViewportMode.DESKTOP -> {
                 settings.userAgentString = DESKTOP_USER_AGENT
@@ -103,12 +113,78 @@ internal object BrowserWebViewController {
 
     fun logicalViewportPx(mode: BrowserViewportMode, metrics: DisplayMetrics): Pair<Int, Int> = when (mode) {
         BrowserViewportMode.MOBILE -> {
-            val w = metrics.widthPixels.coerceIn(OFFSCREEN_MOBILE_MIN_WIDTH, OFFSCREEN_MOBILE_MAX_WIDTH)
-            val h = metrics.heightPixels.coerceIn(OFFSCREEN_MOBILE_MIN_HEIGHT, OFFSCREEN_MOBILE_MAX_HEIGHT)
+            val density = metrics.density.coerceAtLeast(1f)
+            val deviceWidth = metrics.widthPixels.coerceAtLeast(OFFSCREEN_MOBILE_MIN_WIDTH)
+            val preferredWidth = (MOBILE_CSS_WIDTH_DP * density).toInt()
+            val w = preferredWidth
+                .coerceAtMost(deviceWidth)
+                .coerceIn(OFFSCREEN_MOBILE_MIN_WIDTH, OFFSCREEN_MOBILE_MAX_WIDTH)
+            val h = (w * MOBILE_STAGE_ASPECT_HEIGHT).toInt()
+                .coerceAtMost(metrics.heightPixels.coerceAtLeast(OFFSCREEN_MOBILE_MIN_HEIGHT))
+                .coerceIn(OFFSCREEN_MOBILE_MIN_HEIGHT, OFFSCREEN_MOBILE_MAX_HEIGHT)
             w to h
         }
         BrowserViewportMode.DESKTOP -> DESKTOP_LOGICAL_WIDTH to DESKTOP_LOGICAL_HEIGHT
     }
+
+    /**
+     * 按前台画布真实像素与视口模式计算私有 VirtualDisplay 规格，保证网页铺满画布宽度、
+     * 纵横比 1:1 无拉伸，并在高分屏手机上稳定输出标准 390dp CSS 移动视口。
+     */
+    fun liveViewportSpec(
+        mode: BrowserViewportMode,
+        canvasWidthPx: Int,
+        canvasHeightPx: Int,
+        fallbackDensityDpi: Int,
+        clipToViewport: Boolean,
+    ): BrowserViewportSpec {
+        val safeCanvasW = canvasWidthPx.coerceIn(360, OFFSCREEN_MOBILE_MAX_WIDTH)
+        val safeCanvasH = canvasHeightPx.coerceIn(200, OFFSCREEN_MOBILE_MAX_HEIGHT)
+        return when (mode) {
+            BrowserViewportMode.MOBILE -> {
+                val widthPx = evenPx(safeCanvasW)
+                val heightPx = if (clipToViewport) {
+                    evenPx(
+                        maxOf(
+                            safeCanvasH,
+                            (widthPx * MOBILE_STAGE_ASPECT_HEIGHT).toInt(),
+                        ).coerceIn(640, OFFSCREEN_MOBILE_MAX_HEIGHT),
+                    )
+                } else {
+                    evenPx(safeCanvasH.coerceIn(480, OFFSCREEN_MOBILE_MAX_HEIGHT))
+                }
+                val targetCssDp = if (clipToViewport) MOBILE_CSS_WIDTH_DP else TABLET_MOBILE_CSS_WIDTH_DP
+                val computedDpi = ((widthPx / targetCssDp) * DisplayMetrics.DENSITY_DEFAULT).toInt()
+                    .coerceIn(200, 560)
+                BrowserViewportSpec(
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    densityDpi = if (computedDpi > 0) computedDpi else fallbackDensityDpi.coerceIn(160, 560),
+                )
+            }
+            BrowserViewportMode.DESKTOP -> {
+                if (clipToViewport) {
+                    val minHeightForCanvas = (DESKTOP_LOGICAL_WIDTH.toFloat() * safeCanvasH / safeCanvasW).toInt()
+                    val heightPx = evenPx(maxOf(DESKTOP_LOGICAL_HEIGHT, minHeightForCanvas).coerceIn(720, 1_600))
+                    BrowserViewportSpec(
+                        widthPx = DESKTOP_LOGICAL_WIDTH,
+                        heightPx = heightPx,
+                        densityDpi = DisplayMetrics.DENSITY_MEDIUM,
+                    )
+                } else {
+                    val ratio = (safeCanvasH.toFloat() / safeCanvasW.toFloat()).coerceIn(0.55f, 1.5f)
+                    val heightPx = evenPx((DESKTOP_LOGICAL_WIDTH * ratio).toInt().coerceIn(720, 1_600))
+                    BrowserViewportSpec(
+                        widthPx = DESKTOP_LOGICAL_WIDTH,
+                        heightPx = heightPx,
+                        densityDpi = DisplayMetrics.DENSITY_MEDIUM,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun evenPx(value: Int): Int = if (value % 2 == 0) value else value + 1
 
     /**
      * 判断是否为外部 App 深链或自定义 Scheme（如 intent://、taobao://、zhihu://）。

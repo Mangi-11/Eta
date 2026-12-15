@@ -12,8 +12,10 @@ class BrowserDockStageTest {
             BrowserDockMode.Hidden,
             resolveBrowserDockMode(
                 snapshot = BrowserSessionSnapshot(available = false),
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = true,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,
@@ -23,8 +25,10 @@ class BrowserDockStageTest {
             BrowserDockMode.Hidden,
             resolveBrowserDockMode(
                 snapshot = BrowserSessionSnapshot(available = true, isAgentActive = true),
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = true,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = true,
@@ -33,14 +37,16 @@ class BrowserDockStageTest {
     }
 
     @Test
-    fun expandsAutomaticallyWhileAgentIsBrowsingAndYieldsToKeyboardOrInputDeck() {
-        val active = BrowserSessionSnapshot(available = true, isAgentActive = true)
+    fun staysSteadilyExpandedAcrossThinkingGapsAndYieldsToKeyboardOrInputDeck() {
+        val thinkingGap = BrowserSessionSnapshot(available = true, isAgentActive = false)
         assertEquals(
             BrowserDockMode.ExpandedStage,
             resolveBrowserDockMode(
-                snapshot = active,
+                snapshot = thinkingGap,
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = true,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,
@@ -49,9 +55,11 @@ class BrowserDockStageTest {
         assertEquals(
             BrowserDockMode.MicroCapsule,
             resolveBrowserDockMode(
-                snapshot = active,
+                snapshot = thinkingGap.copy(isAgentActive = true),
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = true,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = true,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,
@@ -60,9 +68,11 @@ class BrowserDockStageTest {
         assertEquals(
             BrowserDockMode.MicroCapsule,
             resolveBrowserDockMode(
-                snapshot = active,
+                snapshot = thinkingGap.copy(isAgentActive = true),
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = true,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = true,
                 suppressedByCompanionPane = false,
@@ -71,14 +81,29 @@ class BrowserDockStageTest {
     }
 
     @Test
-    fun collapsesToMicroCapsuleAfterIdleAndRespectsDismissedState() {
+    fun collapsesOnceWhenStreamingReplyTextAndAutoHidesAfterTurnEnds() {
         val idle = BrowserSessionSnapshot(available = true, isAgentActive = false)
         assertEquals(
             BrowserDockMode.MicroCapsule,
             resolveBrowserDockMode(
                 snapshot = idle,
+                isStreaming = true,
                 userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = false,
+                yieldedToReply = true,
+                postTurnSettling = false,
+                isKeyboardVisible = false,
+                hasInputDeckConflict = false,
+                suppressedByCompanionPane = false,
+            ),
+        )
+        assertEquals(
+            BrowserDockMode.MicroCapsule,
+            resolveBrowserDockMode(
+                snapshot = idle,
+                isStreaming = false,
+                userPreference = BrowserDockUserPreference.Auto,
+                yieldedToReply = true,
+                postTurnSettling = true,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,
@@ -88,8 +113,28 @@ class BrowserDockStageTest {
             BrowserDockMode.Hidden,
             resolveBrowserDockMode(
                 snapshot = idle,
-                userPreference = BrowserDockUserPreference.Dismissed,
-                recentlyActive = false,
+                isStreaming = false,
+                userPreference = BrowserDockUserPreference.Auto,
+                yieldedToReply = false,
+                postTurnSettling = false,
+                isKeyboardVisible = false,
+                hasInputDeckConflict = false,
+                suppressedByCompanionPane = false,
+            ),
+        )
+    }
+
+    @Test
+    fun staysVisibleForPendingDialogOrPinnedExpansionEvenAfterTurnEnds() {
+        val idle = BrowserSessionSnapshot(available = true, isAgentActive = false)
+        assertEquals(
+            BrowserDockMode.ExpandedStage,
+            resolveBrowserDockMode(
+                snapshot = idle.copy(needsUserAttention = true),
+                isStreaming = false,
+                userPreference = BrowserDockUserPreference.Auto,
+                yieldedToReply = true,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,
@@ -98,9 +143,24 @@ class BrowserDockStageTest {
         assertEquals(
             BrowserDockMode.ExpandedStage,
             resolveBrowserDockMode(
-                snapshot = idle.copy(needsUserAttention = true),
-                userPreference = BrowserDockUserPreference.Auto,
-                recentlyActive = false,
+                snapshot = idle,
+                isStreaming = false,
+                userPreference = BrowserDockUserPreference.Expanded,
+                yieldedToReply = true,
+                postTurnSettling = false,
+                isKeyboardVisible = false,
+                hasInputDeckConflict = false,
+                suppressedByCompanionPane = false,
+            ),
+        )
+        assertEquals(
+            BrowserDockMode.Hidden,
+            resolveBrowserDockMode(
+                snapshot = idle,
+                isStreaming = true,
+                userPreference = BrowserDockUserPreference.Dismissed,
+                yieldedToReply = false,
+                postTurnSettling = false,
                 isKeyboardVisible = false,
                 hasInputDeckConflict = false,
                 suppressedByCompanionPane = false,

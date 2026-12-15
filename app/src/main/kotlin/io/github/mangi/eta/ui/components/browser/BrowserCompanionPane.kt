@@ -41,12 +41,12 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.FullScreen
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import top.yukonga.miuix.kmp.icon.symbol.NextForward
-import top.yukonga.miuix.kmp.icon.symbol.Phone
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.icon.symbol.SmallWindow
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -171,7 +171,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(if (isDesktop) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.Phone),
+                        painter = rememberSymbolPainter(if (isDesktop) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.MyDevice),
                         contentDescription = stringResource(
                             if (isDesktop) R.string.browser_stage_mobile_mode else R.string.browser_stage_desktop_mode,
                         ),
@@ -185,7 +185,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.SmallWindow),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.FullScreen),
                         contentDescription = stringResource(R.string.browser_stage_fullscreen),
                         modifier = Modifier.size(16.dp),
                         tint = colors.onSurfaceVariantActions,
@@ -226,6 +226,8 @@ internal fun BrowserCompanionPane(
                     cornerRadius = 18.dp,
                     useLiveSurface = true,
                     allowInlineTouch = true,
+                    clipToViewport = false,
+                    showFloatingActionLabel = false,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

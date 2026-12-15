@@ -101,6 +101,42 @@ class BrowserEngine20Test {
     }
 
     @Test
+    fun liveViewportSpecMatchesCanvasWidthAndKeepsStandardCssViewport() {
+        val phoneDock = BrowserWebViewController.liveViewportSpec(
+            mode = BrowserViewportMode.MOBILE,
+            canvasWidthPx = 1_180,
+            canvasHeightPx = 540,
+            fallbackDensityDpi = 480,
+            clipToViewport = true,
+        )
+        assertEquals(1_180, phoneDock.widthPx)
+        assertTrue("手机画廊内画布应保持竖屏完整高度以支持运镜", phoneDock.heightPx > 2_000)
+        val cssWidthDp = phoneDock.widthPx.toFloat() / (phoneDock.densityDpi.toFloat() / 160f)
+        assertTrue("高分屏手机 CSS 视口应接近 390dp，避免网页横向留白: $cssWidthDp", cssWidthDp in 375f..410f)
+
+        val desktopDock = BrowserWebViewController.liveViewportSpec(
+            mode = BrowserViewportMode.DESKTOP,
+            canvasWidthPx = 1_180,
+            canvasHeightPx = 540,
+            fallbackDensityDpi = 480,
+            clipToViewport = true,
+        )
+        assertEquals(1_280, desktopDock.widthPx)
+        assertEquals(160, desktopDock.densityDpi)
+        assertTrue(desktopDock.heightPx >= 800)
+
+        val tabletPane = BrowserWebViewController.liveViewportSpec(
+            mode = BrowserViewportMode.MOBILE,
+            canvasWidthPx = 1_000,
+            canvasHeightPx = 1_600,
+            fallbackDensityDpi = 320,
+            clipToViewport = false,
+        )
+        assertEquals(1_000, tabletPane.widthPx)
+        assertEquals(1_600, tabletPane.heightPx)
+    }
+
+    @Test
     fun setOfMarksAndCropOperateOnCopiesWithoutMutatingSourceBitmap() {
         val source = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.WHITE)

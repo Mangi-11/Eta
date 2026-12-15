@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.browser
 import android.app.Presentation
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Bundle
@@ -12,6 +13,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -34,6 +36,7 @@ internal class BrowserLiveSurfaceHost {
     private var boundSurface: Surface? = null
     private var logicalWidth: Int = 0
     private var logicalHeight: Int = 0
+    private var logicalDpi: Int = 0
 
     val isActive: Boolean
         get() = virtualDisplay != null && presentation?.isShowing == true
@@ -49,7 +52,8 @@ internal class BrowserLiveSurfaceHost {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!surface.isValid || widthPx < 64 || heightPx < 64) return false
 
-        if (isActive && boundSurface === surface && logicalWidth == widthPx && logicalHeight == heightPx) {
+        val safeDpi = densityDpi.coerceIn(160, 640)
+        if (isActive && boundSurface === surface && logicalWidth == widthPx && logicalHeight == heightPx && logicalDpi == safeDpi) {
             presentation?.attachWebView(webView)
             return true
         }
@@ -60,15 +64,8 @@ internal class BrowserLiveSurfaceHost {
             ?: return false
 
         return try {
-            val safeDpi = densityDpi.coerceIn(160, 640)
-            val vd = displayManager.createVirtualDisplay(
-                "eta-browser-stage-${DISPLAY_SEQ.incrementAndGet()}",
-                widthPx,
-                heightPx,
-                safeDpi,
-                surface,
-                0,
-            ) ?: return false
+            val vd = createPrivateVirtualDisplay(displayManager, widthPx, heightPx, safeDpi, surface)
+                ?: return false
 
             val stage = BrowserStagePresentation(hostContext, vd.display)
             stage.show()
@@ -79,6 +76,7 @@ internal class BrowserLiveSurfaceHost {
             boundSurface = surface
             logicalWidth = widthPx
             logicalHeight = heightPx
+            logicalDpi = safeDpi
             true
         } catch (failure: Throwable) {
             AndroidAgentLogger.debug {
@@ -89,6 +87,34 @@ internal class BrowserLiveSurfaceHost {
         }
     }
 
+    private fun createPrivateVirtualDisplay(
+        displayManager: DisplayManager,
+        widthPx: Int,
+        heightPx: Int,
+        densityDpi: Int,
+        surface: Surface,
+    ): VirtualDisplay? {
+        val name = "eta-browser-stage-${DISPLAY_SEQ.incrementAndGet()}"
+        // 私有虚拟屏不带 PUBLIC 标记无需额外权限；优先声明 OWN_CONTENT_ONLY 避免意外镜像主屏，不支持时回退 flags=0。
+        return runCatching {
+            displayManager.createVirtualDisplay(
+                name,
+                widthPx,
+                heightPx,
+                densityDpi,
+                surface,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+            )
+        }.getOrNull() ?: displayManager.createVirtualDisplay(
+            name,
+            widthPx,
+            heightPx,
+            densityDpi,
+            surface,
+            0,
+        )
+    }
+
     fun resizeOnMain(
         widthPx: Int,
         heightPx: Int,
@@ -97,11 +123,13 @@ internal class BrowserLiveSurfaceHost {
         check(Looper.myLooper() == Looper.getMainLooper())
         val vd = virtualDisplay ?: return
         if (widthPx < 64 || heightPx < 64) return
-        if (logicalWidth == widthPx && logicalHeight == heightPx) return
+        val safeDpi = densityDpi.coerceIn(160, 640)
+        if (logicalWidth == widthPx && logicalHeight == heightPx && logicalDpi == safeDpi) return
         runCatching {
-            vd.resize(widthPx, heightPx, densityDpi.coerceIn(160, 640))
+            vd.resize(widthPx, heightPx, safeDpi)
             logicalWidth = widthPx
             logicalHeight = heightPx
+            logicalDpi = safeDpi
         }
     }
 
@@ -114,6 +142,7 @@ internal class BrowserLiveSurfaceHost {
         boundSurface = null
         logicalWidth = 0
         logicalHeight = 0
+        logicalDpi = 0
 
         if (stage != null) {
             runCatching { stage.detachWebView(webView) }
@@ -154,12 +183,21 @@ internal class BrowserLiveSurfaceHost {
         private var rootContainer: FrameLayout? = null
 
         override fun onCreate(savedInstanceState: Bundle?) {
+            runCatching { requestWindowFeature(Window.FEATURE_NO_TITLE) }
             super.onCreate(savedInstanceState)
             window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.WHITE))
+                setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
+                decorView.setPadding(0, 0, 0, 0)
                 addFlags(
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 )
                 setDimAmount(0f)
             }

@@ -238,15 +238,40 @@ internal fun AgentChatBody(
     val windowWidthDp = rememberWindowWidthDp()
     val isCompanionSupported = windowWidthDp >= DockedConversationPaneMinWidth
     var companionDismissed by rememberSaveable(browserSession.hashCode()) { mutableStateOf(false) }
+    var companionHadStreaming by remember(browserSession) { mutableStateOf(isStreaming) }
     LaunchedEffect(browserSnapshot.isAgentActive, browserSnapshot.needsUserAttention) {
         if (browserSnapshot.isAgentActive || browserSnapshot.needsUserAttention) {
             companionDismissed = false
         }
     }
+    LaunchedEffect(
+        isCompanionSupported,
+        isStreaming,
+        browserSnapshot.available,
+        browserSnapshot.isUserControlling,
+        browserSnapshot.needsUserAttention,
+    ) {
+        if (!isCompanionSupported || browserSession == null) return@LaunchedEffect
+        if (isStreaming) {
+            companionHadStreaming = true
+            return@LaunchedEffect
+        }
+        if (!companionHadStreaming || !browserSnapshot.available) return@LaunchedEffect
+        if (browserSnapshot.isUserControlling || browserSnapshot.needsUserAttention) {
+            companionHadStreaming = false
+            return@LaunchedEffect
+        }
+        delay(1_100L)
+        companionDismissed = true
+        companionHadStreaming = false
+        delay(280L)
+        browserSession.releaseIdlePageAsync()
+    }
     val showCompanionPane = isCompanionSupported &&
         browserSession != null &&
         browserSnapshot.available &&
-        !companionDismissed
+        !companionDismissed &&
+        (isStreaming || browserSnapshot.isAgentActive || browserSnapshot.isUserControlling || browserSnapshot.needsUserAttention || companionHadStreaming)
     LaunchedEffect(showCompanionPane) {
         onBrowserCompanionVisibilityChanged(showCompanionPane)
     }
@@ -393,6 +418,9 @@ internal fun AgentChatBody(
                         onDismiss = {
                             browserSession.setInlineUserControl(false)
                             companionDismissed = true
+                            if (!isStreaming && !browserSnapshot.isAgentActive) {
+                                browserSession.releaseIdlePageAsync()
+                            }
                         },
                         modifier = Modifier.width(companionWidth),
                     )
@@ -478,6 +506,7 @@ private fun AgentChatScaffold(
             bottom = 0.dp,
         ),
         bottomBar = {
+            val isStreamingReplyText = isStreaming && visibleMessages.lastOrNull() is AgentMessageUi
             AgentChatBottomBar(
                 input = input,
                 imeAvoidanceEnabled = !isDrawerOpen,
@@ -485,6 +514,7 @@ private fun AgentChatScaffold(
                 contextUsage = contextUsage,
                 showContextUsage = hasMessages,
                 isStreaming = isStreaming,
+                isStreamingReplyText = isStreamingReplyText,
                 reasoningEffort = reasoningEffort,
                 availableReasoningEfforts = availableReasoningEfforts,
                 pendingImages = pendingImages,
@@ -1189,6 +1219,7 @@ internal fun AgentChatBottomBar(
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
     isStreaming: Boolean,
+    isStreamingReplyText: Boolean = false,
     reasoningEffort: ReasoningEffort,
     availableReasoningEfforts: List<ReasoningEffort>,
     pendingImages: List<PendingImageUi>,
@@ -1227,87 +1258,102 @@ internal fun AgentChatBottomBar(
         baseInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
         fixedBottomPadding = 10.dp,
     )
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (imeAvoidanceEnabled) Modifier.imePadding() else Modifier),
     ) {
-        // 底部以连续垂直渐隐承接悬浮输入胶囊，避免一整块不透明实心矩形把消息流生硬截断。
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.26f to surface.copy(alpha = 0.86f),
-                        0.55f to surface.copy(alpha = 0.98f),
-                        1.0f to surface,
-                    ),
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalCutoutPadding(),
-        ) {
-            Column(
+        if (browserSession != null) {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = MaxChatContentWidth)
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(bottomBarInsets)
-                    .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+                    .horizontalCutoutPadding(),
             ) {
-                if (browserSession != null) {
-                    ChatBrowserDockStage(
-                        session = browserSession,
-                        snapshot = browserSnapshot,
-                        isKeyboardVisible = isKeyboardVisible,
-                        hasInputDeckConflict = queuedMessages.isNotEmpty() ||
-                            pendingImages.isNotEmpty() ||
-                            pendingFileReferences.isNotEmpty() ||
-                            messageEdit != null,
-                        suppressedByCompanionPane = suppressedByCompanionPane,
-                        onOpenFullBrowser = onOpenBrowser,
+                ChatBrowserDockStage(
+                    session = browserSession,
+                    snapshot = browserSnapshot,
+                    isStreaming = isStreaming,
+                    isStreamingReplyText = isStreamingReplyText,
+                    isKeyboardVisible = isKeyboardVisible,
+                    hasInputDeckConflict = queuedMessages.isNotEmpty() ||
+                        pendingImages.isNotEmpty() ||
+                        pendingFileReferences.isNotEmpty() ||
+                        messageEdit != null,
+                    suppressedByCompanionPane = suppressedByCompanionPane,
+                    glassBackdrop = glassBackdrop,
+                    onOpenFullBrowser = onOpenBrowser,
+                    modifier = Modifier
+                        .widthIn(max = MaxChatContentWidth)
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 14.dp),
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // 底部以连续垂直渐隐承接悬浮输入胶囊，上方灵动浏览器舞台保持玻璃通透悬浮。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.26f to surface.copy(alpha = 0.86f),
+                            0.55f to surface.copy(alpha = 0.98f),
+                            1.0f to surface,
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalCutoutPadding(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = MaxChatContentWidth)
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(bottomBarInsets)
+                        .padding(top = 12.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+                ) {
+                    AgentChatInputBar(
+                        input = input,
+                        isCompacting = isCompacting,
+                        contextUsage = contextUsage,
+                        showContextUsage = showContextUsage,
+                        isStreaming = isStreaming,
+                        reasoningEffort = reasoningEffort,
+                        availableReasoningEfforts = availableReasoningEfforts,
+                        pendingImages = pendingImages,
+                        pendingFileReferences = pendingFileReferences,
+                        queuedMessages = queuedMessages,
+                        inputSyncVersion = inputSyncVersion,
+                        focusInputOnSync = focusInputOnSync,
+                        isEditingMessage = messageEdit != null,
+                        editHasLaterTurns = messageEdit?.hasLaterTurns == true,
+                        preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
+                        onSubmit = onSubmit,
+                        onInterruptAndSubmit = onInterruptAndSubmit,
+                        onSteerQueuedMessage = onSteerQueuedMessage,
+                        onRecallQueuedMessage = onRecallQueuedMessage,
+                        onRemoveQueuedMessage = onRemoveQueuedMessage,
+                        onReasoningEffortChange = onReasoningEffortChange,
+                        onCompactContext = onCompactContext,
+                        canCompactContext = canCompactContext,
+                        onStop = onStop,
+                        onAttachImage = onAttachImage,
+                        onRemoveImage = onRemoveImage,
+                        onAttachFiles = onAttachFiles,
+                        onAttachFolder = onAttachFolder,
+                        onAttachFilePath = onAttachFilePath,
+                        onRemoveFileReference = onRemoveFileReference,
+                        onCancelMessageEdit = onCancelMessageEdit,
+                        glassBackdrop = glassBackdrop,
+                        placeholderOverride = placeholderOverride,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                AgentChatInputBar(
-                    input = input,
-                    isCompacting = isCompacting,
-                    contextUsage = contextUsage,
-                    showContextUsage = showContextUsage,
-                    isStreaming = isStreaming,
-                    reasoningEffort = reasoningEffort,
-                    availableReasoningEfforts = availableReasoningEfforts,
-                    pendingImages = pendingImages,
-                    pendingFileReferences = pendingFileReferences,
-                    queuedMessages = queuedMessages,
-                    inputSyncVersion = inputSyncVersion,
-                    focusInputOnSync = focusInputOnSync,
-                    isEditingMessage = messageEdit != null,
-                    editHasLaterTurns = messageEdit?.hasLaterTurns == true,
-                    preserveFollowingMessages = messageEdit?.preserveFollowingMessages == true,
-                    onSubmit = onSubmit,
-                    onInterruptAndSubmit = onInterruptAndSubmit,
-                    onSteerQueuedMessage = onSteerQueuedMessage,
-                    onRecallQueuedMessage = onRecallQueuedMessage,
-                    onRemoveQueuedMessage = onRemoveQueuedMessage,
-                    onReasoningEffortChange = onReasoningEffortChange,
-                    onCompactContext = onCompactContext,
-                    canCompactContext = canCompactContext,
-                    onStop = onStop,
-                    onAttachImage = onAttachImage,
-                    onRemoveImage = onRemoveImage,
-                    onAttachFiles = onAttachFiles,
-                    onAttachFolder = onAttachFolder,
-                    onAttachFilePath = onAttachFilePath,
-                    onRemoveFileReference = onRemoveFileReference,
-                    onCancelMessageEdit = onCancelMessageEdit,
-                    glassBackdrop = glassBackdrop,
-                    placeholderOverride = placeholderOverride,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         }
     }

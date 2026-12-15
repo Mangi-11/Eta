@@ -340,6 +340,8 @@ internal class AgentBrowserSession(
     fun attachLivePreviewSurface(
         hostContext: Context,
         surface: Surface,
+        widthPx: Int,
+        heightPx: Int,
         densityDpi: Int,
     ): Boolean {
         if (closed || attachedContainer != null) return false
@@ -347,19 +349,37 @@ internal class AgentBrowserSession(
         return callOnMain {
             if (closed || attachedContainer != null) return@callOnMain false
             val view = webView ?: return@callOnMain false
-            val (w, h) = BrowserWebViewController.logicalViewportPx(viewportMode, hostContext.resources.displayMetrics)
-            logicalViewportWidth = w
-            logicalViewportHeight = h
+            val targetW = widthPx.coerceAtLeast(360)
+            val targetH = heightPx.coerceAtLeast(360)
+            logicalViewportWidth = targetW
+            logicalViewportHeight = targetH
             val ok = liveSurfaceHost.attachSurfaceOnMain(
                 hostContext = hostContext,
                 surface = surface,
-                widthPx = w,
-                heightPx = h,
+                widthPx = targetW,
+                heightPx = targetH,
                 densityDpi = densityDpi,
                 webView = view,
             )
             publishSnapshotOnMain()
             ok
+        }
+    }
+
+    fun resizeLivePreviewSurface(
+        widthPx: Int,
+        heightPx: Int,
+        densityDpi: Int,
+    ) {
+        if (closed || attachedContainer != null) return
+        runOnMain {
+            if (closed || attachedContainer != null || !liveSurfaceHost.isActive) return@runOnMain
+            val targetW = widthPx.coerceAtLeast(360)
+            val targetH = heightPx.coerceAtLeast(360)
+            logicalViewportWidth = targetW
+            logicalViewportHeight = targetH
+            liveSurfaceHost.resizeOnMain(targetW, targetH, densityDpi)
+            publishSnapshotOnMain()
         }
     }
 
@@ -372,6 +392,15 @@ internal class AgentBrowserSession(
                 }
             }
             publishSnapshotOnMain()
+        }
+    }
+
+    /** 对话结束后在主线程安全回收空闲页面，不打断进行中的任务、待处理弹窗或用户接管。 */
+    fun releaseIdlePageAsync() {
+        runOnMain {
+            if (!closed && !userControlActive && activeAgentRunId == null && pendingDialogHandle == null) {
+                releaseIdlePage(dispose = false)
+            }
         }
     }
 

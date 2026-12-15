@@ -2,30 +2,37 @@ package io.github.mangi.eta.ui.components.browser
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,11 +43,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -51,23 +59,26 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
-import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.ui.components.StatusRunning
 import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.pane.rememberGlassShadowOutsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
-import top.yukonga.miuix.kmp.icon.symbol.Phone
-import top.yukonga.miuix.kmp.icon.symbol.SmallWindow
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
+import top.yukonga.miuix.kmp.material.GlassMaterials
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -87,21 +98,40 @@ internal enum class BrowserDockUserPreference {
 }
 
 /**
- * 手机竖屏输入框上方浏览器舞台的纯函数状态机。
+ * 手机竖屏输入框上方灵动浏览器舞台的纯函数状态机。
  *
- * 原则：AI 活跃操控时自动平滑展开画廊舞台；一旦出现软键盘、排队消息或待发附件，
- * 或本轮浏览结束后静默收敛，自动礼让为 48dp 微缩胶囊，不挤压聊天输入区。
+ * 原则：
+ * - 浏览与思考工具循环期间保持稳定展开，避免模型每次思考间隙反复展开/折叠；
+ * - 仅在 AI 开始流式输出正文回答、用户主动收起或软键盘/输入附件区出现时，平滑收敛为居中玻璃胶囊；
+ * - 本轮对话结束后经短暂停留自动收起隐藏，不长期滞留在输入框上方。
  */
 internal fun resolveBrowserDockMode(
     snapshot: BrowserSessionSnapshot,
+    isStreaming: Boolean,
     userPreference: BrowserDockUserPreference,
-    recentlyActive: Boolean,
+    yieldedToReply: Boolean,
+    postTurnSettling: Boolean,
     isKeyboardVisible: Boolean,
     hasInputDeckConflict: Boolean,
     suppressedByCompanionPane: Boolean,
 ): BrowserDockMode {
     if (!snapshot.available || suppressedByCompanionPane) return BrowserDockMode.Hidden
-    if (userPreference == BrowserDockUserPreference.Dismissed && !snapshot.isAgentActive && !snapshot.needsUserAttention) {
+    if (snapshot.needsUserAttention) {
+        return if (isKeyboardVisible || hasInputDeckConflict) {
+            BrowserDockMode.MicroCapsule
+        } else {
+            BrowserDockMode.ExpandedStage
+        }
+    }
+    if (!isStreaming &&
+        !snapshot.isAgentActive &&
+        !snapshot.isUserControlling &&
+        !postTurnSettling &&
+        userPreference != BrowserDockUserPreference.Expanded
+    ) {
+        return BrowserDockMode.Hidden
+    }
+    if (userPreference == BrowserDockUserPreference.Dismissed && !snapshot.isAgentActive) {
         return BrowserDockMode.Hidden
     }
     if (isKeyboardVisible || hasInputDeckConflict) {
@@ -112,29 +142,34 @@ internal fun resolveBrowserDockMode(
         BrowserDockUserPreference.Collapsed -> BrowserDockMode.MicroCapsule
         BrowserDockUserPreference.Dismissed -> BrowserDockMode.MicroCapsule
         BrowserDockUserPreference.Auto -> {
-            if (snapshot.isAgentActive || snapshot.needsUserAttention || recentlyActive) {
-                BrowserDockMode.ExpandedStage
-            } else {
+            if (yieldedToReply && !snapshot.isAgentActive) {
                 BrowserDockMode.MicroCapsule
+            } else {
+                BrowserDockMode.ExpandedStage
             }
         }
     }
 }
 
 /**
- * 手机端锚定在聊天输入框正上方的灵动浏览器舞台（48dp 微缩胶囊 ↔ ~208dp 画廊装裱舞台 ↔ 全屏接管）。
+ * 手机端锚定在聊天输入框正上方的 Miuix 玻璃灵动浏览器舞台。
+ *
+ * 同一块玻璃面板在「居中 40dp 灵动胶囊 ↔ 全宽同心圆角画廊预览 ↔ 收起关闭」之间连续变形，
+ * 与下方悬浮输入胶囊共享一致的 Miuix Glass 材质、边光与阴影层级。
  */
 @Composable
 internal fun ChatBrowserDockStage(
     session: AgentBrowserSession,
     snapshot: BrowserSessionSnapshot,
+    isStreaming: Boolean,
+    isStreamingReplyText: Boolean,
     isKeyboardVisible: Boolean,
     hasInputDeckConflict: Boolean,
     suppressedByCompanionPane: Boolean,
+    glassBackdrop: Backdrop?,
     onOpenFullBrowser: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -142,139 +177,249 @@ internal fun ChatBrowserDockStage(
     var userPreference by rememberSaveable(session.hashCode()) {
         mutableStateOf(BrowserDockUserPreference.Auto)
     }
-    var recentlyActive by remember(session) { mutableStateOf(false) }
+    var yieldedToReply by remember(session) { mutableStateOf(false) }
+    var postTurnSettling by remember(session) { mutableStateOf(false) }
+    var hadStreamingTurn by remember(session) { mutableStateOf(isStreaming) }
 
-    // AI 新发起浏览器操作时唤醒舞台；结束后保留 2.5s 余韵再平滑收敛为微缩胶囊。
-    LaunchedEffect(snapshot.isAgentActive, snapshot.lastAgentToolCallId, snapshot.needsUserAttention) {
+    // AI 浏览或工具间隙思考期间保持稳定展开；仅在转向流式输出最终正文时平滑让位为居中玻璃胶囊。
+    LaunchedEffect(
+        isStreaming,
+        isStreamingReplyText,
+        snapshot.isAgentActive,
+        snapshot.needsUserAttention,
+    ) {
         if (snapshot.isAgentActive || snapshot.needsUserAttention) {
-            recentlyActive = true
+            yieldedToReply = false
             if (userPreference == BrowserDockUserPreference.Dismissed) {
                 userPreference = BrowserDockUserPreference.Auto
             }
-        } else if (recentlyActive) {
-            delay(IDLE_COLLAPSE_DELAY_MS)
-            recentlyActive = false
+        } else if (isStreaming && isStreamingReplyText) {
+            delay(REPLY_YIELD_DELAY_MS)
+            yieldedToReply = true
+        } else if (!isStreaming) {
+            // 对话收尾停顿阶段维持当前形态，避免结束前多跳一次变形。
+        } else {
+            yieldedToReply = false
+        }
+    }
+
+    // 对话轮次结束时给用户片刻余韵，随后平滑收起舞台并回收后台空闲浏览器页面。
+    LaunchedEffect(
+        isStreaming,
+        snapshot.available,
+        snapshot.isUserControlling,
+        snapshot.needsUserAttention,
+        suppressedByCompanionPane,
+        userPreference,
+    ) {
+        if (isStreaming) {
+            hadStreamingTurn = true
+            postTurnSettling = false
+            return@LaunchedEffect
+        }
+        if (suppressedByCompanionPane || !snapshot.available) {
+            postTurnSettling = false
+            return@LaunchedEffect
+        }
+        if (snapshot.isUserControlling ||
+            snapshot.needsUserAttention ||
+            userPreference == BrowserDockUserPreference.Expanded
+        ) {
+            postTurnSettling = false
+            return@LaunchedEffect
+        }
+        if (!hadStreamingTurn) return@LaunchedEffect
+        if (userPreference == BrowserDockUserPreference.Auto) {
+            postTurnSettling = true
+            delay(POST_TURN_SETTLE_DELAY_MS)
+            postTurnSettling = false
+        } else {
+            // 用户已主动收起或关闭时不再延迟滞留，立即进入退场收口。
+            postTurnSettling = false
+        }
+        yieldedToReply = false
+        // 等待退场动画收尾后再销毁后台 WebView，避免收起瞬间画布闪白。
+        delay(EXIT_CLEANUP_DELAY_MS)
+        session.releaseIdlePageAsync()
+        hadStreamingTurn = false
+        if (userPreference != BrowserDockUserPreference.Auto) {
+            userPreference = BrowserDockUserPreference.Auto
         }
     }
 
     val mode = resolveBrowserDockMode(
         snapshot = snapshot,
+        isStreaming = isStreaming,
         userPreference = userPreference,
-        recentlyActive = recentlyActive,
+        yieldedToReply = yieldedToReply,
+        postTurnSettling = postTurnSettling,
         isKeyboardVisible = isKeyboardVisible,
         hasInputDeckConflict = hasInputDeckConflict,
         suppressedByCompanionPane = suppressedByCompanionPane,
     )
 
-    AnimatedVisibility(
-        visible = mode != BrowserDockMode.Hidden,
-        enter = fadeIn(tween(180)) + expandVertically(
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-            expandFrom = Alignment.Bottom,
-        ),
-        exit = fadeOut(tween(140)) + shrinkVertically(
-            animationSpec = spring(dampingRatio = 0.92f, stiffness = 480f),
-            shrinkTowards = Alignment.Bottom,
-        ),
-        modifier = modifier,
-    ) {
-        val isExpanded = mode == BrowserDockMode.ExpandedStage
-        val containerCorner by animateDpAsState(
-            targetValue = if (isExpanded) 22.dp else 18.dp,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-            label = "browser_dock_corner",
-        )
-        val dragOffsetY = remember { Animatable(0f) }
-        val collapseThresholdPx = with(density) { 36.dp.toPx() }
-        val colors = MiuixTheme.colorScheme
-        val borderColor = when {
-            snapshot.needsUserAttention -> colors.primary.copy(alpha = 0.55f)
-            snapshot.isAgentActive -> colors.primary.copy(alpha = 0.28f)
-            else -> colors.outline.copy(alpha = 0.26f)
-        }
+    val shadow = GlassShadows.Regular
+    val shadowOutsets = rememberGlassShadowOutsets(shadow)
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp)
-                .graphicsLayer { translationY = dragOffsetY.value }
-                .squircleSurface(
-                    color = colors.surfaceContainerHigh,
-                    cornerRadius = containerCorner,
-                )
-                .squircleBorder(
-                    width = if (snapshot.needsUserAttention) 1.dp else 0.75.dp,
-                    color = borderColor,
-                    cornerRadius = containerCorner,
-                )
-                .pointerInput(isExpanded) {
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { _, dragAmount ->
-                            val clamped = (dragOffsetY.value + dragAmount * 0.55f).coerceIn(-36f, 72f)
-                            scope.launch { dragOffsetY.snapTo(clamped) }
-                        },
-                        onDragEnd = {
-                            val current = dragOffsetY.value
-                            scope.launch {
-                                dragOffsetY.animateTo(
-                                    0f,
-                                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 460f),
-                                )
-                            }
-                            if (isExpanded && current > collapseThresholdPx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                userPreference = BrowserDockUserPreference.Collapsed
-                            } else if (!isExpanded && current < -collapseThresholdPx * 0.7f) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                userPreference = BrowserDockUserPreference.Expanded
-                            } else if (isExpanded && current < -collapseThresholdPx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOpenFullBrowser()
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { dragOffsetY.animateTo(0f, spring(stiffness = 460f)) }
-                        },
-                    )
-                },
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        AnimatedVisibility(
+            visible = mode != BrowserDockMode.Hidden,
+            enter = fadeIn(tween(220)) +
+                scaleIn(
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+                ) +
+                expandVertically(
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                    expandFrom = Alignment.Bottom,
+                    clip = false,
+                ),
+            exit = fadeOut(tween(180)) +
+                scaleOut(
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(0.5f, 1f),
+                    animationSpec = tween(180),
+                ) +
+                shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 440f),
+                    shrinkTowards = Alignment.Bottom,
+                    clip = false,
+                ),
         ) {
-            AnimatedContent(
-                targetState = isExpanded,
-                transitionSpec = {
-                    fadeIn(tween(170)) togetherWith fadeOut(tween(120))
-                },
-                label = "browser_dock_content",
-            ) { expanded ->
-                if (expanded) {
-                    ExpandedBrowserStageContent(
-                        session = session,
-                        snapshot = snapshot,
-                        onCollapse = { userPreference = BrowserDockUserPreference.Collapsed },
-                        onOpenFullBrowser = onOpenFullBrowser,
-                        onToggleViewportMode = {
-                            val next = if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
-                                BrowserViewportMode.MOBILE
-                            } else {
-                                BrowserViewportMode.DESKTOP
-                            }
-                            scope.launch(Dispatchers.IO) {
-                                session.setViewportModeFromUser(context.applicationContext, next)
-                            }
-                        },
-                        onResolveDialog = { accept ->
-                            scope.launch(Dispatchers.IO) {
-                                session.resolvePendingDialogFromUser(accept = accept)
-                            }
+            val isExpanded = mode == BrowserDockMode.ExpandedStage
+            val dragOffsetY = remember { Animatable(0f) }
+            val collapseThresholdPx = with(density) { 32.dp.toPx() }
+            val colors = MiuixTheme.colorScheme
+            val isDark = colors.surface.luminance() < 0.5f
+            val fallbackBg = if (!isDark && colors.surfaceContainer == colors.surface) {
+                Color(0xFFF5F6F8)
+            } else {
+                colors.surfaceContainer
+            }
+            val fallbackBorder = if (snapshot.needsUserAttention) {
+                colors.primary.copy(alpha = 0.48f)
+            } else {
+                colors.outline.copy(alpha = 0.45f)
+            }
+            // 24dp 连续圆角在 40dp 胶囊态自动贴合为 20dp 正胶囊，展开态与下方输入胶囊同径，变形零着色器重建。
+            val dockShape = remember { GlassShape(24.dp) }
+            val glassActive = glassBackdrop != null && isRuntimeShaderSupported()
+
+            Box(
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .graphicsLayer {
+                        val dy = dragOffsetY.value
+                        translationY = dy
+                        val stretch = (dy / 420f).coerceIn(-0.025f, 0.035f)
+                        scaleX = 1f - stretch * 0.6f
+                        scaleY = 1f - stretch * 0.35f
+                        outsets = shadowOutsets
+                    }
+                    .glassPanel(
+                        backdrop = glassBackdrop,
+                        shape = dockShape,
+                        style = GlassDefaults.style(isDark),
+                        material = GlassMaterials.puredThinGlass(isDark),
+                        stroke = GlassEdgeStrokes.forTheme(
+                            isDark = isDark,
+                            light = GlassEdgeStrokes.SmallLight,
+                            dark = GlassEdgeStrokes.SmallDark,
+                        ),
+                        shadow = shadow,
+                        shading = false,
+                        fallback = Modifier
+                            .squircleSurface(
+                                color = fallbackBg,
+                                cornerRadius = 24.dp,
+                            )
+                            .squircleBorder(
+                                width = if (snapshot.needsUserAttention) 1.dp else 0.5.dp,
+                                color = fallbackBorder,
+                                cornerRadius = 24.dp,
+                            ),
+                    )
+                    .then(
+                        if (snapshot.needsUserAttention && glassActive) {
+                            Modifier.border(1.dp, colors.primary.copy(alpha = 0.5f), dockShape)
+                        } else {
+                            Modifier
                         },
                     )
-                } else {
-                    MicroBrowserCapsuleContent(
-                        session = session,
-                        snapshot = snapshot,
-                        onExpand = { userPreference = BrowserDockUserPreference.Expanded },
-                        onOpenFullBrowser = onOpenFullBrowser,
-                        onDismiss = { userPreference = BrowserDockUserPreference.Dismissed },
-                    )
+                    .pointerInput(isExpanded, isStreaming, snapshot.isAgentActive) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { _, dragAmount ->
+                                val clamped = (dragOffsetY.value + dragAmount * 0.52f).coerceIn(-36f, 68f)
+                                scope.launch { dragOffsetY.snapTo(clamped) }
+                            },
+                            onDragEnd = {
+                                val current = dragOffsetY.value
+                                scope.launch {
+                                    dragOffsetY.animateTo(
+                                        0f,
+                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 460f),
+                                    )
+                                }
+                                if (isExpanded && current > collapseThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    userPreference = BrowserDockUserPreference.Collapsed
+                                } else if (!isExpanded && current < -collapseThresholdPx * 0.65f) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    userPreference = BrowserDockUserPreference.Expanded
+                                } else if (!isExpanded && current > collapseThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    userPreference = BrowserDockUserPreference.Dismissed
+                                    if (!isStreaming && !snapshot.isAgentActive) {
+                                        session.releaseIdlePageAsync()
+                                    }
+                                } else if (isExpanded && current < -collapseThresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenFullBrowser()
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { dragOffsetY.animateTo(0f, spring(stiffness = 460f)) }
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                AnimatedContent(
+                    targetState = isExpanded,
+                    contentAlignment = Alignment.BottomCenter,
+                    transitionSpec = {
+                        (fadeIn(tween(180, delayMillis = 45)) + scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+                        )) togetherWith fadeOut(tween(110)) using SizeTransform(clip = false) { _, _ ->
+                            spring(dampingRatio = 0.82f, stiffness = 360f)
+                        }
+                    },
+                    label = "browser_dock_morph",
+                ) { expanded ->
+                    if (expanded) {
+                        ExpandedBrowserStageContent(
+                            session = session,
+                            snapshot = snapshot,
+                            onCollapse = { userPreference = BrowserDockUserPreference.Collapsed },
+                            onOpenFullBrowser = onOpenFullBrowser,
+                            onResolveDialog = { accept ->
+                                scope.launch(Dispatchers.IO) {
+                                    session.resolvePendingDialogFromUser(accept = accept)
+                                }
+                            },
+                        )
+                    } else {
+                        MicroBrowserCapsuleContent(
+                            session = session,
+                            snapshot = snapshot,
+                            onExpand = { userPreference = BrowserDockUserPreference.Expanded },
+                        )
+                    }
                 }
             }
         }
@@ -286,86 +431,44 @@ private fun MicroBrowserCapsuleContent(
     session: AgentBrowserSession,
     snapshot: BrowserSessionSnapshot,
     onExpand: () -> Unit,
-    onOpenFullBrowser: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     val statusText = resolveStageStatusLine(snapshot)
-    val subText = snapshot.host.ifBlank { snapshot.displayUrl.take(40) }
 
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onExpand)
-            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .widthIn(min = 168.dp, max = 264.dp)
+            .height(40.dp)
+            .glassPress(interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onExpand,
+            )
+            .padding(start = 9.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BrowserMicroLens(session = session, snapshot = snapshot)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                snapshot.isAgentActive || snapshot.isLoading -> StatusRunning
-                                else -> StatusSuccess
-                            },
-                        ),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = statusText,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (subText.isNotBlank()) {
-                Text(
-                    text = subText,
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = colors.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        BrowserStageActionPill(
-            label = stringResource(R.string.browser_stage_takeover),
-            highlighted = snapshot.needsUserAttention,
-            onClick = onOpenFullBrowser,
+        BrowserStatusDot(active = snapshot.isAgentActive || snapshot.isLoading)
+        Text(
+            text = statusText,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
-        IconButton(
-            onClick = onExpand,
-            minWidth = 30.dp,
-            minHeight = 30.dp,
-        ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandLess),
-                contentDescription = stringResource(R.string.browser_stage_expand),
-                modifier = Modifier.size(16.dp),
-                tint = colors.onSurfaceVariantActions,
-            )
-        }
-        if (!snapshot.isAgentActive) {
-            IconButton(
-                onClick = onDismiss,
-                minWidth = 28.dp,
-                minHeight = 28.dp,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
-                    contentDescription = stringResource(R.string.browser_stage_dismiss),
-                    modifier = Modifier.size(14.dp),
-                    tint = colors.onSurfaceVariantActions,
-                )
-            }
-        }
+        Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+            contentDescription = stringResource(R.string.browser_stage_expand),
+            modifier = Modifier
+                .size(13.dp)
+                .graphicsLayer { rotationZ = -90f },
+            tint = colors.onSurfaceVariantActions,
+        )
     }
 }
 
@@ -375,38 +478,37 @@ private fun ExpandedBrowserStageContent(
     snapshot: BrowserSessionSnapshot,
     onCollapse: () -> Unit,
     onOpenFullBrowser: () -> Unit,
-    onToggleViewportMode: () -> Unit,
     onResolveDialog: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val isDesktop = snapshot.viewportMode == BrowserViewportMode.DESKTOP
+    val isDark = colors.surface.luminance() < 0.5f
+    val statusText = resolveStageStatusLine(snapshot)
+    val hostHint = snapshot.host.takeIf { it.isNotBlank() && !statusText.contains(it, ignoreCase = true) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 顶部柔和拖拽指示条
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .size(width = 30.dp, height = 3.5.dp)
-                .clip(CircleShape)
-                .background(colors.onSurface.copy(alpha = 0.16f)),
-        )
-
-        // 画廊装裱内衬活体画布（同心 14dp 圆角，外框 22dp - 8dp 留白）
+        // 同心 18dp 圆角画廊内衬（外玻璃壳 24dp - 6dp 留白），轻描边托住纯白网页边缘。
         BrowserLiveCanvas(
             session = session,
             snapshot = snapshot,
-            cornerRadius = 14.dp,
+            cornerRadius = 18.dp,
             useLiveSurface = true,
             allowInlineTouch = false,
+            clipToViewport = true,
+            showFloatingActionLabel = false,
             onCanvasClick = onOpenFullBrowser,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(STAGE_CANVAS_HEIGHT),
+                .height(STAGE_CANVAS_HEIGHT)
+                .squircleBorder(
+                    width = 0.5.dp,
+                    color = colors.outline.copy(alpha = if (isDark) 0.22f else 0.16f),
+                    cornerRadius = 18.dp,
+                ),
         )
 
         snapshot.pendingDialog?.let { dialog ->
@@ -414,56 +516,43 @@ private fun ExpandedBrowserStageContent(
                 dialog = dialog,
                 onConfirm = { onResolveDialog(true) },
                 onCancel = { onResolveDialog(false) },
+                modifier = Modifier.padding(horizontal = 2.dp),
             )
         }
 
-        // 极简画廊底栏：状态 + 桌面/移动切换 + 接管 + 收起
+        // 克制单行底栏：呼吸状态点 + 语义标题 · 域名 + 仅保留「接管」与「收起」两个主控。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .height(34.dp)
+                .padding(start = 6.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (snapshot.isAgentActive || snapshot.isLoading) StatusRunning else StatusSuccess),
-            )
-            Column(modifier = Modifier.weight(1f)) {
+            BrowserStatusDot(active = snapshot.isAgentActive || snapshot.isLoading)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
                 Text(
-                    text = resolveStageStatusLine(snapshot),
-                    fontSize = 12.sp,
+                    text = statusText,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                val hostLine = snapshot.host.ifBlank { snapshot.title }
-                if (hostLine.isNotBlank()) {
+                if (hostHint != null) {
                     Text(
-                        text = hostLine,
-                        style = MiuixTheme.textStyles.footnote2,
+                        text = hostHint,
+                        fontSize = 11.5.sp,
                         color = colors.onSurfaceVariantSummary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            IconButton(
-                onClick = onToggleViewportMode,
-                minWidth = 30.dp,
-                minHeight = 30.dp,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(if (isDesktop) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.Phone),
-                    contentDescription = stringResource(
-                        if (isDesktop) R.string.browser_stage_mobile_mode else R.string.browser_stage_desktop_mode,
-                    ),
-                    modifier = Modifier.size(16.dp),
-                    tint = if (isDesktop) colors.primary else colors.onSurfaceVariantActions,
-                )
             }
             BrowserStageActionPill(
                 label = stringResource(R.string.browser_stage_takeover),
@@ -471,30 +560,55 @@ private fun ExpandedBrowserStageContent(
                 onClick = onOpenFullBrowser,
             )
             IconButton(
-                onClick = onOpenFullBrowser,
-                minWidth = 30.dp,
-                minHeight = 30.dp,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.SmallWindow),
-                    contentDescription = stringResource(R.string.browser_stage_fullscreen),
-                    modifier = Modifier.size(16.dp),
-                    tint = colors.onSurfaceVariantActions,
-                )
-            }
-            IconButton(
                 onClick = onCollapse,
                 minWidth = 30.dp,
                 minHeight = 30.dp,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                     contentDescription = stringResource(R.string.browser_stage_collapse),
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { rotationZ = 90f },
                     tint = colors.onSurfaceVariantActions,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BrowserStatusDot(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val color = if (active) StatusRunning else StatusSuccess
+    val haloProgress = if (active) {
+        val infinite = rememberInfiniteTransition(label = "browser_status_dot")
+        val progress by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1_350, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "browser_status_halo",
+        )
+        progress
+    } else {
+        0f
+    }
+
+    Canvas(modifier = modifier.size(12.dp)) {
+        val coreR = 3.dp.toPx()
+        if (active) {
+            val ringR = coreR + haloProgress * 3.dp.toPx()
+            drawCircle(
+                color = color.copy(alpha = (1f - haloProgress) * 0.42f),
+                radius = ringR,
+            )
+        }
+        drawCircle(color = color, radius = coreR)
     }
 }
 
@@ -508,5 +622,7 @@ internal fun resolveStageStatusLine(snapshot: BrowserSessionSnapshot): String = 
     else -> snapshot.host.ifBlank { stringResource(R.string.tool_browser_use) }
 }
 
-private val STAGE_CANVAS_HEIGHT = 176.dp
-private const val IDLE_COLLAPSE_DELAY_MS = 2_500L
+private val STAGE_CANVAS_HEIGHT = 168.dp
+private const val REPLY_YIELD_DELAY_MS = 1_200L
+private const val POST_TURN_SETTLE_DELAY_MS = 900L
+private const val EXIT_CLEANUP_DELAY_MS = 280L
