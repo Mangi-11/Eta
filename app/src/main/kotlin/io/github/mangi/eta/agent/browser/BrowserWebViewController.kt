@@ -43,6 +43,30 @@ internal object BrowserWebViewController {
     private const val DESKTOP_LOGICAL_WIDTH = 1_280
     private const val DESKTOP_LOGICAL_HEIGHT = 800
 
+    /**
+     * 桌面模式视口归一化脚本：覆盖页面自带的 `width=device-width` 移动视口声明，
+     * 保证响应式站点在桌面模式下稳定按 1280px 桌面宽度排版，而不会在高分屏上塌缩到 366px。
+     */
+    val DESKTOP_VIEWPORT_META_SCRIPT: String =
+        """
+        (function() {
+          try {
+            var content = 'width=$DESKTOP_LOGICAL_WIDTH';
+            var head = document.head || document.documentElement;
+            if (!head) return;
+            var meta = document.querySelector('meta[name="viewport"]');
+            if (!meta) {
+              meta = document.createElement('meta');
+              meta.setAttribute('name', 'viewport');
+              head.appendChild(meta);
+            }
+            if (meta.getAttribute('content') !== content) {
+              meta.setAttribute('content', content);
+            }
+          } catch (_) {}
+        })();
+        """.trimIndent()
+
     private val INTERNAL_ALLOWED_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
 
     @SuppressLint("SetJavaScriptEnabled")

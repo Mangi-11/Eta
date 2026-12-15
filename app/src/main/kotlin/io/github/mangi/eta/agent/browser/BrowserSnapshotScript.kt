@@ -111,8 +111,8 @@ internal object BrowserSnapshotScript {
             return clean(el.textContent, 140);
           }
 
-          var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 1;
-          var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 1;
+          var vw = window.innerWidth || (window.visualViewport && window.visualViewport.width) || 1;
+          var vh = window.innerHeight || (window.visualViewport && window.visualViewport.height) || 1;
           var deadline = Date.now() + 450;
           var scanned = 0;
           var scanTruncated = false;
@@ -372,8 +372,8 @@ internal object BrowserSnapshotScript {
           }
 
           var rect = target.getBoundingClientRect();
-          var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 1;
-          var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 1;
+          var vw = window.innerWidth || (window.visualViewport && window.visualViewport.width) || 1;
+          var vh = window.innerHeight || (window.visualViewport && window.visualViewport.height) || 1;
           var left = Math.max(0, rect.left);
           var right = Math.min(doc.defaultView ? doc.defaultView.innerWidth : vw, rect.right);
           var top = Math.max(0, rect.top);
@@ -413,6 +413,15 @@ internal object BrowserSnapshotScript {
           }
 
           var scale = (window.visualViewport && window.visualViewport.scale) || 1;
+          var navAnchor = target.closest ? target.closest('a[href]') : null;
+          var navHref = navAnchor ? String(navAnchor.getAttribute('href') || '').trim() : '';
+          var navTag = (target.tagName || '').toLowerCase();
+          var navType = String(target.getAttribute ? (target.getAttribute('type') || '') : '').toLowerCase();
+          var mayNavigate = !!(
+            (navHref && navHref !== '#' && !/^javascript:/i.test(navHref)) ||
+            (navTag === 'button' && (!navType || navType === 'submit') && target.form) ||
+            (navTag === 'input' && (navType === 'submit' || navType === 'image'))
+          );
           return JSON.stringify({
             ok: true,
             value: {
@@ -429,7 +438,8 @@ internal object BrowserSnapshotScript {
                 height: rect.height
               },
               label: labelOf(target),
-              tag: (target.tagName || '').toLowerCase(),
+              tag: navTag,
+              may_navigate: mayNavigate,
               sensitive: isSensitive(target)
             }
           });

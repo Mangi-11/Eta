@@ -243,12 +243,15 @@ internal fun BrowserLiveCanvas(
             )
         }
 
-        LaunchedEffect(viewportSpec, liveSurfaceReady) {
+        LaunchedEffect(viewportSpec, canvasWidthPx, canvasHeightPx, clipToViewport, liveSurfaceReady) {
             if (liveSurfaceReady) {
                 session.resizeLivePreviewSurface(
                     widthPx = viewportSpec.widthPx,
                     heightPx = viewportSpec.heightPx,
                     densityDpi = viewportSpec.densityDpi,
+                    canvasWidthPx = canvasWidthPx,
+                    canvasHeightPx = canvasHeightPx,
+                    clipToViewport = clipToViewport,
                 )
             }
         }
@@ -309,6 +312,9 @@ internal fun BrowserLiveCanvas(
                                 widthPx = current.widthPx,
                                 heightPx = current.heightPx,
                                 densityDpi = current.densityDpi,
+                                canvasWidthPx = canvasWidthPx,
+                                canvasHeightPx = canvasHeightPx,
+                                clipToViewport = clipToViewport,
                             )
                         }.getOrDefault(false)
                         liveSurfaceReady = bound
@@ -322,6 +328,9 @@ internal fun BrowserLiveCanvas(
                                     widthPx = updated.widthPx,
                                     heightPx = updated.heightPx,
                                     densityDpi = updated.densityDpi,
+                                    canvasWidthPx = canvasWidthPx,
+                                    canvasHeightPx = canvasHeightPx,
+                                    clipToViewport = clipToViewport,
                                 )
                             }
                         }

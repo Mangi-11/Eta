@@ -134,6 +134,24 @@ class BrowserEngine20Test {
         )
         assertEquals(1_000, tabletPane.widthPx)
         assertEquals(1_600, tabletPane.heightPx)
+        assertTrue(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT.contains("width=1280"))
+        assertFalse(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT.contains("initial-scale=1"))
+        val snapshotScript = BrowserSnapshotScript.captureSnapshot("snap-1")
+        assertTrue(snapshotScript.contains("var vw = window.innerWidth"))
+    }
+
+    @Test
+    fun setViewportModeWithoutOpenPageReportsHasPageFalseClearly() {
+        val session = AgentBrowserSession()
+        val res = runActionInWorker(
+            session,
+            JSONObject().put("action", "set_viewport_mode").put("mode", "desktop"),
+        )
+        assertTrue(res.getBoolean("ok"))
+        assertEquals("desktop", res.getString("viewport_mode"))
+        assertFalse(res.getBoolean("has_page"))
+        assertFalse(res.getBoolean("reloaded"))
+        assertTrue(res.optString("note").contains("navigate"))
     }
 
     @Test

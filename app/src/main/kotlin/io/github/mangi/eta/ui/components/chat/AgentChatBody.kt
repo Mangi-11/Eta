@@ -239,8 +239,15 @@ internal fun AgentChatBody(
     val isCompanionSupported = windowWidthDp >= DockedConversationPaneMinWidth
     var companionDismissed by rememberSaveable(browserSession.hashCode()) { mutableStateOf(false) }
     var companionHadStreaming by remember(browserSession) { mutableStateOf(isStreaming) }
+    var companionActiveInTurn by remember(browserSession) { mutableStateOf(browserSnapshot.isAgentActive) }
+    LaunchedEffect(isStreaming) {
+        if (isStreaming) {
+            companionActiveInTurn = browserSnapshot.isAgentActive || browserSnapshot.needsUserAttention
+        }
+    }
     LaunchedEffect(browserSnapshot.isAgentActive, browserSnapshot.needsUserAttention) {
         if (browserSnapshot.isAgentActive || browserSnapshot.needsUserAttention) {
+            companionActiveInTurn = true
             companionDismissed = false
         }
     }
@@ -258,20 +265,26 @@ internal fun AgentChatBody(
         }
         if (!companionHadStreaming || !browserSnapshot.available) return@LaunchedEffect
         if (browserSnapshot.isUserControlling || browserSnapshot.needsUserAttention) {
+            browserSession.setIdlePaused(false)
             companionHadStreaming = false
             return@LaunchedEffect
         }
-        delay(1_100L)
+        if (companionActiveInTurn) {
+            delay(1_100L)
+        }
         companionDismissed = true
         companionHadStreaming = false
+        companionActiveInTurn = false
         delay(280L)
+        browserSession.setIdlePaused(true)
+        delay(90_000L)
         browserSession.releaseIdlePageAsync()
     }
     val showCompanionPane = isCompanionSupported &&
         browserSession != null &&
         browserSnapshot.available &&
         !companionDismissed &&
-        (isStreaming || browserSnapshot.isAgentActive || browserSnapshot.isUserControlling || browserSnapshot.needsUserAttention || companionHadStreaming)
+        (companionActiveInTurn || browserSnapshot.isAgentActive || browserSnapshot.isUserControlling || browserSnapshot.needsUserAttention)
     LaunchedEffect(showCompanionPane) {
         onBrowserCompanionVisibilityChanged(showCompanionPane)
     }

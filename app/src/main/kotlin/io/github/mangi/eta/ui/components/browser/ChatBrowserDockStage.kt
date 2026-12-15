@@ -108,6 +108,7 @@ internal enum class BrowserDockUserPreference {
 internal fun resolveBrowserDockMode(
     snapshot: BrowserSessionSnapshot,
     isStreaming: Boolean,
+    activeInCurrentTurn: Boolean,
     userPreference: BrowserDockUserPreference,
     yieldedToReply: Boolean,
     postTurnSettling: Boolean,
@@ -122,6 +123,14 @@ internal fun resolveBrowserDockMode(
         } else {
             BrowserDockMode.ExpandedStage
         }
+    }
+    if (isStreaming &&
+        !activeInCurrentTurn &&
+        !snapshot.isAgentActive &&
+        !snapshot.isUserControlling &&
+        userPreference != BrowserDockUserPreference.Expanded
+    ) {
+        return BrowserDockMode.Hidden
     }
     if (!isStreaming &&
         !snapshot.isAgentActive &&
@@ -180,15 +189,25 @@ internal fun ChatBrowserDockStage(
     var yieldedToReply by remember(session) { mutableStateOf(false) }
     var postTurnSettling by remember(session) { mutableStateOf(false) }
     var hadStreamingTurn by remember(session) { mutableStateOf(isStreaming) }
+    var activeInCurrentTurn by remember(session) { mutableStateOf(snapshot.isAgentActive) }
+
+    // 只有本轮真正触发过浏览器工具时才显现舞台，避免多轮热保留期间纯文字追问误弹出旧网页。
+    LaunchedEffect(isStreaming) {
+        if (isStreaming) {
+            activeInCurrentTurn = snapshot.isAgentActive || snapshot.needsUserAttention
+        }
+    }
 
     // AI 浏览或工具间隙思考期间保持稳定展开；仅在转向流式输出最终正文时平滑让位为居中玻璃胶囊。
     LaunchedEffect(
         isStreaming,
         isStreamingReplyText,
         snapshot.isAgentActive,
+        snapshot.lastAgentToolCallId,
         snapshot.needsUserAttention,
     ) {
         if (snapshot.isAgentActive || snapshot.needsUserAttention) {
+            activeInCurrentTurn = true
             yieldedToReply = false
             if (userPreference == BrowserDockUserPreference.Dismissed) {
                 userPreference = BrowserDockUserPreference.Auto
@@ -203,7 +222,8 @@ internal fun ChatBrowserDockStage(
         }
     }
 
-    // 对话轮次结束时给用户片刻余韵，随后平滑收起舞台并回收后台空闲浏览器页面。
+    // 对话轮次结束时先平滑收起舞台并暂停离屏 WebView（零前端占位与后台耗电），
+    // 保留短暂多轮热会话窗口供用户连续追问，超时无交互再彻底回收页面。
     LaunchedEffect(
         isStreaming,
         snapshot.available,
@@ -226,22 +246,26 @@ internal fun ChatBrowserDockStage(
             userPreference == BrowserDockUserPreference.Expanded
         ) {
             postTurnSettling = false
+            session.setIdlePaused(false)
             return@LaunchedEffect
         }
         if (!hadStreamingTurn) return@LaunchedEffect
-        if (userPreference == BrowserDockUserPreference.Auto) {
+        if (activeInCurrentTurn && userPreference == BrowserDockUserPreference.Auto) {
             postTurnSettling = true
             delay(POST_TURN_SETTLE_DELAY_MS)
             postTurnSettling = false
         } else {
-            // 用户已主动收起或关闭时不再延迟滞留，立即进入退场收口。
+            // 未在本轮使用浏览器或用户已主动收起/关闭时不再延迟滞留。
             postTurnSettling = false
         }
         yieldedToReply = false
-        // 等待退场动画收尾后再销毁后台 WebView，避免收起瞬间画布闪白。
+        // 等待退场动画收尾后再暂停离屏 WebView，避免收起瞬间画布闪白。
         delay(EXIT_CLEANUP_DELAY_MS)
+        session.setIdlePaused(true)
+        delay(IDLE_PAGE_RELEASE_DELAY_MS)
         session.releaseIdlePageAsync()
         hadStreamingTurn = false
+        activeInCurrentTurn = false
         if (userPreference != BrowserDockUserPreference.Auto) {
             userPreference = BrowserDockUserPreference.Auto
         }
@@ -250,6 +274,7 @@ internal fun ChatBrowserDockStage(
     val mode = resolveBrowserDockMode(
         snapshot = snapshot,
         isStreaming = isStreaming,
+        activeInCurrentTurn = activeInCurrentTurn,
         userPreference = userPreference,
         yieldedToReply = yieldedToReply,
         postTurnSettling = postTurnSettling,
@@ -626,3 +651,4 @@ private val STAGE_CANVAS_HEIGHT = 168.dp
 private const val REPLY_YIELD_DELAY_MS = 1_200L
 private const val POST_TURN_SETTLE_DELAY_MS = 900L
 private const val EXIT_CLEANUP_DELAY_MS = 280L
+private const val IDLE_PAGE_RELEASE_DELAY_MS = 90_000L

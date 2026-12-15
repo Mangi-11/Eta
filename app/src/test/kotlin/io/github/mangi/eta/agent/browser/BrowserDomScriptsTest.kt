@@ -28,4 +28,17 @@ class BrowserDomScriptsTest {
         assertFalse(script.contains("requireHitTarget"))
         assertFalse(script.contains("TARGET_OCCLUDED"))
     }
+
+    @Test
+    fun `scroll script uses instant behavior and reports boundary metrics`() {
+        val script = BrowserDomScripts.wrap(
+            BrowserDomScripts.scroll(selector = null, direction = "down", amount = 600)
+        )
+
+        assertTrue(script.contains("behavior: 'instant'"))
+        assertTrue(script.contains("findPrimaryInnerScroller"))
+        assertTrue(script.contains("max_scroll"))
+        assertTrue(script.contains("at_bottom"))
+        assertTrue(script.contains("moved"))
+    }
 }

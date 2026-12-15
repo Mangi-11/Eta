@@ -10,7 +10,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.util.Base64
+import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
@@ -191,6 +193,21 @@ internal class AgentBrowserSession(
     private var pendingDialogHandle: PendingJsDialogHandle? = null
 
     @Volatile
+    private var pendingMainNavigationAtMs: Long = 0L
+
+    @Volatile
+    private var livePreviewCanvasWidthPx: Int = 0
+
+    @Volatile
+    private var livePreviewCanvasHeightPx: Int = 0
+
+    @Volatile
+    private var livePreviewClipToViewport: Boolean = true
+
+    @Volatile
+    private var idlePaused: Boolean = false
+
+    @Volatile
     private var closed = false
 
     fun initialize(context: Context) {
@@ -324,6 +341,7 @@ internal class AgentBrowserSession(
         currentLoadWaiter?.complete(LoadOutcome(false, "CANCELLED", "操作已取消"))
         mainHandler.post {
             runCatching { webView?.stopLoading() }
+            pendingMainNavigationAtMs = 0L
             currentLoading = false
             currentPageVisible = committedMainFrameUrl.isNotBlank()
             activeActionName = null
@@ -343,14 +361,21 @@ internal class AgentBrowserSession(
         widthPx: Int,
         heightPx: Int,
         densityDpi: Int,
+        canvasWidthPx: Int = widthPx,
+        canvasHeightPx: Int = heightPx,
+        clipToViewport: Boolean = true,
     ): Boolean {
         if (closed || attachedContainer != null) return false
         initialize(hostContext)
         return callOnMain {
             if (closed || attachedContainer != null) return@callOnMain false
             val view = webView ?: return@callOnMain false
+            resumeWebViewIfPausedOnMain(view)
             val targetW = widthPx.coerceAtLeast(360)
             val targetH = heightPx.coerceAtLeast(360)
+            livePreviewCanvasWidthPx = canvasWidthPx.coerceAtLeast(360)
+            livePreviewCanvasHeightPx = canvasHeightPx.coerceAtLeast(200)
+            livePreviewClipToViewport = clipToViewport
             logicalViewportWidth = targetW
             logicalViewportHeight = targetH
             val ok = liveSurfaceHost.attachSurfaceOnMain(
@@ -370,12 +395,18 @@ internal class AgentBrowserSession(
         widthPx: Int,
         heightPx: Int,
         densityDpi: Int,
+        canvasWidthPx: Int = livePreviewCanvasWidthPx,
+        canvasHeightPx: Int = livePreviewCanvasHeightPx,
+        clipToViewport: Boolean = livePreviewClipToViewport,
     ) {
         if (closed || attachedContainer != null) return
         runOnMain {
             if (closed || attachedContainer != null || !liveSurfaceHost.isActive) return@runOnMain
             val targetW = widthPx.coerceAtLeast(360)
             val targetH = heightPx.coerceAtLeast(360)
+            if (canvasWidthPx > 0) livePreviewCanvasWidthPx = canvasWidthPx.coerceAtLeast(360)
+            if (canvasHeightPx > 0) livePreviewCanvasHeightPx = canvasHeightPx.coerceAtLeast(200)
+            livePreviewClipToViewport = clipToViewport
             logicalViewportWidth = targetW
             logicalViewportHeight = targetH
             liveSurfaceHost.resizeOnMain(targetW, targetH, densityDpi)
@@ -393,6 +424,28 @@ internal class AgentBrowserSession(
             }
             publishSnapshotOnMain()
         }
+    }
+
+    /** 舞台隐藏后暂停后台 WebView 动画与定时器，保留页面状态供多轮连续追问。 */
+    fun setIdlePaused(paused: Boolean) {
+        if (closed) return
+        runOnMain {
+            val view = webView ?: return@runOnMain
+            if (paused && (userControlActive || activeAgentRunId != null || pendingDialogHandle != null)) {
+                return@runOnMain
+            }
+            if (idlePaused == paused) return@runOnMain
+            idlePaused = paused
+            runCatching {
+                if (paused) view.onPause() else view.onResume()
+            }.getOrNull()
+        }
+    }
+
+    private fun resumeWebViewIfPausedOnMain(view: WebView) {
+        if (!idlePaused) return
+        idlePaused = false
+        runCatching { view.onResume() }.getOrNull()
     }
 
     /** 对话结束后在主线程安全回收空闲页面，不打断进行中的任务、待处理弹窗或用户接管。 */
@@ -439,6 +492,7 @@ internal class AgentBrowserSession(
             contextWrapper?.baseContext = hostContext
             audioMuted = false
             webView?.let { view ->
+                resumeWebViewIfPausedOnMain(view)
                 BrowserWebViewController.applyAudioMuted(view, false)
                 attachWebViewOnMain(view, container)
             }
@@ -570,6 +624,7 @@ internal class AgentBrowserSession(
             try {
                 checkCancellation()
                 callOnMain {
+                    webView?.let(::resumeWebViewIfPausedOnMain)
                     currentError = null
                     publishSnapshotOnMain()
                 }
@@ -844,6 +899,7 @@ internal class AgentBrowserSession(
         val rect = parseNormalizedRect(prepared.optJSONObject("rect"), vw, vh)
         val label = prepared.optString("label", "").take(48)
         val sensitive = prepared.optBoolean("sensitive", false)
+        val mayNavigate = prepared.optBoolean("may_navigate", false)
         val actionLabel = if (label.isNotBlank() && !sensitive) "点击「$label」" else "点击网页"
         updateActiveLabel(actionLabel)
 
@@ -863,6 +919,7 @@ internal class AgentBrowserSession(
             ),
         )
 
+        val actionStartMs = SystemClock.uptimeMillis()
         val usedNative = BrowserNativeInputDriver.tap(
             mainHandler = mainHandler,
             view = view,
@@ -885,7 +942,7 @@ internal class AgentBrowserSession(
             )
         }
 
-        waitForPostAction()
+        waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = mayNavigate)
         recordReceipt("click", actionLabel, point, rect, sensitive)
         val envelope = baseEnvelope("click", ok = true, status = "ok")
             .put("side_effect", "possible")
@@ -1059,6 +1116,7 @@ internal class AgentBrowserSession(
             ),
         )
 
+        val actionStartMs = SystemClock.uptimeMillis()
         val value = evaluateRawObject(
             view,
             BrowserSnapshotScript.fillOrType(
@@ -1072,7 +1130,7 @@ internal class AgentBrowserSession(
                 submit = submit,
             ),
         )
-        waitForPostAction()
+        waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = submit)
         recordReceipt(action, visualLabel, point, rect, sensitive)
         val envelope = mergeValue(baseEnvelope(action, ok = true, status = "ok"), value)
             .put("side_effect", if (submit) "possible" else "local_input")
@@ -1179,11 +1237,16 @@ internal class AgentBrowserSession(
         val beforeUrl = currentUrl
         val beforeTitle = currentTitle
         updateActiveLabel("按键 $key")
+        val actionStartMs = SystemClock.uptimeMillis()
         val usedNative = BrowserNativeInputDriver.pressKey(mainHandler, view, key)
         if (!usedNative) {
             evaluateRawObject(view, BrowserSnapshotScript.pressKeyFallback(key))
         }
-        waitForPostAction()
+        waitForPostAction(
+            beforeUrl = beforeUrl,
+            actionStartMs = actionStartMs,
+            expectNavigation = key.equals("Enter", ignoreCase = true),
+        )
         val envelope = baseEnvelope("press_key", ok = true, status = "ok")
             .put("key", key)
             .put("input_mode", if (usedNative) "native_key" else "dom_synthetic")
@@ -1212,8 +1275,43 @@ internal class AgentBrowserSession(
             ),
         )
         val value = evaluateObject(view, BrowserDomScripts.scroll(selector, direction, amount))
-        Thread.sleep(180)
-        return toolResult(mergeValue(baseEnvelope("scroll", true, "ok"), value))
+        val moved = value.optBoolean("moved", false)
+        val atEdge = (direction == "down" && value.optBoolean("at_bottom", false)) ||
+            (direction == "up" && value.optBoolean("at_top", false))
+        var scrollMode = "dom_instant"
+        // 若页面尚未到顶/到底但 DOM scrollBy 未产生位移（例如视觉视口或自定义手势滚动），自动回退原生手势滑动。
+        if (!moved && !atEdge && selector == null) {
+            val swiped = BrowserNativeInputDriver.swipe(
+                mainHandler = mainHandler,
+                view = view,
+                start = start,
+                end = end,
+                durationMs = 300,
+                checkInterrupted = ::throwIfInterrupted,
+            )
+            if (swiped) {
+                Thread.sleep(220L)
+                val refreshed = runCatching { evaluateObject(view, BrowserDomScripts.pageInfo()) }.getOrNull()
+                if (refreshed != null) {
+                    val before = value.optInt("before", 0)
+                    val after = refreshed.optDouble("scroll_y", before.toDouble()).roundToInt()
+                    val maxScroll = (refreshed.optInt("content_height", 0) - refreshed.optInt("viewport_height", 0))
+                        .coerceAtLeast(0)
+                    value.put("after", after)
+                    value.put("moved", kotlin.math.abs(after - before) >= 1)
+                    value.put("max_scroll", maxScroll)
+                    value.put("at_top", after <= 1)
+                    value.put("at_bottom", after >= (maxScroll - 1).coerceAtLeast(0))
+                }
+                scrollMode = "native_swipe_fallback"
+            }
+        } else {
+            Thread.sleep(100L)
+        }
+        return toolResult(
+            mergeValue(baseEnvelope("scroll", true, "ok"), value)
+                .put("scroll_mode", scrollMode),
+        )
     }
 
     private fun swipe(args: JSONObject): BrowserToolResult {
@@ -1492,31 +1590,69 @@ internal class AgentBrowserSession(
             ?: throw BrowserFailure("INVALID_ARGUMENT", "mode 仅支持 mobile 或 desktop")
         val view = ensureWebView()
         val changed = viewportMode != nextMode
+        val hadPage = currentUrl.isNotBlank()
+        val beforeUrl = currentUrl
+        val actionStartMs = SystemClock.uptimeMillis()
         viewportMode = nextMode
         callOnMain {
             BrowserWebViewController.applyViewportAndUserAgent(view, nextMode)
             val metrics = (appContext ?: view.context).resources.displayMetrics
-            val (w, h) = BrowserWebViewController.logicalViewportPx(nextMode, metrics)
-            logicalViewportWidth = w
-            logicalViewportHeight = h
             if (liveSurfaceHost.isActive) {
-                liveSurfaceHost.resizeOnMain(w, h, metrics.densityDpi)
-            } else if (attachedContainer == null) {
-                forceLayoutOffscreenOnMain(view, w, h)
+                val canvasW = livePreviewCanvasWidthPx.takeIf { it > 0 } ?: metrics.widthPixels
+                val canvasH = livePreviewCanvasHeightPx.takeIf { it > 0 } ?: (canvasW / 2)
+                val spec = BrowserWebViewController.liveViewportSpec(
+                    mode = nextMode,
+                    canvasWidthPx = canvasW,
+                    canvasHeightPx = canvasH,
+                    fallbackDensityDpi = metrics.densityDpi,
+                    clipToViewport = livePreviewClipToViewport,
+                )
+                logicalViewportWidth = spec.widthPx
+                logicalViewportHeight = spec.heightPx
+                liveSurfaceHost.resizeOnMain(spec.widthPx, spec.heightPx, spec.densityDpi)
+            } else {
+                val (w, h) = BrowserWebViewController.logicalViewportPx(nextMode, metrics)
+                logicalViewportWidth = w
+                logicalViewportHeight = h
+                if (attachedContainer == null) {
+                    forceLayoutOffscreenOnMain(view, w, h)
+                }
             }
-            publishSnapshotOnMain()
-            if (changed && currentUrl.isNotBlank()) {
+            if (changed && hadPage) {
+                dismissPendingDialogOnMain()
+                frameBridge.onMainNavigationStarted()
+                lastSnapshotId = null
+                lastSnapshotElements = emptyList()
+                pendingMainNavigationAtMs = actionStartMs
+                currentLoading = true
+                currentPageVisible = false
+                currentProgress = 0
+                publishSnapshotOnMain()
                 view.reload()
+            } else {
+                if (nextMode == BrowserViewportMode.DESKTOP && hadPage) {
+                    view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null)
+                }
+                publishSnapshotOnMain()
             }
         }
-        if (changed && currentUrl.isNotBlank()) {
-            waitForPostAction()
+        if (changed && hadPage) {
+            waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = true)
+            if (nextMode == BrowserViewportMode.DESKTOP) {
+                callOnMain {
+                    view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null)
+                }
+                Thread.sleep(80L)
+            }
         }
-        return toolResult(
-            baseEnvelope("set_viewport_mode", ok = true, status = "ok")
-                .put("viewport_mode", nextMode.wireName)
-                .put("reloaded", changed && currentUrl.isNotBlank()),
-        )
+        val envelope = baseEnvelope("set_viewport_mode", ok = true, status = "ok")
+            .put("viewport_mode", nextMode.wireName)
+            .put("has_page", currentUrl.isNotBlank())
+            .put("reloaded", changed && hadPage)
+        if (!hadPage) {
+            envelope.put("note", "已切换为 ${nextMode.wireName} 视口模式；当前无已打开页面，请调用 navigate 打开网页")
+        }
+        return toolResult(envelope)
     }
 
     private fun targetFrom(args: JSONObject, allowCoordinates: Boolean = true): BrowserTarget {
@@ -1578,18 +1714,61 @@ internal class AgentBrowserSession(
         return view
     }
 
-    private fun waitForPostAction() {
-        Thread.sleep(220L)
+    private fun waitForPostAction(
+        beforeUrl: String = currentUrl,
+        actionStartMs: Long = SystemClock.uptimeMillis(),
+        expectNavigation: Boolean = false,
+    ) {
+        Thread.sleep(240L)
+        // 点击链接或提交表单触发外站跳转时，WebView 的 onPageStarted 需等 DNS/TLS/响应头返回后才到达；
+        // 在检测到预期导航或 shouldOverrideUrlLoading 已触发主帧跳转时，短暂等待跳转启动后再等加载收尾。
+        if (expectNavigation &&
+            !snapshots.value.isLoading &&
+            pendingMainNavigationAtMs < actionStartMs &&
+            currentUrl == beforeUrl &&
+            pendingDialogHandle == null
+        ) {
+            val navStartDeadline = System.currentTimeMillis() + 700L
+            while (System.currentTimeMillis() < navStartDeadline) {
+                throwIfInterrupted()
+                if (snapshots.value.isLoading ||
+                    pendingMainNavigationAtMs >= actionStartMs ||
+                    currentUrl != beforeUrl ||
+                    pendingDialogHandle != null
+                ) {
+                    break
+                }
+                Thread.sleep(50L)
+            }
+        }
+        if (pendingMainNavigationAtMs >= actionStartMs &&
+            !snapshots.value.isLoading &&
+            pendingDialogHandle == null
+        ) {
+            val commitDeadline = System.currentTimeMillis() + 2_000L
+            while (pendingMainNavigationAtMs >= actionStartMs &&
+                !snapshots.value.isLoading &&
+                System.currentTimeMillis() < commitDeadline
+            ) {
+                throwIfInterrupted()
+                if (pendingDialogHandle != null || currentUrl != beforeUrl) break
+                Thread.sleep(50L)
+            }
+        }
         val deadline = System.currentTimeMillis() + POST_ACTION_TIMEOUT_MS
         while (snapshots.value.isLoading && System.currentTimeMillis() < deadline) {
             throwIfInterrupted()
             if (pendingDialogHandle != null) return
-            Thread.sleep(100L)
+            Thread.sleep(80L)
         }
         if (snapshots.value.isLoading) {
             navigationGeneration.incrementAndGet()
+            pendingMainNavigationAtMs = 0L
             mainHandler.post { runCatching { webView?.stopLoading() } }
             throw BrowserFailure("ACTION_TIMEOUT", "网页操作后的页面加载超时", "timeout")
+        }
+        if (currentUrl != beforeUrl && currentTitle.isBlank() && pendingDialogHandle == null) {
+            Thread.sleep(80L)
         }
     }
 
@@ -1606,8 +1785,18 @@ internal class AgentBrowserSession(
         val delta = runCatching {
             evaluateRawObject(view, BrowserSnapshotScript.observePostActionDelta())
         }.getOrNull()
-        val afterUrl = currentUrl.ifBlank { delta?.optString("url").orEmpty() }
-        val afterTitle = currentTitle.ifBlank { delta?.optString("title").orEmpty() }
+        val liveUrl = delta?.optString("url").orEmpty().takeIf(String::isNotBlank)
+        val liveTitle = delta?.optString("title").orEmpty().takeIf(String::isNotBlank)
+        val afterUrl = liveUrl ?: currentUrl
+        val afterTitle = liveTitle ?: currentTitle
+        if (liveUrl != null && liveUrl != currentUrl) {
+            envelope.put("url", liveUrl)
+            envelope.put("display_url", liveUrl)
+            envelope.put("host", hostOf(liveUrl))
+        }
+        if (liveTitle != null && liveTitle != currentTitle) {
+            envelope.put("title", safeTitle(liveTitle))
+        }
         envelope.put("page_changed", afterUrl != beforeUrl || afterTitle != beforeTitle)
         if (delta != null) {
             delta.optJSONArray("notices")?.takeIf { it.length() > 0 }?.let { notices ->
@@ -1831,6 +2020,8 @@ internal class AgentBrowserSession(
         lastSnapshotElements = emptyList()
         lastVisualEffect = null
         blockedExternalSchemeNotice = null
+        pendingMainNavigationAtMs = 0L
+        idlePaused = false
         mutableLiveFrames.value = null
         mutableReceipts.value = emptyList()
         navigationGeneration.incrementAndGet()
@@ -2081,6 +2272,7 @@ internal class AgentBrowserSession(
 
     private fun setNavigationErrorOnMain(code: String, message: String) {
         navigationGeneration.incrementAndGet()
+        pendingMainNavigationAtMs = 0L
         currentLoading = false
         currentPageVisible = committedMainFrameUrl.isNotBlank()
         currentError = message
@@ -2119,6 +2311,9 @@ internal class AgentBrowserSession(
                 blockedExternalSchemeNotice = "已阻止网页自动跳转到外部应用（$scheme://）"
                 return true
             }
+            if (request.isForMainFrame && targetUrl.isNotBlank()) {
+                pendingMainNavigationAtMs = SystemClock.uptimeMillis()
+            }
             return false
         }
 
@@ -2140,6 +2335,10 @@ internal class AgentBrowserSession(
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (webView !== view) return
+            pendingMainNavigationAtMs = 0L
+            if (viewportMode == BrowserViewportMode.DESKTOP) {
+                runCatching { view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null) }.getOrNull()
+            }
             currentUrl = url.orEmpty()
             currentHost = hostOf(currentUrl)
             committedMainFrameUrl = currentUrl
@@ -2153,6 +2352,9 @@ internal class AgentBrowserSession(
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             if (webView !== view) return
+            if (viewportMode == BrowserViewportMode.DESKTOP) {
+                runCatching { view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null) }.getOrNull()
+            }
             committedMainFrameUrl = url.orEmpty()
             currentPageVisible = true
             publishSnapshotOnMain()

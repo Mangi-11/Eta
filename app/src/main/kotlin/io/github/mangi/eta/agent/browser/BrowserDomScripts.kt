@@ -493,16 +493,84 @@ internal object BrowserDomScripts {
         val selectorLiteral = selector?.let(JSONObject::quote) ?: "null"
         return """
         var selector = $selectorLiteral;
-        var target = selector ? document.querySelector(selector) : (document.scrollingElement || document.documentElement);
-        if (!target || (selector && !visible(target))) throw new Error('TARGET_NOT_VISIBLE');
         var delta = ${if (direction == "up") -amount else amount};
-        var documentTarget = target === document.scrollingElement || target === document.documentElement || target === document.body;
-        var before = documentTarget ? window.scrollY : target.scrollTop;
-        if (documentTarget) window.scrollBy(0, delta); else target.scrollBy(0, delta);
-        var after = documentTarget ? window.scrollY : target.scrollTop;
+        function readScrollTop(el, isDoc) {
+          if (!isDoc) return el.scrollTop || 0;
+          return window.scrollY || (document.scrollingElement ? document.scrollingElement.scrollTop : 0) ||
+            (document.documentElement ? document.documentElement.scrollTop : 0) ||
+            (document.body ? document.body.scrollTop : 0) || 0;
+        }
+        function readMetrics(el, isDoc) {
+          var se = isDoc ? (document.scrollingElement || document.documentElement || document.body) : el;
+          var sh = se ? (se.scrollHeight || 0) : 0;
+          var ch = isDoc ? (window.innerHeight || (se ? se.clientHeight : 0) || 0) : (se ? (se.clientHeight || 0) : 0);
+          return { scrollHeight: sh, clientHeight: ch, maxScroll: Math.max(0, sh - ch) };
+        }
+        function applyInstantScroll(el, isDoc, before, offset) {
+          if (isDoc) {
+            try { window.scrollBy({ left: 0, top: offset, behavior: 'instant' }); }
+            catch (_) { window.scrollBy(0, offset); }
+            var afterWin = readScrollTop(el, true);
+            if (Math.abs(afterWin - before) < 0.5) {
+              var se = document.scrollingElement || document.documentElement || document.body;
+              if (se) se.scrollTop = Math.max(0, before + offset);
+            }
+            return readScrollTop(el, true);
+          } else {
+            try { el.scrollBy({ left: 0, top: offset, behavior: 'instant' }); }
+            catch (_) { el.scrollTop = Math.max(0, before + offset); }
+            var afterEl = el.scrollTop || 0;
+            if (Math.abs(afterEl - before) < 0.5) {
+              el.scrollTop = Math.max(0, before + offset);
+            }
+            return el.scrollTop || 0;
+          }
+        }
+        function findPrimaryInnerScroller() {
+          var vh = window.innerHeight || 600;
+          var best = null;
+          var bestArea = 0;
+          var nodes = document.querySelectorAll('main, section, article, div');
+          var deadline = Date.now() + 120;
+          for (var i = 0; i < nodes.length && i < 600 && Date.now() <= deadline; i++) {
+            var n = nodes[i];
+            if (n.scrollHeight <= n.clientHeight + 20) continue;
+            var st = window.getComputedStyle(n);
+            if (st.overflowY !== 'auto' && st.overflowY !== 'scroll') continue;
+            var r = n.getBoundingClientRect();
+            if (r.height < vh * 0.35 || r.width < 120) continue;
+            var area = r.width * r.height;
+            if (area > bestArea) { bestArea = area; best = n; }
+          }
+          return best;
+        }
+        var target = selector ? document.querySelector(selector) : (document.scrollingElement || document.documentElement || document.body);
+        if (!target || (selector && !visible(target))) throw new Error('TARGET_NOT_VISIBLE');
+        var documentTarget = !selector && (target === document.scrollingElement || target === document.documentElement || target === document.body);
+        var metrics = readMetrics(target, documentTarget);
+        var before = readScrollTop(target, documentTarget);
+        var after = applyInstantScroll(target, documentTarget, before, delta);
+        if (documentTarget && Math.abs(after - before) < 0.5 && metrics.maxScroll < 2) {
+          var inner = findPrimaryInnerScroller();
+          if (inner) {
+            target = inner;
+            documentTarget = false;
+            metrics = readMetrics(target, false);
+            before = readScrollTop(target, false);
+            after = applyInstantScroll(target, false, before, delta);
+          }
+        }
+        var moved = Math.abs(after - before) >= 0.5;
         return {
           selector_used: selector || selectorFor(target),
-          direction: ${JSONObject.quote(direction)}, amount: $amount, before: before, after: after
+          direction: ${JSONObject.quote(direction)},
+          amount: $amount,
+          before: Math.round(before),
+          after: Math.round(after),
+          moved: moved,
+          max_scroll: Math.round(metrics.maxScroll),
+          at_top: after <= 1,
+          at_bottom: after >= Math.max(0, metrics.maxScroll - 1)
         };
         """.trimIndent()
     }
