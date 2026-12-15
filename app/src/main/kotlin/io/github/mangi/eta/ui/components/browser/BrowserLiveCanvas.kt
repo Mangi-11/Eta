@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -76,6 +77,7 @@ import io.github.mangi.eta.agent.browser.BrowserLiveVisualEffect
 import io.github.mangi.eta.agent.browser.BrowserNormalizedRect
 import io.github.mangi.eta.agent.browser.BrowserPendingDialogState
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.agent.browser.BrowserWebViewController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -397,7 +399,18 @@ internal fun BrowserMicroLens(
         }
     }
 
-    val shape = RoundedCornerShape(6.dp)
+    val isDesktop = snapshot.viewportMode == BrowserViewportMode.DESKTOP
+    val lensWidth by animateDpAsState(
+        targetValue = if (isDesktop) 28.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+        label = "browser_micro_lens_w",
+    )
+    val lensHeight by animateDpAsState(
+        targetValue = if (isDesktop) 18.dp else 26.dp,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+        label = "browser_micro_lens_h",
+    )
+    val shape = RoundedCornerShape(if (isDesktop) 5.dp else 6.dp)
     val borderColor = lerpColor(
         MiuixTheme.colorScheme.onSurface.copy(alpha = 0.14f),
         accent.copy(alpha = 0.85f),
@@ -406,7 +419,7 @@ internal fun BrowserMicroLens(
 
     Box(
         modifier = modifier
-            .size(width = 20.dp, height = 26.dp)
+            .size(width = lensWidth, height = lensHeight)
             .graphicsLayer {
                 val scale = 1f + 0.06f * pulse.value
                 scaleX = scale

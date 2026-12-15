@@ -98,6 +98,51 @@ internal object BrowserScreenshotRenderer {
     }
 
     /**
+     * 统计在裁剪区域内实际可见的 Set-of-Marks 标注数量，使 `marks_count` 与返回的裁剪图一致。
+     */
+    fun countMarksInRegion(
+        elements: List<BrowserSnapshotElement>,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        normalized: Boolean,
+        maxMarks: Int = 60,
+    ): Int {
+        if (sourceWidth <= 0 || sourceHeight <= 0) return 0
+        val px = (if (normalized) x * sourceWidth else x).roundToInt().coerceIn(0, max(0, sourceWidth - 1))
+        val py = (if (normalized) y * sourceHeight else y).roundToInt().coerceIn(0, max(0, sourceHeight - 1))
+        val pw = (if (normalized) width * sourceWidth else width).roundToInt().coerceIn(1, max(1, sourceWidth - px))
+        val ph = (if (normalized) height * sourceHeight else height).roundToInt().coerceIn(1, max(1, sourceHeight - py))
+        val cropLeft = px.toFloat() / sourceWidth
+        val cropTop = py.toFloat() / sourceHeight
+        val cropRight = (px + pw).toFloat() / sourceWidth
+        val cropBottom = (py + ph).toFloat() / sourceHeight
+
+        var drawn = 0
+        var inCrop = 0
+        for (element in elements) {
+            if (drawn >= maxMarks) break
+            if (!element.inViewport) continue
+            val rect = element.normalizedRect ?: continue
+            val left = (rect.x * sourceWidth).coerceIn(0f, sourceWidth - 1f)
+            val top = (rect.y * sourceHeight).coerceIn(0f, sourceHeight - 1f)
+            val right = ((rect.x + rect.width) * sourceWidth).coerceIn(left + 1f, sourceWidth.toFloat())
+            val bottom = ((rect.y + rect.height) * sourceHeight).coerceIn(top + 1f, sourceHeight.toFloat())
+            if (right - left < 3f || bottom - top < 3f) continue
+            drawn++
+            val intersects = (rect.x + rect.width) > cropLeft &&
+                rect.x < cropRight &&
+                (rect.y + rect.height) > cropTop &&
+                rect.y < cropBottom
+            if (intersects) inCrop++
+        }
+        return inCrop
+    }
+
+    /**
      * 按归一化区域或像素区域裁剪截图副本，调用方负责回收原图与返回图。
      */
     fun cropRegion(

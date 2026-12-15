@@ -336,11 +336,11 @@ internal object AgentPromptBuilder {
         }
         when {
             hasFetchUrl && hasBrowserUse ->
-                appendLine("- 静态页优先 fetch_url；需 JS、登录、网页交互或截图升级到 browser_use（交互优先先调 snapshot 获取短 ref，复杂排版或视觉控件可配 screenshot(annotate=true)，移动端折叠页可用 set_viewport_mode(mode=\"desktop\")；复用会话页面与登录态，用户接管时等待交还）；仅交给外部 App 打开用 open_uri。")
+                appendLine("- 静态页优先 fetch_url；需 JS、登录、网页交互或截图升级到 browser_use（默认桌面视口，交互优先先调 snapshot 获取短 ref，复杂排版或视觉控件可配 screenshot(annotate=true)，按需用 set_viewport_mode 切换 desktop/mobile；复用会话页面与登录态，用户接管时等待交还）；仅交给外部 App 打开用 open_uri。")
             hasFetchUrl ->
                 appendLine("- 静态网页读取使用 fetch_url。")
             hasBrowserUse ->
-                appendLine("- 需 JS、登录、网页交互或截图使用 browser_use（交互优先先调 snapshot 获取短 ref，复杂排版或视觉控件可配 screenshot(annotate=true)，移动端折叠页可用 set_viewport_mode(mode=\"desktop\")；复用会话页面与登录态，用户接管时等待交还）；仅交给外部 App 打开用 open_uri。")
+                appendLine("- 需 JS、登录、网页交互或截图使用 browser_use（默认桌面视口，交互优先先调 snapshot 获取短 ref，复杂排版或视觉控件可配 screenshot(annotate=true)，按需用 set_viewport_mode 切换 desktop/mobile；复用会话页面与登录态，用户接管时等待交还）；仅交给外部 App 打开用 open_uri。")
         }
         appendLine("- 引用来源时附标题与原始 URL 的 Markdown 链接；遇验证码、限流或截断如实说明。")
         appendLine("</web_and_browser>")

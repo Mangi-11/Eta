@@ -98,6 +98,21 @@ class BrowserEngine20Test {
         assertFalse(normalized.contains("; wv)"))
         assertFalse(normalized.contains("Version/4.0 "))
         assertTrue(normalized.contains("Chrome/135.0.0.0"))
+
+        val desktopUa = BrowserWebViewController.buildDesktopUserAgent(raw)
+        assertTrue(desktopUa.contains("Macintosh; Intel Mac OS X 10_15_7"))
+        assertTrue(desktopUa.contains("Chrome/135.0.0.0"))
+        assertFalse(desktopUa.contains("Mobile"))
+        assertFalse(desktopUa.contains("Android"))
+    }
+
+    @Test
+    fun defaultSessionSnapshotStartsInDesktop1280x800Mode() {
+        val session = AgentBrowserSession()
+        val snap = session.snapshots.value
+        assertEquals(BrowserViewportMode.DESKTOP, snap.viewportMode)
+        assertEquals(1_280, snap.viewportWidth)
+        assertEquals(800, snap.viewportHeight)
     }
 
     @Test
@@ -166,10 +181,27 @@ class BrowserEngine20Test {
                 inViewport = true,
                 normalizedRect = BrowserNormalizedRect(0.2f, 0.3f, 0.4f, 0.08f),
             ),
+            BrowserSnapshotElement(
+                ref = "e2",
+                role = "button",
+                name = "底部按钮",
+                inViewport = true,
+                normalizedRect = BrowserNormalizedRect(0.2f, 0.85f, 0.4f, 0.08f),
+            ),
         )
 
         val annotated = BrowserScreenshotRenderer.annotateSetOfMarks(source, elements)
         val cropped = BrowserScreenshotRenderer.cropRegion(source, 0.1f, 0.2f, 0.5f, 0.25f, normalized = true)
+        val marksInCrop = BrowserScreenshotRenderer.countMarksInRegion(
+            elements = elements,
+            sourceWidth = source.width,
+            sourceHeight = source.height,
+            x = 0.1f,
+            y = 0.2f,
+            width = 0.5f,
+            height = 0.25f,
+            normalized = true,
+        )
         val thumb = BrowserScreenshotRenderer.buildReceiptThumbnail(source, BrowserNormalizedPoint(0.5f, 0.5f))
         try {
             assertEquals(Color.WHITE, source.getPixel(100, 260))
@@ -178,6 +210,7 @@ class BrowserEngine20Test {
             assertFalse("Set-of-Marks 应在副本上绘制标注意味着像素发生变化", source.sameAs(annotated))
             assertEquals(195, cropped.width)
             assertEquals(211, cropped.height)
+            assertEquals(1, marksInCrop)
             assertNotNull(thumb)
             assertTrue(thumb!!.width <= 320)
             assertTrue(thumb.height <= 200)

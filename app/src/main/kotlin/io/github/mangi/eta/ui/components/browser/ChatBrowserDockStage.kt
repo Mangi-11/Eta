@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -26,6 +27,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.ui.components.StatusRunning
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.pane.rememberGlassShadowOutsets
@@ -516,25 +519,38 @@ private fun ExpandedBrowserStageContent(
             .padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 同心 18dp 圆角画廊内衬（外玻璃壳 24dp - 6dp 留白），轻描边托住纯白网页边缘。
-        BrowserLiveCanvas(
-            session = session,
-            snapshot = snapshot,
-            cornerRadius = 18.dp,
-            useLiveSurface = true,
-            allowInlineTouch = false,
-            clipToViewport = true,
-            showFloatingActionLabel = false,
-            onCanvasClick = onOpenFullBrowser,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(STAGE_CANVAS_HEIGHT)
-                .squircleBorder(
-                    width = 0.5.dp,
-                    color = colors.outline.copy(alpha = if (isDark) 0.22f else 0.16f),
-                    cornerRadius = 18.dp,
-                ),
-        )
+        // 桌面模式按 16:10 完整比例微缩呈现整块 1280×800 桌面屏，移动模式保持克制高度配合智能运镜。
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val targetCanvasHeight = if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
+                (maxWidth / DESKTOP_STAGE_ASPECT).coerceIn(STAGE_MIN_CANVAS_HEIGHT, STAGE_DESKTOP_MAX_HEIGHT)
+            } else {
+                STAGE_MOBILE_CANVAS_HEIGHT
+            }
+            val canvasHeight by animateDpAsState(
+                targetValue = targetCanvasHeight,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                label = "browser_stage_canvas_height",
+            )
+            // 同心 18dp 圆角画廊内衬（外玻璃壳 24dp - 6dp 留白），轻描边托住纯白网页边缘。
+            BrowserLiveCanvas(
+                session = session,
+                snapshot = snapshot,
+                cornerRadius = 18.dp,
+                useLiveSurface = true,
+                allowInlineTouch = false,
+                clipToViewport = true,
+                showFloatingActionLabel = false,
+                onCanvasClick = onOpenFullBrowser,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(canvasHeight)
+                    .squircleBorder(
+                        width = 0.5.dp,
+                        color = colors.outline.copy(alpha = if (isDark) 0.22f else 0.16f),
+                        cornerRadius = 18.dp,
+                    ),
+            )
+        }
 
         snapshot.pendingDialog?.let { dialog ->
             BrowserPendingDialogBanner(
@@ -647,7 +663,10 @@ internal fun resolveStageStatusLine(snapshot: BrowserSessionSnapshot): String = 
     else -> snapshot.host.ifBlank { stringResource(R.string.tool_browser_use) }
 }
 
-private val STAGE_CANVAS_HEIGHT = 168.dp
+private const val DESKTOP_STAGE_ASPECT = 1.6f
+private val STAGE_MIN_CANVAS_HEIGHT = 168.dp
+private val STAGE_MOBILE_CANVAS_HEIGHT = 176.dp
+private val STAGE_DESKTOP_MAX_HEIGHT = 224.dp
 private const val REPLY_YIELD_DELAY_MS = 1_200L
 private const val POST_TURN_SETTLE_DELAY_MS = 900L
 private const val EXIT_CLEANUP_DELAY_MS = 280L

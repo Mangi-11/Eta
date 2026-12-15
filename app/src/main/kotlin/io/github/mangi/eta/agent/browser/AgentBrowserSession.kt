@@ -166,13 +166,13 @@ internal class AgentBrowserSession(
     private var activeActionLabel: String? = null
 
     @Volatile
-    private var viewportMode: BrowserViewportMode = BrowserViewportMode.MOBILE
+    private var viewportMode: BrowserViewportMode = BrowserViewportMode.DESKTOP
 
     @Volatile
-    private var logicalViewportWidth: Int = 390
+    private var logicalViewportWidth: Int = 1_280
 
     @Volatile
-    private var logicalViewportHeight: Int = 844
+    private var logicalViewportHeight: Int = 800
 
     @Volatile
     private var audioMuted: Boolean = true
@@ -386,6 +386,11 @@ internal class AgentBrowserSession(
                 densityDpi = densityDpi,
                 webView = view,
             )
+            if (ok) {
+                liveSurfaceHost.presentationContext?.let { displayCtx ->
+                    contextWrapper?.baseContext = displayCtx
+                }
+            }
             publishSnapshotOnMain()
             ok
         }
@@ -417,6 +422,9 @@ internal class AgentBrowserSession(
     fun detachLivePreviewSurface() {
         runOnMain {
             liveSurfaceHost.detachOnMain(webView)
+            if (attachedContainer == null) {
+                appContext?.let { contextWrapper?.baseContext = it }
+            }
             webView?.let { view ->
                 if (attachedContainer == null) {
                     layoutOffscreenOnMain(view)
@@ -1375,6 +1383,7 @@ internal class AgentBrowserSession(
 
         var rawBitmap: Bitmap? = captureViewportBitmap(view, preview = false)
         var marksCount = 0
+        var drawnMarks: List<BrowserSnapshotElement> = emptyList()
         try {
             if (annotate) {
                 val marks = if (lastSnapshotElements.isNotEmpty()) {
@@ -1398,7 +1407,8 @@ internal class AgentBrowserSession(
                     val annotated = BrowserScreenshotRenderer.annotateSetOfMarks(current, marks)
                     current.recycle()
                     rawBitmap = annotated
-                    marksCount = marks.count { it.inViewport }.coerceAtMost(60)
+                    drawnMarks = marks
+                    marksCount = marks.count { it.inViewport && it.normalizedRect != null }.coerceAtMost(60)
                 }
             }
             if (hasCrop) {
@@ -1411,6 +1421,18 @@ internal class AgentBrowserSession(
                 }
                 val normalized = cx in 0f..1f && cy in 0f..1f && cw in 0f..1f && ch in 0f..1f
                 val current = checkNotNull(rawBitmap)
+                if (annotate && drawnMarks.isNotEmpty()) {
+                    marksCount = BrowserScreenshotRenderer.countMarksInRegion(
+                        elements = drawnMarks,
+                        sourceWidth = current.width,
+                        sourceHeight = current.height,
+                        x = cx,
+                        y = cy,
+                        width = cw,
+                        height = ch,
+                        normalized = normalized,
+                    )
+                }
                 val cropped = BrowserScreenshotRenderer.cropRegion(current, cx, cy, cw, ch, normalized)
                 current.recycle()
                 rawBitmap = cropped
@@ -2566,9 +2588,9 @@ internal class AgentBrowserSession(
         private const val JAVASCRIPT_TIMEOUT_MS = 8_000L
         private const val POST_ACTION_TIMEOUT_MS = 10_000L
         private const val CURSOR_LEAD_IN_MS = 135L
-        private const val PREVIEW_MAX_WIDTH = 480
-        private const val PREVIEW_MAX_HEIGHT = 900
-        private const val PREVIEW_QUALITY = 60
+        private const val PREVIEW_MAX_WIDTH = 720
+        private const val PREVIEW_MAX_HEIGHT = 1_280
+        private const val PREVIEW_QUALITY = 68
         private const val MAX_RECEIPTS = 16
 
         private val FRAME_REFRESH_ACTIONS = setOf(

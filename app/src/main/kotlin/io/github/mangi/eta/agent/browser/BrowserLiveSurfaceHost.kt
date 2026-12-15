@@ -41,6 +41,9 @@ internal class BrowserLiveSurfaceHost {
     val isActive: Boolean
         get() = virtualDisplay != null && presentation?.isShowing == true
 
+    val presentationContext: Context?
+        get() = presentation?.context
+
     fun attachSurfaceOnMain(
         hostContext: Context,
         surface: Surface,

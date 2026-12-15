@@ -27,11 +27,12 @@ internal data class BrowserViewportSpec(
  * 并保护测试或特殊 ROM 环境下的降级语义，绝不开启全局远程调试端口。
  */
 internal object BrowserWebViewController {
-    private const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    private const val DEFAULT_CHROME_TOKEN = "Chrome/136.0.0.0"
 
     private const val MOBILE_CHROME_HINT_SUFFIX =
-        " Chrome/136.0.0.0 Mobile Safari/537.36"
+        " $DEFAULT_CHROME_TOKEN Mobile Safari/537.36"
+
+    private val CHROME_TOKEN_REGEX = Regex("""Chrome/\d+(?:\.\d+){0,3}""")
 
     private const val MOBILE_CSS_WIDTH_DP = 390f
     private const val TABLET_MOBILE_CSS_WIDTH_DP = 412f
@@ -107,9 +108,9 @@ internal object BrowserWebViewController {
 
     fun applyViewportAndUserAgent(view: WebView, mode: BrowserViewportMode) {
         val settings = view.settings
+        val baseUa = runCatching { WebSettings.getDefaultUserAgent(view.context) }.getOrDefault("")
         when (mode) {
             BrowserViewportMode.MOBILE -> {
-                val baseUa = runCatching { WebSettings.getDefaultUserAgent(view.context) }.getOrDefault("")
                 val normalizedMobileUa = normalizeMobileUserAgent(baseUa)
                 if (normalizedMobileUa.isNotBlank()) {
                     settings.userAgentString = normalizedMobileUa
@@ -119,7 +120,7 @@ internal object BrowserWebViewController {
                 settings.loadWithOverviewMode = false
             }
             BrowserViewportMode.DESKTOP -> {
-                settings.userAgentString = DESKTOP_USER_AGENT
+                settings.userAgentString = buildDesktopUserAgent(baseUa)
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
             }
@@ -256,11 +257,27 @@ internal object BrowserWebViewController {
             val builder = UserAgentMetadata.Builder(existing)
                 .setMobile(mode == BrowserViewportMode.MOBILE)
             if (mode == BrowserViewportMode.DESKTOP) {
-                builder.setPlatform("Linux")
+                builder.setPlatform("macOS")
+                builder.setPlatformVersion("27.3.0")
+                builder.setArchitecture("arm")
+                builder.setBitness(64)
                 builder.setModel("")
+                runCatching { builder.setFormFactors(listOf(UserAgentMetadata.FORM_FACTOR_DESKTOP)) }.getOrNull()
+            } else {
+                builder.setPlatform("Android")
+                runCatching { builder.setFormFactors(listOf(UserAgentMetadata.FORM_FACTOR_MOBILE)) }.getOrNull()
             }
             WebSettingsCompat.setUserAgentMetadata(settings, builder.build())
         }
+    }
+
+    /**
+     * 按 Chromium UA Reduction 规范结合本机真实内核版本构造 macOS 桌面 UA；
+     * 经典字符串固定为 `Intel Mac OS X 10_15_7`，真实 macOS 27.3 与 ARM64 架构由 UserAgentMetadata 上报。
+     */
+    internal fun buildDesktopUserAgent(rawDefaultUa: String): String {
+        val chromeToken = CHROME_TOKEN_REGEX.find(rawDefaultUa)?.value ?: DEFAULT_CHROME_TOKEN
+        return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) $chromeToken Safari/537.36"
     }
 
     /** 去掉 "; wv)" 标记以降低现代移动站点把内置浏览器误判为残缺环境的概率。 */
