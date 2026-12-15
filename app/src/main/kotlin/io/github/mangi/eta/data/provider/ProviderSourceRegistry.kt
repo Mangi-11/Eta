@@ -24,6 +24,7 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.STEPFUN,
         ProviderSourceTypes.SILICONFLOW,
         ProviderSourceTypes.OPENROUTER,
+        ProviderSourceTypes.MISTRAL,
     )
 
     fun normalize(sourceType: String?): String {
@@ -122,6 +123,7 @@ internal object ProviderSourceRegistry {
             httpUrl.host.endsWith(".maas.aliyuncs.com") -> ProviderSourceTypes.BAILIAN
             httpUrl.host == "api.siliconflow.cn" -> ProviderSourceTypes.SILICONFLOW
             httpUrl.host == "openrouter.ai" -> ProviderSourceTypes.OPENROUTER
+            httpUrl.host == "api.mistral.ai" -> ProviderSourceTypes.MISTRAL
             else -> null
         }
     }

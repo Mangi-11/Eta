@@ -94,6 +94,18 @@ internal sealed interface AgentMessage {
             replayState = null,
         )
 
+        /** 剥离异源协议回放载荷与思考块，仅用于发送副本，避免把其他模型的思考注入新模型上下文。 */
+        fun withoutForeignThinking(): Assistant = copy(
+            blocks = blocks.mapNotNull { block ->
+                when (block) {
+                    is AgentAssistantBlock.Thinking -> null
+                    is AgentAssistantBlock.Text -> block.copy(textSignature = null)
+                    is AgentAssistantBlock.ToolCall -> block.copy(thoughtSignature = null)
+                }
+            },
+            replayState = null,
+        )
+
         fun withNormalizedToolCalls(): Assistant {
             if (blocks.none { it is AgentAssistantBlock.ToolCall }) return this
             val usedIds = mutableSetOf<String>()
@@ -369,6 +381,7 @@ internal sealed interface ProviderReplayState {
     data class OpenAiChatReasoning(
         val field: String? = null,
         val detailsJson: String? = null,
+        val contentThinkingChunks: Boolean = false,
         override val origin: ProviderReplayOrigin = ProviderReplayOrigin(EndpointKind.CHAT_COMPLETIONS),
     ) : ProviderReplayState
 

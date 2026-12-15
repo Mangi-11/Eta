@@ -24,6 +24,7 @@ internal object OpenAiRequestMessages {
             messages = source,
             targetOrigin = targetOrigin,
             supportsImages = supportsImages,
+            chatToolCallIdFormat = compat.toolCallIdFormat,
         )
         val system = collectInstructions(normalized)
         val instructionRole = if (compat.supportsDeveloperRole) "developer" else "system"
@@ -114,22 +115,40 @@ internal object OpenAiRequestMessages {
         val replay = message.replayState as? ProviderReplayState.OpenAiChatReasoning
         return JSONObject()
             .put("role", "assistant")
-            .put("content", text)
             .also { target ->
                 val detailsArray = replay?.detailsJson
                     ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
                     ?.takeIf { it.length() > 0 }
                 val reasoning = message.reasoningContent
-                if (detailsArray != null) {
-                    target.put("reasoning_details", detailsArray)
-                } else if (reasoning.isNotBlank()) {
-                    val rawField = replay?.field ?: compat.defaultReasoningReplayField
-                    val field = if (compat.normalizeOpencodeReasoningField && rawField == "reasoning") {
-                        "reasoning_content"
-                    } else {
-                        rawField
+                if (replay?.contentThinkingChunks == true && reasoning.isNotBlank()) {
+                    val parts = JSONArray().put(
+                        JSONObject()
+                            .put("type", "thinking")
+                            .put(
+                                "thinking",
+                                JSONArray().put(JSONObject().put("type", "text").put("text", reasoning)),
+                            ),
+                    )
+                    if (text.isNotEmpty()) {
+                        parts.put(JSONObject().put("type", "text").put("text", text))
                     }
-                    target.put(field, reasoning)
+                    target.put("content", parts)
+                } else {
+                    target.put("content", text)
+                    // 仅按同源流式观测到的线协议格式回放思考，不从历史或跨模型文本臆造额外字段。
+                    if (detailsArray != null) {
+                        target.put("reasoning_details", detailsArray)
+                    } else if (reasoning.isNotBlank()) {
+                        val rawField = replay?.field
+                        if (rawField != null) {
+                            val field = if (compat.normalizeOpencodeReasoningField && rawField == "reasoning") {
+                                "reasoning_content"
+                            } else {
+                                rawField
+                            }
+                            target.put(field, reasoning)
+                        }
+                    }
                 }
                 if (compat.requiresReasoningContentOnAssistantMessages && !target.has("reasoning_content")) {
                     target.put("reasoning_content", "")

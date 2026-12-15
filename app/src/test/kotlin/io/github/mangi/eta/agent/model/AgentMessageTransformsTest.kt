@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.OpenAiChatToolCallIdFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -44,7 +45,7 @@ class AgentMessageTransformsTest {
     }
 
     @Test
-    fun switchingProtocolStripsForeignReplayStateAndRedactedThinking() {
+    fun switchingProtocolStripsForeignReplayStateAndThinkingBlocks() {
         val anthropicTurn = AgentMessage.Assistant(
             blocks = listOf(
                 AgentAssistantBlock.Thinking(thinking = "保留思考文本", signature = "anthropic-sig"),
@@ -68,8 +69,9 @@ class AgentMessageTransformsTest {
         val convertedAnthropic = forResponses[0] as AgentMessage.Assistant
         val keptResponses = forResponses[1] as AgentMessage.Assistant
         assertNull(convertedAnthropic.replayState)
-        assertEquals("保留思考文本", convertedAnthropic.reasoningContent)
-        assertTrue(convertedAnthropic.blocks.filterIsInstance<AgentAssistantBlock.Thinking>().all { !it.redacted && it.signature == null })
+        assertEquals("", convertedAnthropic.reasoningContent)
+        assertEquals("回答", convertedAnthropic.textContent)
+        assertTrue(convertedAnthropic.blocks.none { it is AgentAssistantBlock.Thinking })
         assertTrue(keptResponses.replayState is ProviderReplayState.OpenAiResponses)
     }
 
@@ -182,11 +184,55 @@ class AgentMessageTransformsTest {
             )
             val stripped = crossTarget[0] as AgentMessage.Assistant
             assertNull(stripped.replayState)
-            val thinkingBlocks = stripped.blocks.filterIsInstance<AgentAssistantBlock.Thinking>()
-            assertEquals(1, thinkingBlocks.size)
-            assertEquals("可见推理", thinkingBlocks.single().thinking)
-            assertNull(thinkingBlocks.single().signature)
-            assertFalse(thinkingBlocks.single().redacted)
+            assertTrue(stripped.blocks.none { it is AgentAssistantBlock.Thinking })
+            assertEquals("先查一下", stripped.textContent)
+            assertEquals(1, stripped.toolCalls.size)
         }
+    }
+
+    @Test
+    fun alnum9ChatToolCallIdsNormalizeCrossProviderAndDuplicateBatchesDeterministically() {
+        val validExisting = "AbC123xYz"
+        val messages = listOf(
+            AgentMessage.userText("执行"),
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall(validExisting, "lookup", "{}"),
+                    AgentModelClient.ToolCall("call_openai_long_id", "lookup", "{}"),
+                ),
+            ),
+            AgentMessage.ToolResult(toolCallId = validExisting, content = "ok-1"),
+            AgentMessage.ToolResult(toolCallId = "call_openai_long_id", content = "ok-2"),
+            AgentMessage.assistant(
+                toolCalls = listOf(
+                    AgentModelClient.ToolCall("call_openai_long_id", "lookup", "{}"),
+                    AgentModelClient.ToolCall("toolu_01AnthropicId", "lookup", "{}"),
+                ),
+            ),
+            AgentMessage.ToolResult(toolCallId = "call_openai_long_id", content = "ok-3"),
+            AgentMessage.ToolResult(toolCallId = "toolu_01AnthropicId", content = "ok-4"),
+        )
+
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = messages,
+            targetOrigin = ProviderReplayOrigin(
+                endpoint = EndpointKind.CHAT_COMPLETIONS,
+                sourceType = "mistral",
+                model = "mistral-large-latest",
+            ),
+            chatToolCallIdFormat = OpenAiChatToolCallIdFormat.ALNUM_9,
+        )
+        val alnum9 = Regex("^[a-zA-Z0-9]{9}$")
+        val firstCalls = (normalized[1] as AgentMessage.Assistant).toolCalls
+        val secondCalls = (normalized[4] as AgentMessage.Assistant).toolCalls
+        val allIds = (firstCalls + secondCalls).map { it.id }
+
+        assertEquals(validExisting, firstCalls[0].id)
+        assertTrue(allIds.all { alnum9.matches(it) })
+        assertEquals(4, allIds.toSet().size)
+        assertEquals(firstCalls[0].id, (normalized[2] as AgentMessage.ToolResult).toolCallId)
+        assertEquals(firstCalls[1].id, (normalized[3] as AgentMessage.ToolResult).toolCallId)
+        assertEquals(secondCalls[0].id, (normalized[5] as AgentMessage.ToolResult).toolCallId)
+        assertEquals(secondCalls[1].id, (normalized[6] as AgentMessage.ToolResult).toolCallId)
     }
 }

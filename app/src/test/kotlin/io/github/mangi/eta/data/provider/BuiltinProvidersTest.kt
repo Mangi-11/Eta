@@ -86,6 +86,9 @@ class BuiltinProvidersTest {
         assertEquals(ProviderSourceTypes.CUSTOM, ProviderSourceRegistry.resolve(
             providerId = "custom", baseUrl = "https://api.x.ai.example.invalid/v1", providerType = "openai_compatible",
         ))
+        assertEquals(ProviderSourceTypes.MISTRAL, ProviderSourceRegistry.resolve(
+            providerId = "custom", baseUrl = "https://api.mistral.ai/v1", providerType = "openai_compatible",
+        ))
     }
 
     @Test

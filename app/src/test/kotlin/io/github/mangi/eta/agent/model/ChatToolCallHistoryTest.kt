@@ -54,15 +54,20 @@ class ChatToolCallHistoryTest {
     fun distinctIdsAndUnrelatedMessageFieldsStayUnchanged() {
         val source = listOf(
             AgentMessage.userText("请求"),
-            assistant("first", reasoning = "思考"),
+            assistant(
+                "first",
+                reasoning = "思考",
+                replayState = ProviderReplayState.OpenAiChatReasoning(field = "reasoning_content"),
+            ),
             result("first", "结果"),
-            assistant("second"),
+            assistant("second", reasoning = "仅持久化展示思考"),
             result("second", "另一个结果"),
         )
 
         val projected = OpenAiRequestMessages.forChatCompletions(source)
         assertEquals(listOf("first", "second"), callIds(projected))
         assertEquals("思考", projected.getJSONObject(1).getString("reasoning_content"))
+        assertFalse(projected.getJSONObject(3).has("reasoning_content"))
         assertEquals("first", resultId(projected, "结果"))
         assertEquals("second", resultId(projected, "另一个结果"))
     }
@@ -201,10 +206,15 @@ class ChatToolCallHistoryTest {
         assertEquals(normalizedId, resultId(projected, "结果"))
     }
 
-    private fun assistant(vararg ids: String, reasoning: String = ""): AgentMessage.Assistant =
+    private fun assistant(
+        vararg ids: String,
+        reasoning: String = "",
+        replayState: ProviderReplayState? = null,
+    ): AgentMessage.Assistant =
         AgentMessage.assistant(
             content = "先执行工具",
             reasoningContent = reasoning,
+            replayState = replayState,
             toolCalls = ids.map { id ->
                 AgentModelClient.ToolCall(
                     id = id,

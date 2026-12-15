@@ -620,7 +620,7 @@ class OpenAiChatCompletionsProviderTest {
         assertEquals("enc-blob", details.getJSONObject(1).getString("data"))
         assertTrue(!assistantJson.has("reasoning_content"))
 
-        // 切换目标端点后应剥离不兼容的外部 reasoning_details，回退为普通文本字段。
+        // 切换目标端点后应剥离异源 reasoning_details 与异源思考，避免伪造或污染新模型上下文。
         val crossOrigin = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
                 providerSourceType = "deepseek",
@@ -637,7 +637,27 @@ class OpenAiChatCompletionsProviderTest {
         )
         val degradedAssistant = crossOrigin.getJSONArray("messages").getJSONObject(1)
         assertTrue(!degradedAssistant.has("reasoning_details"))
-        assertEquals("第一部分，第二部分。", degradedAssistant.getString("reasoning_content"))
+        assertTrue(!degradedAssistant.has("reasoning_content"))
+
+        // DeepSeek 启用思考时仍满足其协议必需键，只补空串而不回传异源模型的思维链文本。
+        val crossOriginActiveDeepSeek = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "deepseek",
+                baseUrl = "https://api.deepseek.com",
+                apiKey = "test-key",
+                model = "deepseek-reasoner",
+                systemPrompt = "",
+                thinkingEnabled = true,
+            ),
+            messages = listOf(
+                AgentMessage.userText("查询"),
+                assistant,
+                AgentMessage.ToolResult(toolCallId = "call_or_1", content = "{\"ok\":true}"),
+            ),
+        )
+        val activeDeepSeekAssistant = crossOriginActiveDeepSeek.getJSONArray("messages").getJSONObject(1)
+        assertTrue(!activeDeepSeekAssistant.has("reasoning_details"))
+        assertEquals("", activeDeepSeekAssistant.getString("reasoning_content"))
     }
 
     @Test
@@ -766,6 +786,166 @@ class OpenAiChatCompletionsProviderTest {
             openRouterClaude.getJSONArray("tools").getJSONObject(0)
                 .getJSONObject("cache_control").getString("type"),
         )
+    }
+
+    @Test
+    fun mistralOmitsStreamOptionsAndExtraReasoningFieldsAndNormalizesToolCallIds() {
+        val persistedAssistant = AgentMessage.assistant(
+            content = "第一轮回答",
+            reasoningContent = "仅用于历史展示的旧思考",
+            toolCalls = listOf(AgentModelClient.ToolCall("call_openai_long_1", "lookup", "{}")),
+        )
+        val foreignAssistant = AgentMessage.assistant(
+            content = "其他模型回答",
+            reasoningContent = "其他模型的思考",
+            replayState = ProviderReplayState.OpenAiChatReasoning(
+                field = "reasoning_content",
+                origin = io.github.mangi.eta.agent.model.ProviderReplayOrigin(
+                    endpoint = io.github.mangi.eta.agent.model.provider.EndpointKind.CHAT_COMPLETIONS,
+                    sourceType = "deepseek",
+                    model = "deepseek-reasoner",
+                ),
+            ),
+        )
+
+        val request = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "custom",
+                baseUrl = "https://api.mistral.ai/v1",
+                apiKey = "test-key",
+                model = "mistral-large-latest",
+                systemPrompt = "系统约束",
+            ),
+            messages = listOf(
+                AgentMessage.system("系统约束"),
+                AgentMessage.userText("第一轮"),
+                persistedAssistant,
+                AgentMessage.ToolResult(toolCallId = "call_openai_long_1", content = "{\"ok\":true}"),
+                foreignAssistant,
+                AgentMessage.userText("第二轮"),
+            ),
+        )
+
+        assertTrue(!request.has("stream_options"))
+        val sentMessages = request.getJSONArray("messages")
+        val firstAssistant = sentMessages.getJSONObject(2)
+        val toolMessage = sentMessages.getJSONObject(3)
+        val secondAssistant = sentMessages.getJSONObject(4)
+        for (assistantJson in listOf(firstAssistant, secondAssistant)) {
+            assertTrue(!assistantJson.has("reasoning_content"))
+            assertTrue(!assistantJson.has("reasoning"))
+            assertTrue(!assistantJson.has("reasoning_details"))
+        }
+        val normalizedId = firstAssistant.getJSONArray("tool_calls").getJSONObject(0).getString("id")
+        assertTrue(Regex("^[a-zA-Z0-9]{9}$").matches(normalizedId))
+        assertEquals(normalizedId, toolMessage.getString("tool_call_id"))
+    }
+
+    @Test
+    fun structuredContentThinkingChunksStreamAndReplayNativelyWithoutReasoningContent() {
+        val body = buildString {
+            append(
+                sseChunk(
+                    JSONObject().put(
+                        "content",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("type", "thinking")
+                                .put("thinking", JSONArray().put(JSONObject().put("type", "text").put("text", "先分析，"))),
+                        ),
+                    ),
+                ),
+            )
+            append(
+                sseChunk(
+                    JSONObject().put(
+                        "content",
+                        JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("type", "thinking")
+                                    .put("thinking", JSONArray().put(JSONObject().put("type", "text").put("text", "再调用工具"))),
+                            )
+                            .put(JSONObject().put("type", "text").put("text", "马上查询")),
+                    ),
+                ),
+            )
+            append(
+                sseChunk(
+                    JSONObject().put(
+                        "tool_calls",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("index", 0)
+                                .put("id", "AbC123xYz")
+                                .put("type", "function")
+                                .put("function", JSONObject().put("name", "lookup").put("arguments", "{}")),
+                        ),
+                    ),
+                    finishReason = "tool_calls",
+                ),
+            )
+            append("data: [DONE]\n\n")
+        }
+
+        lateinit var assistant: AgentMessage.Assistant
+        withSseServer(body) { baseUrl ->
+            assistant = OpenAiChatCompletionsProvider.complete(
+                request = providerRequest(baseUrl) {
+                    it.copy(providerSourceType = "mistral", model = "magistral-medium-latest")
+                },
+                runController = AgentRunController(),
+            ).assistantMessage
+        }
+
+        assertEquals("先分析，再调用工具", assistant.reasoningContent)
+        assertEquals("马上查询", assistant.textContent)
+        val replay = assistant.replayState as? ProviderReplayState.OpenAiChatReasoning
+        assertEquals(true, replay?.contentThinkingChunks)
+
+        val sameOriginFollowUp = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "mistral",
+                baseUrl = "https://api.mistral.ai/v1",
+                apiKey = "test-key",
+                model = "magistral-medium-latest",
+                systemPrompt = "",
+            ),
+            messages = listOf(
+                AgentMessage.userText("查一下"),
+                assistant,
+                AgentMessage.ToolResult(toolCallId = "AbC123xYz", content = "{\"ok\":true}"),
+            ),
+        )
+        val replayedAssistant = sameOriginFollowUp.getJSONArray("messages").getJSONObject(1)
+        assertTrue(!replayedAssistant.has("reasoning_content"))
+        val contentParts = replayedAssistant.getJSONArray("content")
+        assertEquals(2, contentParts.length())
+        assertEquals("thinking", contentParts.getJSONObject(0).getString("type"))
+        assertEquals(
+            "先分析，再调用工具",
+            contentParts.getJSONObject(0).getJSONArray("thinking").getJSONObject(0).getString("text"),
+        )
+        assertEquals("text", contentParts.getJSONObject(1).getString("type"))
+        assertEquals("马上查询", contentParts.getJSONObject(1).getString("text"))
+
+        val crossOriginFollowUp = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "openai",
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "test-key",
+                model = "gpt-5.4",
+                systemPrompt = "",
+            ),
+            messages = listOf(
+                AgentMessage.userText("查一下"),
+                assistant,
+                AgentMessage.ToolResult(toolCallId = "AbC123xYz", content = "{\"ok\":true}"),
+            ),
+        )
+        val strippedAssistant = crossOriginFollowUp.getJSONArray("messages").getJSONObject(1)
+        assertEquals("马上查询", strippedAssistant.getString("content"))
+        assertTrue(!strippedAssistant.has("reasoning_content"))
     }
 
     private fun providerRequest(

@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.OpenAiChatToolCallIdFormat
 import java.security.MessageDigest
 
 /**
@@ -17,6 +18,8 @@ internal object AgentMessageTransforms {
     const val ERROR_TOOL_IMAGE_PLACEHOLDER = "(image attached after the tool results)"
 
     private val ANTHROPIC_TOOL_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
+    private val ALNUM_9_TOOL_ID_REGEX = Regex("^[a-zA-Z0-9]{9}$")
+    private const val ALNUM_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     private const val ANTHROPIC_MAX_TOOL_ID_LEN = 64
     private const val CHAT_MAX_PIPE_TOOL_ID_LEN = 40
 
@@ -43,6 +46,7 @@ internal object AgentMessageTransforms {
         targetOrigin: ProviderReplayOrigin,
         supportsImages: Boolean = true,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
+        chatToolCallIdFormat: OpenAiChatToolCallIdFormat = OpenAiChatToolCallIdFormat.STANDARD,
     ): List<AgentMessage> {
         val screenProjected = AssistantScreenContextProjection.project(messages)
         val withAttachedToolImages = attachToolResultImages(screenProjected, toolResultImages)
@@ -54,11 +58,32 @@ internal object AgentMessageTransforms {
         val replayFiltered = stripForeignReplayState(imageNormalized, targetOrigin)
         val idNormalized = when (targetOrigin.endpoint) {
             EndpointKind.ANTHROPIC_MESSAGES ->
-                normalizeToolCallIds(replayFiltered, ANTHROPIC_MAX_TOOL_ID_LEN, ::normalizeAnthropicToolCallId)
-            EndpointKind.CHAT_COMPLETIONS ->
-                ChatToolCallHistory.repairCompleteBatches(
-                    normalizeToolCallIds(replayFiltered, CHAT_MAX_PIPE_TOOL_ID_LEN, ::normalizeChatCompletionsToolCallId),
+                normalizeToolCallIds(
+                    messages = replayFiltered,
+                    normalize = ::normalizeAnthropicToolCallId,
+                    allocateUnique = { candidate, original, reserved ->
+                        allocateUniqueNormalizedId(candidate, original, reserved, ANTHROPIC_MAX_TOOL_ID_LEN)
+                    },
                 )
+            EndpointKind.CHAT_COMPLETIONS -> {
+                val repaired = ChatToolCallHistory.repairCompleteBatches(replayFiltered)
+                when (chatToolCallIdFormat) {
+                    OpenAiChatToolCallIdFormat.STANDARD ->
+                        normalizeToolCallIds(
+                            messages = repaired,
+                            normalize = ::normalizeChatCompletionsToolCallId,
+                            allocateUnique = { candidate, original, reserved ->
+                                allocateUniqueNormalizedId(candidate, original, reserved, CHAT_MAX_PIPE_TOOL_ID_LEN)
+                            },
+                        )
+                    OpenAiChatToolCallIdFormat.ALNUM_9 ->
+                        normalizeToolCallIds(
+                            messages = repaired,
+                            normalize = ::normalizeAlnum9ToolCallId,
+                            allocateUnique = ::allocateUniqueAlnum9Id,
+                        )
+                }
+            }
             EndpointKind.RESPONSES,
             EndpointKind.GEMINI_INTERACTIONS,
             EndpointKind.GEMINI_GENERATE_CONTENT,
@@ -152,13 +177,13 @@ internal object AgentMessageTransforms {
         } else {
             val replay = message.replayState
             if (replay != null && !replay.origin.isCompatibleWith(targetOrigin)) {
-                message.withoutReplayState()
+                message.withoutForeignThinking()
             } else if (replay == null && targetOrigin.endpoint != EndpointKind.ANTHROPIC_MESSAGES) {
                 // 非 Anthropic 目标不消费 Anthropic 的 thinking signature / redacted 块。
                 val hasAnthropicSpecificThinking = message.blocks.any { block ->
                     block is AgentAssistantBlock.Thinking && (block.redacted || block.signature != null)
                 }
-                if (hasAnthropicSpecificThinking) message.withoutReplayState() else message
+                if (hasAnthropicSpecificThinking) message.withoutForeignThinking() else message
             } else {
                 message
             }
@@ -167,8 +192,8 @@ internal object AgentMessageTransforms {
 
     private fun normalizeToolCallIds(
         messages: List<AgentMessage>,
-        maxLength: Int,
         normalize: (String) -> String,
+        allocateUnique: (candidate: String, original: String, reserved: MutableSet<String>) -> String,
     ): List<AgentMessage> {
         val reserved = ChatToolCallHistory.referencedIds(messages).toMutableSet()
         val idMap = mutableMapOf<String, String>()
@@ -190,7 +215,7 @@ internal object AgentMessageTransforms {
                             assistantChanged = true
                             changed = true
                             idMap.getOrPut(block.id) {
-                                allocateUniqueNormalizedId(candidate, block.id, reserved, maxLength)
+                                allocateUnique(candidate, block.id, reserved)
                             }
                         }
                         if (resolved == block.id) block else block.copy(id = resolved)
@@ -269,6 +294,32 @@ internal object AgentMessageTransforms {
             .trimEnd('_')
             .ifEmpty { "call" }
         return "${prefix}_$hash"
+    }
+
+    private fun allocateUniqueAlnum9Id(
+        candidate: String,
+        original: String,
+        reserved: MutableSet<String>,
+    ): String {
+        if (reserved.add(candidate)) return candidate
+        var attempt = 1
+        while (true) {
+            val next = normalizeAlnum9ToolCallId(original, attempt)
+            if (reserved.add(next)) return next
+            attempt++
+        }
+    }
+
+    internal fun normalizeAlnum9ToolCallId(id: String, attempt: Int = 0): String {
+        if (attempt == 0 && ALNUM_9_TOOL_ID_REGEX.matches(id)) return id
+        val input = if (attempt == 0) id else "$id#$attempt"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return buildString(9) {
+            for (i in 0 until 9) {
+                val value = digest[i].toInt() and 0xff
+                append(ALNUM_ALPHABET[value % ALNUM_ALPHABET.length])
+            }
+        }
     }
 
     private fun shortHexHash(input: String): String {

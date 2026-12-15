@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.agent.model.ProviderReplayOrigin
-import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
@@ -36,6 +35,11 @@ internal enum class OpenAiChatCacheControlFormat {
     ANTHROPIC,
 }
 
+internal enum class OpenAiChatToolCallIdFormat {
+    STANDARD,
+    ALNUM_9,
+}
+
 internal enum class OpenAiTemperatureSupport {
     ALWAYS,
     NEVER,
@@ -68,12 +72,11 @@ internal data class OpenAiChatProtocolCompat(
     val supportsLegacyReasoningFallback: Boolean = false,
     val supportsDeveloperRole: Boolean = false,
     val requiresReasoningContentOnAssistantMessages: Boolean = false,
-    val defaultReasoningReplayField: String = "reasoning_content",
     val normalizeOpencodeReasoningField: Boolean = false,
     val cacheControlFormat: OpenAiChatCacheControlFormat? = null,
     val supportsTemperature: OpenAiTemperatureSupport = OpenAiTemperatureSupport.ALWAYS,
     val supportsStreamUsageOptions: Boolean = true,
-    val maxPipeToolCallIdLength: Int = 40,
+    val toolCallIdFormat: OpenAiChatToolCallIdFormat = OpenAiChatToolCallIdFormat.STANDARD,
 )
 
 internal data class OpenAiResponsesProtocolCompat(
@@ -239,11 +242,6 @@ internal object ProtocolCompat {
         val hasActiveReasoning = (config.reasoningCapabilities != null || isLegacyReasoningModel(resolvedSource, model)) &&
             config.effectiveReasoningEffort != ReasoningEffort.OFF
         val isOfficialOpenAiHost = host == "api.openai.com"
-        val replayField = config.reasoningReplayField
-            ?.trim()
-            ?.lowercase()
-            ?.takeIf { it in Model.KNOWN_REASONING_FIELDS && it != "reasoning_details" }
-            ?: "reasoning_content"
         val cacheControlFormat = if (
             resolvedSource == ProviderSourceTypes.OPENROUTER &&
             model.startsWith("anthropic/")
@@ -349,6 +347,10 @@ internal object ProtocolCompat {
                 label = "OpenRouter",
                 format = OpenAiChatThinkingFormat.OPENROUTER_OBJECT,
             )
+            ProviderSourceTypes.MISTRAL -> DialectSpec(
+                label = "Mistral",
+                format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+            )
             ProviderSourceTypes.STEPFUN -> DialectSpec(
                 label = "StepFun",
                 format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
@@ -375,11 +377,16 @@ internal object ProtocolCompat {
             supportsLegacyReasoningFallback = isLegacyReasoningModel(resolvedSource, model),
             supportsDeveloperRole = isOfficialOpenAiHost && hasActiveReasoning,
             requiresReasoningContentOnAssistantMessages = resolvedSource == ProviderSourceTypes.DEEPSEEK && hasActiveReasoning,
-            defaultReasoningReplayField = replayField,
             normalizeOpencodeReasoningField = host == "opencode.ai",
             cacheControlFormat = cacheControlFormat,
             supportsTemperature = temperatureSupport,
-            supportsStreamUsageOptions = resolvedSource != ProviderSourceTypes.OPENROUTER,
+            supportsStreamUsageOptions = resolvedSource != ProviderSourceTypes.OPENROUTER &&
+                resolvedSource != ProviderSourceTypes.MISTRAL,
+            toolCallIdFormat = if (resolvedSource == ProviderSourceTypes.MISTRAL) {
+                OpenAiChatToolCallIdFormat.ALNUM_9
+            } else {
+                OpenAiChatToolCallIdFormat.STANDARD
+            },
         )
     }
 
