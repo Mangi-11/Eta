@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.ui.components.browser.BrowserReceiptStrip
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
@@ -479,8 +480,17 @@ private fun ToolActivityDetail(
             }
         }
         if (showBrowserShortcut) {
-            browserSnapshot?.takeIf { it.available }?.let { snapshot ->
-                BrowserPagePreview(snapshot = snapshot)
+            val session = LocalAgentBrowserSession.current
+            val receipts = session?.receipts?.collectAsStateWithLifecycle()?.value.orEmpty()
+            if (receipts.isNotEmpty()) {
+                BrowserReceiptStrip(
+                    receipts = receipts,
+                    onOpenBrowser = onOpenBrowser,
+                )
+            } else {
+                browserSnapshot?.takeIf { it.available }?.let { snapshot ->
+                    BrowserPagePreview(snapshot = snapshot)
+                }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(
@@ -539,14 +549,10 @@ private fun BrowserPagePreview(
     modifier: Modifier = Modifier,
 ) {
     val browser = LocalAgentBrowserSession.current ?: return
-    var preview by remember(snapshot.url) { mutableStateOf<ImageBitmap?>(null) }
+    val liveFrame by browser.liveFrames.collectAsStateWithLifecycle()
     LaunchedEffect(browser, snapshot.url, snapshot.isLoading) {
-        while (true) {
-            val image = withContext(Dispatchers.IO) {
-                browser.capturePreview()?.let { decodeDataUrlBitmap(it.dataUrl) }
-            }
-            if (image != null) preview = image
-            delay(if (snapshot.isLoading) 1_200L else 4_000L)
+        if (liveFrame == null) {
+            withContext(Dispatchers.IO) { browser.refreshLiveFrame() }
         }
     }
 
@@ -577,13 +583,16 @@ private fun BrowserPagePreview(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val image = preview
+        val image = liveFrame?.bitmap
         if (image != null) {
             Image(
                 bitmap = image,
                 contentDescription = stringResource(R.string.tool_browser_preview),
-                modifier = Modifier.fillMaxWidth(),
-                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
             )
         } else {
             Box(

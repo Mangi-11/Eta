@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -77,6 +78,7 @@ internal fun BrowserAddressBar(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onRefreshOrStop: () -> Unit,
+    onToggleViewportMode: () -> Unit,
     onOpenExternal: () -> Unit,
     onClosePage: () -> Unit,
     onClearData: () -> Unit,
@@ -167,6 +169,17 @@ internal fun BrowserAddressBar(
         }
         BrowserOverflowMenu(
             items = listOf(
+                DropdownItem(
+                    text = stringResource(
+                        if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
+                            R.string.browser_stage_mobile_mode
+                        } else {
+                            R.string.browser_stage_desktop_mode
+                        },
+                    ),
+                    enabled = !actionPending,
+                    onClick = onToggleViewportMode,
+                ),
                 DropdownItem(
                     text = stringResource(R.string.browser_open_external),
                     enabled = snapshot.url.startsWith("http://") || snapshot.url.startsWith("https://"),

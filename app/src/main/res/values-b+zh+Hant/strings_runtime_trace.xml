@@ -121,32 +121,50 @@
 
     <!-- AgentTraceFormatter: browser, directions, keys, terminal -->
     <string name="trace_browser_act_navigate">開啟網頁</string>
+    <string name="trace_browser_act_snapshot">掃描頁面元素</string>
     <string name="trace_browser_act_get_readable">提取正文</string>
     <string name="trace_browser_act_get_text">讀取文字</string>
     <string name="trace_browser_act_find_elements">尋找元素</string>
     <string name="trace_browser_act_click">點擊網頁</string>
+    <string name="trace_browser_act_fill">填寫表單</string>
     <string name="trace_browser_act_type">輸入內容</string>
+    <string name="trace_browser_act_select_option">選擇下拉項</string>
+    <string name="trace_browser_act_set_checked">切換勾選項</string>
+    <string name="trace_browser_act_press_key">傳送按鍵</string>
     <string name="trace_browser_act_scroll">捲動網頁</string>
+    <string name="trace_browser_act_swipe">滑動網頁</string>
     <string name="trace_browser_act_screenshot">網頁截圖</string>
     <string name="trace_browser_act_get_page_info">檢視網頁資訊</string>
     <string name="trace_browser_act_go_back">網頁後退</string>
     <string name="trace_browser_act_go_forward">網頁前進</string>
     <string name="trace_browser_act_reload">重新整理網頁</string>
+    <string name="trace_browser_act_wait_for">等待頁面就緒</string>
     <string name="trace_browser_act_wait_for_selector">等待網頁元素</string>
+    <string name="trace_browser_act_handle_dialog">處理網頁彈窗</string>
+    <string name="trace_browser_act_set_viewport_mode">切換瀏覽視口</string>
 
     <string name="trace_browser_res_navigate">已開啟</string>
+    <string name="trace_browser_res_snapshot">已掃描頁面</string>
     <string name="trace_browser_res_get_readable">已提取正文</string>
     <string name="trace_browser_res_get_text">已讀取文字</string>
     <string name="trace_browser_res_find_elements">已找到元素</string>
     <string name="trace_browser_res_click">已點擊網頁</string>
+    <string name="trace_browser_res_fill">已填寫表單</string>
     <string name="trace_browser_res_type">已輸入內容</string>
+    <string name="trace_browser_res_select_option">已選擇選項</string>
+    <string name="trace_browser_res_set_checked">已切換狀態</string>
+    <string name="trace_browser_res_press_key">已傳送按鍵</string>
     <string name="trace_browser_res_scroll">已捲動網頁</string>
+    <string name="trace_browser_res_swipe">已滑動網頁</string>
     <string name="trace_browser_res_screenshot">已截圖</string>
     <string name="trace_browser_res_get_page_info">已讀取頁面資訊</string>
     <string name="trace_browser_res_go_back">已後退</string>
     <string name="trace_browser_res_go_forward">已前進</string>
     <string name="trace_browser_res_reload">已重新整理</string>
+    <string name="trace_browser_res_wait_for">條件已滿足</string>
     <string name="trace_browser_res_wait_for_selector">已等到目標元素</string>
+    <string name="trace_browser_res_handle_dialog">已處理彈窗</string>
+    <string name="trace_browser_res_set_viewport_mode">已切換視口</string>
 
     <string name="trace_browser_title">《%1$s》</string>
     <string name="trace_browser_approx_chars">約 %1$s</string>

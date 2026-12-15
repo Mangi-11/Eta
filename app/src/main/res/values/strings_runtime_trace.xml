@@ -122,32 +122,50 @@
 
     <!-- AgentTraceFormatter: browser, directions, keys, terminal -->
     <string name="trace_browser_act_navigate">Open webpage</string>
+    <string name="trace_browser_act_snapshot">Scan page elements</string>
     <string name="trace_browser_act_get_readable">Extract article</string>
     <string name="trace_browser_act_get_text">Read text</string>
     <string name="trace_browser_act_find_elements">Find elements</string>
     <string name="trace_browser_act_click">Click webpage</string>
+    <string name="trace_browser_act_fill">Fill form</string>
     <string name="trace_browser_act_type">Enter content</string>
+    <string name="trace_browser_act_select_option">Select option</string>
+    <string name="trace_browser_act_set_checked">Toggle checkbox</string>
+    <string name="trace_browser_act_press_key">Press key</string>
     <string name="trace_browser_act_scroll">Scroll webpage</string>
+    <string name="trace_browser_act_swipe">Swipe webpage</string>
     <string name="trace_browser_act_screenshot">Take webpage screenshot</string>
     <string name="trace_browser_act_get_page_info">Inspect webpage info</string>
     <string name="trace_browser_act_go_back">Go back</string>
     <string name="trace_browser_act_go_forward">Go forward</string>
     <string name="trace_browser_act_reload">Reload webpage</string>
+    <string name="trace_browser_act_wait_for">Wait for page state</string>
     <string name="trace_browser_act_wait_for_selector">Wait for webpage element</string>
+    <string name="trace_browser_act_handle_dialog">Handle webpage dialog</string>
+    <string name="trace_browser_act_set_viewport_mode">Switch viewport mode</string>
 
     <string name="trace_browser_res_navigate">Opened</string>
+    <string name="trace_browser_res_snapshot">Page scanned</string>
     <string name="trace_browser_res_get_readable">Article extracted</string>
     <string name="trace_browser_res_get_text">Text read</string>
     <string name="trace_browser_res_find_elements">Elements found</string>
     <string name="trace_browser_res_click">Webpage clicked</string>
+    <string name="trace_browser_res_fill">Form filled</string>
     <string name="trace_browser_res_type">Content entered</string>
+    <string name="trace_browser_res_select_option">Option selected</string>
+    <string name="trace_browser_res_set_checked">Checkbox updated</string>
+    <string name="trace_browser_res_press_key">Key pressed</string>
     <string name="trace_browser_res_scroll">Webpage scrolled</string>
+    <string name="trace_browser_res_swipe">Webpage swiped</string>
     <string name="trace_browser_res_screenshot">Screenshot captured</string>
     <string name="trace_browser_res_get_page_info">Page info read</string>
     <string name="trace_browser_res_go_back">Went back</string>
     <string name="trace_browser_res_go_forward">Went forward</string>
     <string name="trace_browser_res_reload">Reloaded</string>
+    <string name="trace_browser_res_wait_for">Condition met</string>
     <string name="trace_browser_res_wait_for_selector">Target element appeared</string>
+    <string name="trace_browser_res_handle_dialog">Dialog handled</string>
+    <string name="trace_browser_res_set_viewport_mode">Viewport switched</string>
 
     <string name="trace_browser_title">\"%1$s\"</string>
     <string name="trace_browser_approx_chars">~%1$s</string>

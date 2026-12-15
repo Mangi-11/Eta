@@ -3,7 +3,17 @@ package io.github.mangi.eta.ui.screens.browser
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.agent.browser.BrowserViewportMode
+import io.github.mangi.eta.ui.components.browser.BrowserPendingDialogBanner
+import io.github.mangi.eta.ui.components.browser.BrowserStageActionPill
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -134,6 +144,14 @@ internal fun AgentBrowserScreen(
                     launchBrowserAction { session.reloadFromUser() }
                 }
             },
+            onToggleViewportMode = {
+                val next = if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
+                    BrowserViewportMode.MOBILE
+                } else {
+                    BrowserViewportMode.DESKTOP
+                }
+                launchBrowserAction { session.setViewportModeFromUser(context.applicationContext, next) }
+            },
             onOpenExternal = {
                 if (snapshot.url.startsWith("http://") || snapshot.url.startsWith("https://")) {
                     try {
@@ -150,7 +168,31 @@ internal fun AgentBrowserScreen(
             },
             onClearData = { showClearDataDialog = true },
         )
-        BrowserWebViewHost(session = session, modifier = Modifier.weight(1f))
+        snapshot.pendingDialog?.let { dialog ->
+            BrowserPendingDialogBanner(
+                dialog = dialog,
+                onConfirm = { launchBrowserAction { session.resolvePendingDialogFromUser(accept = true) } },
+                onCancel = { launchBrowserAction { session.resolvePendingDialogFromUser(accept = false) } },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BrowserWebViewHost(session = session, modifier = Modifier.fillMaxSize())
+            if (snapshot.lastAgentRunId != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BrowserStageActionPill(
+                        label = stringResource(R.string.browser_stage_resume_ai),
+                        highlighted = true,
+                        onClick = onBack,
+                    )
+                }
+            }
+        }
     }
 
     GlassDialog(

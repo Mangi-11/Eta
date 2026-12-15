@@ -110,10 +110,10 @@ internal object SubagentToolGuard {
         if (normalized == "browser_use") {
             val action = runCatching { JSONObject(argumentsJson).optString("action").trim().lowercase() }
                 .getOrDefault("")
-            if (action == "type") {
+            if (action in setOf("type", "fill", "select_option", "set_checked", "press_key", "handle_dialog")) {
                 return readonlyReject(
-                    "browser_use(type)",
-                    "只读取证模式下禁止在网页中输入或提交表单，仅允许导航、提取正文、查找元素与滚动查阅",
+                    "browser_use($action)",
+                    "只读取证模式下禁止在网页中输入或提交表单，仅允许导航、快照、提取正文、查找元素与滚动查阅",
                 )
             }
         }

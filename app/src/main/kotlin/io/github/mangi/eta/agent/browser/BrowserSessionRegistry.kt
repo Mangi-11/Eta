@@ -92,7 +92,14 @@ internal object BrowserSessionRegistry {
     private fun entry(sessionKey: String): Entry {
         require(sessionKey.isNotBlank())
         return entries.getOrPut(sessionKey) {
-            Entry(AgentBrowserSession(onIdle = ::collectRemovedPages, isDataClearing = clearingData::get))
+            val isolatedProfile = if (sessionKey.startsWith("subagent:")) "eta_subagent" else null
+            Entry(
+                AgentBrowserSession(
+                    onIdle = ::collectRemovedPages,
+                    isDataClearing = clearingData::get,
+                    isolatedProfileName = isolatedProfile,
+                ),
+            )
         }
     }
 
