@@ -12,6 +12,7 @@ import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -833,5 +834,133 @@ class AgentRunMessageProjectorTest {
         )
         assertEquals(completed, (finishedValid.last() as ToolActivityMessageUi).command)
         assertSame(finishedValid, projector.applyEvent(runId, progressEvent, finishedValid))
+    }
+
+    @Test
+    fun projectEventTracksLiveUsageAcrossToolStepsAndClearsStaleBubbleUsage() {
+        val projector = AgentRunMessageProjector { 1_000L }
+        val runId = "run-live"
+        var messages: List<io.github.mangi.eta.ui.model.AgentChatMessageUi> = listOf(UserMessageUi("u1", "查一下"))
+        var live: io.github.mangi.eta.ui.model.LiveTurnUsageUi? = null
+
+        // 第 1 步纯调工具无正文：UsageReceived 直接进入 liveTurnUsage。
+        val step1Usage = AgentTokenUsage(contextTokens = 2_000, inputTokens = 1_800, outputTokens = 200, stepCount = 1, llmMs = 1_200L)
+        val p1 = projector.projectEvent(runId, AgentEvent.UsageReceived(1, step1Usage), messages, live)
+        assertSame(messages, p1.messages)
+        assertEquals(2_000, p1.liveTurnUsage?.usage?.contextTokens)
+        assertEquals(1, p1.liveTurnUsage?.usage?.stepCount)
+        messages = p1.messages
+        live = p1.liveTurnUsage
+
+        // 第 2 步有正文气泡：挂到第 2 步气泡上并清空 liveTurnUsage。
+        messages = projector.appendTextDelta(runId, 2, 0, "正在核对…", messages)
+        messages = projector.finalizeTextBlock(runId, 2, 0, null, messages)
+        val step2Usage = AgentTokenUsage(contextTokens = 4_000, inputTokens = 5_000, outputTokens = 500, stepCount = 2, llmMs = 2_400L)
+        val p2 = projector.projectEvent(runId, AgentEvent.UsageReceived(2, step2Usage), messages, live)
+        assertNull(p2.liveTurnUsage)
+        assertEquals(5_000, p2.messages.filterIsInstance<AgentMessageUi>().single().usage?.inputTokens)
+        messages = p2.messages
+        live = p2.liveTurnUsage
+
+        // 第 3 步再次纯调工具：清除第 2 步气泡上的过期 usage，最新累计进入 liveTurnUsage，避免重复计费。
+        val step3Usage = AgentTokenUsage(contextTokens = 6_000, inputTokens = 10_000, outputTokens = 900, stepCount = 3, llmMs = 3_600L, toolMs = 800L)
+        val p3 = projector.projectEvent(runId, AgentEvent.UsageReceived(3, step3Usage), messages, live)
+        assertNull(p3.messages.filterIsInstance<AgentMessageUi>().single().usage)
+        assertEquals(10_000, p3.liveTurnUsage?.usage?.inputTokens)
+        assertEquals(800L, p3.liveTurnUsage?.usage?.toolMs)
+        messages = p3.messages
+        live = p3.liveTurnUsage
+
+        // 最终因停止结束：pendingUsage 落盘到终态提示，且全段仅一份 usage。
+        val stopped = AgentRunMessageProjector.applyResult(
+            runId = runId,
+            messages = messages,
+            content = "",
+            notice = SystemNoticeCode.Stopped,
+            pendingUsage = live?.usage,
+        )
+        val terminalNotice = stopped.filterIsInstance<SystemNoticeMessageUi>().single()
+        assertEquals(SystemNoticeCode.Stopped, terminalNotice.code)
+        assertEquals(10_000, terminalNotice.usage?.inputTokens)
+        assertEquals(3, terminalNotice.usage?.stepCount)
+        assertTrue(stopped.filterIsInstance<AgentMessageUi>().all { it.usage == null })
+    }
+
+    @Test
+    fun projectEventDoesNotDoubleCountUsageAcrossModelRetry() {
+        val projector = AgentRunMessageProjector { 1_000L }
+        val runId = "run-retry"
+        var messages: List<io.github.mangi.eta.ui.model.AgentChatMessageUi> = listOf(UserMessageUi("u1", "开始"))
+        var live: io.github.mangi.eta.ui.model.LiveTurnUsageUi? = null
+
+        messages = projector.appendTextDelta(runId, 1, 0, "第一步说明", messages)
+        messages = projector.finalizeTextBlock(runId, 1, 0, null, messages)
+        val p1 = projector.projectEvent(
+            runId,
+            AgentEvent.UsageReceived(1, AgentTokenUsage(contextTokens = 10_000, inputTokens = 10_000, outputTokens = 100, stepCount = 1)),
+            messages,
+            live,
+        )
+        messages = p1.messages
+        live = p1.liveTurnUsage
+
+        val pRetry = projector.projectEvent(
+            runId,
+            AgentEvent.ModelRetryScheduled(2, 1, 3, 2_000, "MODEL_TIMEOUT"),
+            messages,
+            live,
+        )
+        messages = pRetry.messages
+        live = pRetry.liveTurnUsage
+
+        messages = projector.appendTextDelta(runId, 3, 0, "重试后的最终答案", messages)
+        messages = projector.finalizeTextBlock(runId, 3, 0, null, messages)
+        val p3 = projector.projectEvent(
+            runId,
+            AgentEvent.UsageReceived(3, AgentTokenUsage(contextTokens = 15_000, inputTokens = 25_000, outputTokens = 300, stepCount = 2)),
+            messages,
+            live,
+        )
+        val withUsage = p3.messages.filterIsInstance<AgentMessageUi>().filter { it.usage != null }
+        assertEquals(1, withUsage.size)
+        assertEquals("重试后的最终答案", withUsage.single().content)
+        assertEquals(25_000, withUsage.single().usage?.inputTokens)
+    }
+
+    @Test
+    fun settleBeforeSupplementSettlesOrCarriesLiveUsageCleanly() {
+        val projector = AgentRunMessageProjector { 1_000L }
+        val runId = "run-steer"
+
+        // 纯工具段被 Steering 插话时结转到后续，兼容旧 Runtime 重置计数器。
+        val toolOnlyMessages: List<io.github.mangi.eta.ui.model.AgentChatMessageUi> = listOf(UserMessageUi("u1", "第一句"))
+        val carried = projector.settleBeforeSupplement(
+            runId = runId,
+            messages = toolOnlyMessages,
+            liveTurnUsage = io.github.mangi.eta.ui.model.LiveTurnUsageUi(
+                usage = io.github.mangi.eta.ui.model.TokenUsageUi(inputTokens = 10_000, outputTokens = 500, stepCount = 3, llmMs = 3_000L),
+            ),
+        )
+        assertTrue(carried.liveTurnUsage?.carriedAcrossSupplement == true)
+        val afterSupplement = carried.messages + UserMessageUi("user-$runId-supplement-0", "改下方向")
+        val legacyResetNext = projector.projectEvent(
+            runId = runId,
+            event = AgentEvent.UsageReceived(4, AgentTokenUsage(contextTokens = 12_000, inputTokens = 12_000, outputTokens = 200, stepCount = 1, llmMs = 1_000L)),
+            messages = afterSupplement,
+            liveTurnUsage = carried.liveTurnUsage,
+        )
+        assertEquals(22_000, legacyResetNext.liveTurnUsage?.usage?.inputTokens)
+        assertEquals(4, legacyResetNext.liveTurnUsage?.usage?.stepCount)
+        assertEquals(4_000L, legacyResetNext.liveTurnUsage?.usage?.llmMs)
+
+        // 若新版 Runtime 未重置（步数继续递增），则直接采用新累计不重复叠加。
+        val continuousNext = projector.projectEvent(
+            runId = runId,
+            event = AgentEvent.UsageReceived(4, AgentTokenUsage(contextTokens = 12_000, inputTokens = 22_000, outputTokens = 700, stepCount = 4, llmMs = 4_000L)),
+            messages = afterSupplement,
+            liveTurnUsage = carried.liveTurnUsage,
+        )
+        assertEquals(22_000, continuousNext.liveTurnUsage?.usage?.inputTokens)
+        assertEquals(4, continuousNext.liveTurnUsage?.usage?.stepCount)
     }
 }

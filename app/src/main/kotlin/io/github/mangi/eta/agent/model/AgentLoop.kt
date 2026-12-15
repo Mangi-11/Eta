@@ -78,6 +78,7 @@ internal class AgentLoop(
     private var pendingToolImageMessage: AgentMessage.User? = null
     private var pendingToolResultImages = emptyMap<String, List<AgentModelClient.ModelImage>>()
     private val turnMetrics = TurnMetricsAccumulator()
+    private var hasAssistantTextInSegment = false
     private val fetchedWebSources = mutableListOf<CitationSource>()
     private val searchedWebSources = mutableListOf<CitationSource>()
     private val retainedTurnSources = mutableListOf<CitationSource>()
@@ -191,6 +192,22 @@ internal class AgentLoop(
                     provider = provider,
                     controller = runController,
                     onEvent = { event ->
+                        if (event is AgentEvent.ModelRetryScheduled) {
+                            val failedUsage = roundUsage
+                            if (failedUsage != null && !failedUsage.isEmpty) {
+                                val failedLlmMs = (monotonicNowMs() - stepStartedAtMs).coerceAtLeast(0L)
+                                val accumulated = turnMetrics.recordFailedAttempt(
+                                    stepLlmMs = failedLlmMs,
+                                    stepUsage = failedUsage,
+                                    stepPromptTokens = roundInputTokens,
+                                )
+                                if (!accumulated.isEmpty) {
+                                    onEvent(AgentEvent.UsageReceived(round = event.round, usage = accumulated))
+                                }
+                                roundUsage = null
+                                roundInputTokens = null
+                            }
+                        }
                         if (event is AgentEvent.RoundStarted) {
                             roundInputTokens = null
                             roundUsage = null
@@ -309,6 +326,9 @@ internal class AgentLoop(
                 lastBalancedMessageEnd = messages.size
             }
             appendMessage(assistantMessage.copy(messageId = "assistant-$operationId-$round"))
+            if (assistantMessage.textContent.isNotBlank() || lastTextBlockChars > 0) {
+                hasAssistantTextInSegment = true
+            }
             onEvent(
                 AgentEvent.AssistantReceived(
                     round = round,
@@ -524,7 +544,11 @@ internal class AgentLoop(
         val supplement = runController.pollSteeringMessage() ?: return false
         appendMessageBeforePendingObservation(steeringMessage(supplement))
         context.userAppended()
-        turnMetrics.reset()
+        // 仅当上一段已经产出可见正文气泡时重置分段计时；纯工具段被插话纠偏时继续累加，避免丢账。
+        if (hasAssistantTextInSegment) {
+            turnMetrics.reset()
+            hasAssistantTextInSegment = false
+        }
         fetchedWebSources.clear()
         searchedWebSources.clear()
         return true
@@ -534,7 +558,10 @@ internal class AgentLoop(
         val supplement = runController.pollSteeringOrSeal() ?: return false
         appendMessageBeforePendingObservation(steeringMessage(supplement))
         context.userAppended()
-        turnMetrics.reset()
+        if (hasAssistantTextInSegment) {
+            turnMetrics.reset()
+            hasAssistantTextInSegment = false
+        }
         fetchedWebSources.clear()
         searchedWebSources.clear()
         return true
@@ -689,6 +716,10 @@ internal class AgentLoop(
                             if (!runController.isCancelled) {
                                 turnMetrics.recordToolMs(elapsedMs)
                                 emitToolFinished(round, toolCall, result)
+                                val updatedUsage = turnMetrics.snapshot()
+                                if (!updatedUsage.isEmpty) {
+                                    onEvent(AgentEvent.UsageReceived(round = round, usage = updatedUsage))
+                                }
                             }
                         }
                         ToolOutcome(toolCall, result)
@@ -740,6 +771,10 @@ internal class AgentLoop(
         turnMetrics.recordToolMs((monotonicNowMs() - toolStartMs).coerceAtLeast(0L))
 
         emitToolFinished(round, roundCall, result)
+        val updatedUsage = turnMetrics.snapshot()
+        if (!updatedUsage.isEmpty) {
+            onEvent(AgentEvent.UsageReceived(round = round, usage = updatedUsage))
+        }
         return ToolOutcome(roundCall, result)
     }
 
@@ -946,23 +981,39 @@ internal class AgentLoop(
             stepUsage?.reasoningTokens?.let { reasoningTokens = (reasoningTokens ?: 0) + it }
             stepUsage?.cachedTokens?.let { cachedTokens = (cachedTokens ?: 0) + it }
             stepUsage?.cacheWriteTokens?.let { cacheWriteTokens = (cacheWriteTokens ?: 0) + it }
-            return AgentTokenUsage(
-                contextTokens = contextTokens,
-                inputTokens = inputTokens,
-                outputTokens = outputTokens,
-                reasoningTokens = reasoningTokens,
-                cachedTokens = cachedTokens,
-                cacheWriteTokens = cacheWriteTokens,
-                requestKind = AgentTokenUsage.REQUEST_KIND_CHAT,
-                stepCount = stepCount.takeIf { it > 0 },
-                llmMs = llmMs.takeIf { stepCount > 0 },
-                toolMs = toolMs.takeIf { it > 0L },
-                ttftMs = ttftMs.takeIf { ttftSteps > 0 },
-                ttftSteps = ttftSteps.takeIf { it > 0 },
-                decodeMs = decodeMs.takeIf { decodeTokens > 0 && it > 0L },
-                decodeTokens = decodeTokens.takeIf { decodeMs > 0L && it > 0 },
-            )
+            return snapshot()
         }
+
+        fun recordFailedAttempt(
+            stepLlmMs: Long,
+            stepUsage: AgentTokenUsage?,
+            stepPromptTokens: Int? = null,
+        ): AgentTokenUsage {
+            llmMs += stepLlmMs.coerceAtLeast(0L)
+            (stepPromptTokens ?: stepUsage?.inputTokens)?.let { inputTokens = (inputTokens ?: 0) + it }
+            stepUsage?.outputTokens?.let { outputTokens = (outputTokens ?: 0) + it }
+            stepUsage?.reasoningTokens?.let { reasoningTokens = (reasoningTokens ?: 0) + it }
+            stepUsage?.cachedTokens?.let { cachedTokens = (cachedTokens ?: 0) + it }
+            stepUsage?.cacheWriteTokens?.let { cacheWriteTokens = (cacheWriteTokens ?: 0) + it }
+            return snapshot()
+        }
+
+        fun snapshot(): AgentTokenUsage = AgentTokenUsage(
+            contextTokens = contextTokens,
+            inputTokens = inputTokens,
+            outputTokens = outputTokens,
+            reasoningTokens = reasoningTokens,
+            cachedTokens = cachedTokens,
+            cacheWriteTokens = cacheWriteTokens,
+            requestKind = AgentTokenUsage.REQUEST_KIND_CHAT,
+            stepCount = stepCount.takeIf { it > 0 },
+            llmMs = llmMs.takeIf { stepCount > 0 || it > 0L },
+            toolMs = toolMs.takeIf { it > 0L },
+            ttftMs = ttftMs.takeIf { ttftSteps > 0 },
+            ttftSteps = ttftSteps.takeIf { it > 0 },
+            decodeMs = decodeMs.takeIf { decodeTokens > 0 && it > 0L },
+            decodeTokens = decodeTokens.takeIf { decodeMs > 0L && it > 0 },
+        )
 
         fun recordToolMs(elapsedMs: Long) {
             toolMs += elapsedMs.coerceAtLeast(0L)

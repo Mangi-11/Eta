@@ -60,6 +60,25 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         saved = saved + (id to Content(state, title, updatedAt, isPinned, projectId))
     }
 
+    /**
+     * 前插已持久化的不可变历史页时同步前移保存基线起点，不触碰尾部尚未落盘的流式差异。
+     * 仅在旧起点与前插区间严格连续时推进；若存在 sort_index 空洞则留给下次保存整段对齐。
+     */
+    suspend fun prependEarlierMessages(
+        id: String,
+        earlierMessages: List<AgentChatMessageUi>,
+        expectedPreviousStartIndex: Int,
+        newStartIndex: Int,
+    ) = mutex.withLock {
+        val current = saved[id] ?: return@withLock
+        if (!current.isConversationLoaded || current.messageStartIndex != expectedPreviousStartIndex) return@withLock
+        if (newStartIndex + earlierMessages.size != expectedPreviousStartIndex) return@withLock
+        saved = saved + (id to current.copy(
+            messages = earlierMessages + current.messages,
+            messageStartIndex = newStartIndex,
+        ))
+    }
+
     suspend fun forgetConversation(id: String) = mutex.withLock {
         saved = saved - id
     }

@@ -75,11 +75,11 @@ class CacheUsageDiagnosticsTest {
         val report = CacheUsageDiagnostics.analyze(messages)
         val attr = report.attribution
         assertTrue(attr.identityValid)
-        assertEquals(53_000, attr.totalInputTokens)
-        assertEquals(14_000, attr.cachedTokens)
-        assertEquals(13_000, attr.newContentTokens)
-        assertEquals(11_000, attr.compactionRepayTokens)
-        assertEquals(15_000, attr.ttlOrPrefixMissTokens)
+        assertEquals(53_000L, attr.totalInputTokens)
+        assertEquals(14_000L, attr.cachedTokens)
+        assertEquals(13_000L, attr.newContentTokens)
+        assertEquals(11_000L, attr.compactionRepayTokens)
+        assertEquals(15_000L, attr.ttlOrPrefixMissTokens)
         assertEquals(
             attr.totalInputTokens,
             attr.cachedTokens + attr.newContentTokens + attr.compactionRepayTokens + attr.ttlOrPrefixMissTokens,
@@ -90,6 +90,50 @@ class CacheUsageDiagnosticsTest {
         assertEquals(2, payback.turnsAfter)
         assertNotNull(payback.paybackTurns)
         assertTrue(payback.paidBack)
+    }
+
+    @Test
+    fun incrementalAnalyzerFromPrefixCursorMatchesFullPassAtEverySplit() {
+        val messages = listOf(
+            AgentMessageUi(
+                id = "a1",
+                content = "r1",
+                usage = TokenUsageUi(contextTokens = 10_200, inputTokens = 10_000, cachedTokens = 0, outputTokens = 200, stepCount = 1),
+            ),
+            AgentMessageUi(
+                id = "a2",
+                content = "r2",
+                usage = TokenUsageUi(contextTokens = 12_300, inputTokens = 12_000, cachedTokens = 10_000, outputTokens = 300, stepCount = 1),
+            ),
+            SystemNoticeMessageUi(
+                id = "c1",
+                code = SystemNoticeCode.ContextCompaction,
+                archiveId = "fold-1",
+                tokensBefore = 80_000,
+                usage = TokenUsageUi(inputTokens = 80_500, cachedTokens = 79_000, outputTokens = 1_000),
+            ),
+            SystemNoticeMessageUi(
+                id = "stop-1",
+                code = SystemNoticeCode.Stopped,
+                usage = TokenUsageUi(contextTokens = 15_200, inputTokens = 15_000, cachedTokens = 4_000, outputTokens = 200, stepCount = 1),
+            ),
+            AgentMessageUi(
+                id = "a4",
+                content = "r4",
+                usage = TokenUsageUi(contextTokens = 16_200, inputTokens = 16_000, cachedTokens = 0, outputTokens = 200, stepCount = 1),
+            ),
+        )
+
+        val fullReport = CacheUsageDiagnostics.analyze(messages)
+        for (split in 0..messages.size) {
+            val prefix = SessionStatsFold().acceptMessages(messages.subList(0, split)).toPrefixState()
+            val combined = SessionStatsFold(prefix).acceptMessages(messages.subList(split, messages.size)).toSummary()
+            assertEquals("split=$split ttlOrPrefixMissTokens", fullReport.attribution.ttlOrPrefixMissTokens, combined.ttlOrPrefixMissTokens)
+            assertEquals("split=$split compactionRepayTokens", fullReport.attribution.compactionRepayTokens, combined.compactionRepayTokens)
+            assertEquals("split=$split paybackTurns", fullReport.lastCompactionPayback?.paybackTurns, combined.lastCompactionPaybackTurns)
+            assertEquals("split=$split turnsAfter", fullReport.lastCompactionPayback?.turnsAfter ?: 0, combined.lastCompactionTurnsAfter)
+            assertEquals("split=$split paidBack", fullReport.lastCompactionPayback?.paidBack ?: false, combined.lastCompactionPaidBack)
+        }
     }
 
     @Test

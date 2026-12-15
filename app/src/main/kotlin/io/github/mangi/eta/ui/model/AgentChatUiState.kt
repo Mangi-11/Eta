@@ -38,6 +38,10 @@ internal data class AgentChatUiState(
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
     val messageStartIndex: Int = 0,
     val hasEarlierMessages: Boolean = false,
+    /** 当前窗口之前（sort_index < messageStartIndex）已持久化消息的全量统计前缀。 */
+    val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    /** 活跃 run 当前段尚未落盘到消息气泡的在途累计统计。 */
+    val liveTurnUsage: LiveTurnUsageUi? = null,
     val conversationCharacterId: String? = null,
     val conversationCharacterName: String? = null,
     val conversationCharacterAvatarPath: String? = null,

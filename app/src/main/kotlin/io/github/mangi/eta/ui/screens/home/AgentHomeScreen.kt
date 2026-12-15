@@ -113,6 +113,8 @@ internal fun AgentHomeScreen(
                     onBrowserCompanionVisibilityChanged = onBrowserCompanionVisibilityChanged,
                     hasEarlierMessages = state.hasEarlierMessages,
                     messageStartIndex = state.messageStartIndex,
+                    earlierStatsPrefix = state.earlierStatsPrefix,
+                    liveTurnUsage = state.liveTurnUsage,
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
                     onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },

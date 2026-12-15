@@ -75,6 +75,33 @@ internal data class ConversationIdentity(
 
 internal data class ConversationMessageContent(val id: String, val content: String)
 
+/**
+ * 窗口外全会话统计前缀查询的轻量行投影。
+ * 仅投影统计数值列、系统通知码及老数据尚未回填数值列的 subagent 快照，不加载普通消息正文。
+ */
+internal data class ConversationStatsRow(
+    val id: String,
+    @ColumnInfo(name = "sort_index") val sortIndex: Int,
+    val type: String,
+    val content: String,
+    @ColumnInfo(name = "tool_name") val toolName: String?,
+    @ColumnInfo(name = "result_summary") val resultSummary: String?,
+    @ColumnInfo(name = "context_tokens") val contextTokens: Int?,
+    @ColumnInfo(name = "input_tokens") val inputTokens: Int?,
+    @ColumnInfo(name = "output_tokens") val outputTokens: Int?,
+    @ColumnInfo(name = "reasoning_tokens") val reasoningTokens: Int?,
+    @ColumnInfo(name = "cached_tokens") val cachedTokens: Int?,
+    @ColumnInfo(name = "cache_write_tokens") val cacheWriteTokens: Int?,
+    @ColumnInfo(name = "compaction_archive_id") val compactionArchiveId: String?,
+    @ColumnInfo(name = "step_count") val stepCount: Int?,
+    @ColumnInfo(name = "llm_ms") val llmMs: Long?,
+    @ColumnInfo(name = "tool_ms") val toolMs: Long?,
+    @ColumnInfo(name = "ttft_ms") val ttftMs: Long?,
+    @ColumnInfo(name = "ttft_steps") val ttftSteps: Int?,
+    @ColumnInfo(name = "decode_ms") val decodeMs: Long?,
+    @ColumnInfo(name = "decode_tokens") val decodeTokens: Int?,
+)
+
 @Serializable
 @Entity(
     tableName = "conversation_context_checkpoints",

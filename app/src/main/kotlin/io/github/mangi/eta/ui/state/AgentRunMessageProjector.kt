@@ -9,6 +9,7 @@ import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.LiveTurnUsageUi
 import io.github.mangi.eta.ui.model.MessageSourceUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -22,6 +23,64 @@ internal class AgentRunMessageProjector(
     private val nowElapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private val thinkingStartedAt = mutableMapOf<String, Long>()
+
+    data class EventProjection(
+        val messages: List<AgentChatMessageUi>,
+        val liveTurnUsage: LiveTurnUsageUi?,
+    )
+
+    /**
+     * 完整事件投影：同步推进消息列表与当前段的在途累计统计。
+     * 当本步尚未产出正文气泡（如纯思考/纯工具调用）或工具刚执行完时，统计写入 liveTurnUsage
+     * 并清除同段旧正文上的过期 usage，避免既不更新又或重复累加。
+     */
+    fun projectEvent(
+        runId: String,
+        event: AgentEvent,
+        messages: List<AgentChatMessageUi>,
+        liveTurnUsage: LiveTurnUsageUi?,
+        replayEpochMs: Long? = null,
+    ): EventProjection = when (event) {
+        is AgentEvent.UsageReceived -> projectUsage(runId, event.round, event.usage.toUi(), messages, liveTurnUsage)
+        is AgentEvent.ContextCompaction -> {
+            val updated = applyEvent(runId, event, messages, replayEpochMs)
+            val nextLive = liveTurnUsage?.copy(contextClearedByCompaction = true)
+            EventProjection(updated, nextLive)
+        }
+        else -> EventProjection(applyEvent(runId, event, messages, replayEpochMs), liveTurnUsage)
+    }
+
+    /**
+     * 运行中插入用户补充消息（Steering）前，把上一段尚未挂载的在途统计结算到上一段最后一条正文；
+     * 若上一段全为工具调用无正文气泡，则标记跨段结转，交由后续累计或终态一起落盘。
+     */
+    fun settleBeforeSupplement(
+        runId: String,
+        messages: List<AgentChatMessageUi>,
+        liveTurnUsage: LiveTurnUsageUi?,
+    ): EventProjection {
+        val pending = liveTurnUsage ?: return EventProjection(messages, null)
+        val turnStartIndex = messages.indexOfLast { it is UserMessageUi }
+        val targetIndex = messages.indices.lastOrNull { index ->
+            index > turnStartIndex &&
+                messages[index] is AgentMessageUi &&
+                isAssistantMessageForRun(messages[index].id, runId)
+        } ?: -1
+        if (targetIndex < 0) {
+            return EventProjection(messages, pending.copy(carriedAcrossSupplement = true))
+        }
+        val updated = messages.mapIndexed { index, message ->
+            when {
+                index == targetIndex && message is AgentMessageUi -> message.copy(usage = pending.usage)
+                index > turnStartIndex &&
+                    message is AgentMessageUi &&
+                    isAssistantMessageForRun(message.id, runId) &&
+                    message.usage != null -> message.copy(usage = null)
+                else -> message
+            }
+        }
+        return EventProjection(updated, null)
+    }
 
     /**
      * App 与系统助手浮层共用的事件到消息投影。无可见变化的事件原样返回同一列表，
@@ -108,23 +167,97 @@ internal class AgentRunMessageProjector(
         messages: List<AgentChatMessageUi>,
     ): List<AgentChatMessageUi> {
         if (usage.isEmpty) return messages
+        val turnStartIndex = messages.indexOfLast { it is UserMessageUi }
         val targetIndex = messages.indexOfLast { message ->
             message is AgentMessageUi && isAssistantMessageForRound(message.id, runId, round)
         }
-        if (targetIndex < 0) return messages
-        val turnStartIndex = messages.indexOfLast { message ->
-            message is UserMessageUi ||
-                (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry && message.id.startsWith("assistant-$runId-retry-"))
-        }
+        if (targetIndex <= turnStartIndex) return messages
         return messages.mapIndexed { index, message ->
             when {
                 index == targetIndex && message is AgentMessageUi -> message.copy(usage = usage)
-                index > turnStartIndex && index < targetIndex &&
+                index > turnStartIndex && index != targetIndex &&
                     message is AgentMessageUi &&
                     isAssistantMessageForRun(message.id, runId) &&
                     message.usage != null -> message.copy(usage = null)
                 else -> message
             }
+        }
+    }
+
+    private fun projectUsage(
+        runId: String,
+        round: Int,
+        incoming: TokenUsageUi,
+        messages: List<AgentChatMessageUi>,
+        liveTurnUsage: LiveTurnUsageUi?,
+    ): EventProjection {
+        if (incoming.isEmpty) return EventProjection(messages, liveTurnUsage)
+        val effective = resolveEffectiveTurnUsage(liveTurnUsage, incoming)
+        val turnStartIndex = messages.indexOfLast { it is UserMessageUi }
+        val targetIndex = messages.indexOfLast { message ->
+            message is AgentMessageUi && isAssistantMessageForRound(message.id, runId, round)
+        }
+        if (targetIndex > turnStartIndex) {
+            val updated = messages.mapIndexed { index, message ->
+                when {
+                    index == targetIndex && message is AgentMessageUi -> message.copy(usage = effective)
+                    index > turnStartIndex && index != targetIndex &&
+                        message is AgentMessageUi &&
+                        isAssistantMessageForRun(message.id, runId) &&
+                        message.usage != null -> message.copy(usage = null)
+                    else -> message
+                }
+            }
+            return EventProjection(updated, liveTurnUsage = null)
+        }
+        val cleared = clearSegmentAssistantUsage(runId, messages, turnStartIndex)
+        return EventProjection(
+            messages = cleared,
+            liveTurnUsage = LiveTurnUsageUi(
+                usage = effective,
+                contextClearedByCompaction = false,
+                carriedAcrossSupplement = false,
+            ),
+        )
+    }
+
+    private fun clearSegmentAssistantUsage(
+        runId: String,
+        messages: List<AgentChatMessageUi>,
+        turnStartIndex: Int,
+    ): List<AgentChatMessageUi> {
+        val hasStaleUsage = messages.indices.any { index ->
+            index > turnStartIndex &&
+                messages[index] is AgentMessageUi &&
+                isAssistantMessageForRun(messages[index].id, runId) &&
+                (messages[index] as AgentMessageUi).usage != null
+        }
+        if (!hasStaleUsage) return messages
+        return messages.mapIndexed { index, message ->
+            if (index > turnStartIndex &&
+                message is AgentMessageUi &&
+                isAssistantMessageForRun(message.id, runId) &&
+                message.usage != null
+            ) {
+                message.copy(usage = null)
+            } else {
+                message
+            }
+        }
+    }
+
+    private fun resolveEffectiveTurnUsage(
+        previous: LiveTurnUsageUi?,
+        incoming: TokenUsageUi,
+    ): TokenUsageUi {
+        if (previous == null || !previous.carriedAcrossSupplement) return incoming
+        val prevSteps = previous.usage.stepCount ?: 1
+        val nextSteps = incoming.stepCount ?: 1
+        // 仅当旧版 Runtime 在跨 Steering 时重置了步数计数器时才手动合并，避免重复叠加。
+        return if (nextSteps <= prevSteps) {
+            combineTokenUsage(previous.usage, incoming)
+        } else {
+            incoming
         }
     }
 
@@ -782,6 +915,7 @@ internal class AgentRunMessageProjector(
         /**
          * 用终态补全最后一条回答：notice 为 null 时写入正文，否则替换为系统提示。
          * 同一轮已有多个文本块时，流式内容已完整，终态正文只在当前块为空时补写。
+         * 若本段存在尚未挂载的在途统计，同步结算到终态消息上并清理同段过期 usage，确保中断/失败不丢账。
          */
         fun applyResult(
             runId: String,
@@ -789,18 +923,52 @@ internal class AgentRunMessageProjector(
             content: String,
             notice: SystemNoticeCode?,
             detail: String? = null,
+            pendingUsage: TokenUsageUi? = null,
         ): List<AgentChatMessageUi> {
+            val turnStartIndex = messages.indexOfLast { it is UserMessageUi }
+            val existingSegmentUsage = messages.indices.lastOrNull { index ->
+                index > turnStartIndex &&
+                    messages[index] is AgentMessageUi &&
+                    isAssistantMessageForRun(messages[index].id, runId) &&
+                    (messages[index] as AgentMessageUi).usage != null
+            }?.let { (messages[it] as AgentMessageUi).usage }
+
             val targetIndex = resultTargetIndex(runId, messages)
             if (targetIndex < 0) {
                 val id = resultFallbackId(runId, messages)
-                return messages + if (notice == null) {
-                    AgentMessageUi(id = id, content = content, isStreaming = false, renderMarkdown = true)
+                val settledUsage = pendingUsage?.takeUnless { it.isEmpty } ?: existingSegmentUsage
+                val base = if (settledUsage != null && existingSegmentUsage != null) {
+                    messages.mapIndexed { index, message ->
+                        if (index > turnStartIndex &&
+                            message is AgentMessageUi &&
+                            isAssistantMessageForRun(message.id, runId) &&
+                            message.usage != null
+                        ) {
+                            message.copy(usage = null)
+                        } else {
+                            message
+                        }
+                    }
                 } else {
-                    SystemNoticeMessageUi(id, notice, detail)
+                    messages
+                }
+                return base + if (notice == null) {
+                    AgentMessageUi(
+                        id = id,
+                        content = content,
+                        isStreaming = false,
+                        renderMarkdown = true,
+                        usage = settledUsage,
+                    )
+                } else {
+                    SystemNoticeMessageUi(id = id, code = notice, detail = detail, usage = settledUsage)
                 }
             }
             val target = messages[targetIndex] as AgentMessageUi
-            val replacement = if (notice != null) SystemNoticeMessageUi(target.id, notice, detail) else {
+            val settledUsage = pendingUsage?.takeUnless { it.isEmpty } ?: target.usage ?: existingSegmentUsage
+            val replacement = if (notice != null) {
+                SystemNoticeMessageUi(id = target.id, code = notice, detail = detail, usage = settledUsage)
+            } else {
                 val round = target.id.assistantRound(runId)
                 val sameRoundBlocks = round?.let {
                     messages.count { message -> message is AgentMessageUi && message.id.assistantRound(runId) == it }
@@ -809,9 +977,89 @@ internal class AgentRunMessageProjector(
                     content = if (sameRoundBlocks <= 1) content else target.content.ifBlank { content },
                     isStreaming = false,
                     renderMarkdown = true,
+                    usage = settledUsage,
                 )
             }
-            return messages.mapIndexed { index, message -> if (index == targetIndex) replacement else message }
+            return messages.mapIndexed { index, message ->
+                when {
+                    index == targetIndex -> replacement
+                    settledUsage != null &&
+                        index > turnStartIndex &&
+                        message is AgentMessageUi &&
+                        isAssistantMessageForRun(message.id, runId) &&
+                        message.usage != null -> message.copy(usage = null)
+                    else -> message
+                }
+            }
+        }
+
+        /** 恢复中断的检查点时，把在途统计落盘到中断系统提示，避免重启后丢失已发生的消耗。 */
+        fun appendInterruptedNotice(
+            runId: String,
+            messages: List<AgentChatMessageUi>,
+            pendingUsage: TokenUsageUi?,
+        ): List<AgentChatMessageUi> {
+            val noticeId = "interrupted-$runId"
+            val settled = pendingUsage?.takeUnless { it.isEmpty }
+            val turnStartIndex = messages.indexOfLast { it is UserMessageUi }
+            val existingIndex = messages.indexOfLast { it.id == noticeId }
+            val base = if (settled != null) {
+                messages.mapIndexed { index, message ->
+                    if (index > turnStartIndex &&
+                        message is AgentMessageUi &&
+                        isAssistantMessageForRun(message.id, runId) &&
+                        message.usage != null
+                    ) {
+                        message.copy(usage = null)
+                    } else {
+                        message
+                    }
+                }
+            } else {
+                messages
+            }
+            return if (existingIndex >= 0) {
+                base.mapIndexed { index, message ->
+                    if (index == existingIndex && message is SystemNoticeMessageUi && settled != null) {
+                        message.copy(usage = settled)
+                    } else {
+                        message
+                    }
+                }
+            } else {
+                base + SystemNoticeMessageUi(
+                    id = noticeId,
+                    code = SystemNoticeCode.Interrupted,
+                    usage = settled,
+                )
+            }
+        }
+
+        private fun combineTokenUsage(first: TokenUsageUi, second: TokenUsageUi): TokenUsageUi {
+            fun sumInt(a: Int?, b: Int?): Int? = when {
+                a == null && b == null -> null
+                else -> (a ?: 0) + (b ?: 0)
+            }
+            fun sumLong(a: Long?, b: Long?): Long? = when {
+                a == null && b == null -> null
+                else -> (a ?: 0L) + (b ?: 0L)
+            }
+            return TokenUsageUi(
+                contextTokens = second.contextTokens ?: first.contextTokens,
+                inputTokens = sumInt(first.inputTokens, second.inputTokens),
+                outputTokens = sumInt(first.outputTokens, second.outputTokens),
+                reasoningTokens = sumInt(first.reasoningTokens, second.reasoningTokens),
+                cachedTokens = sumInt(first.cachedTokens, second.cachedTokens),
+                cacheWriteTokens = sumInt(first.cacheWriteTokens, second.cacheWriteTokens),
+                requestKind = second.requestKind ?: first.requestKind,
+                stepCount = sumInt(first.stepCount, second.stepCount),
+                llmMs = sumLong(first.llmMs, second.llmMs),
+                toolMs = sumLong(first.toolMs, second.toolMs),
+                ttftMs = sumLong(first.ttftMs, second.ttftMs),
+                ttftSteps = sumInt(first.ttftSteps, second.ttftSteps),
+                decodeMs = sumLong(first.decodeMs, second.decodeMs),
+                decodeTokens = sumInt(first.decodeTokens, second.decodeTokens),
+            )
         }
 
         private fun String.assistantRound(runId: String): Int? =

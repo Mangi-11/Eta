@@ -8,6 +8,10 @@ import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.data.db.ChunkedTextDao
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMetadata
@@ -28,6 +32,8 @@ import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.MessageSourceUi
+import io.github.mangi.eta.ui.model.SessionStatsFold
+import io.github.mangi.eta.ui.model.SessionStatsPrefixState
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -288,6 +294,7 @@ internal object AgentConversationStore {
         val messages: List<AgentChatMessageUi>,
         val startIndex: Int,
         val hasEarlierMessages: Boolean,
+        val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
     )
 
     suspend fun loadConversation(context: Context, conversationId: String): AgentChatHomeUiState? = withContext(Dispatchers.IO) {
@@ -299,7 +306,7 @@ internal object AgentConversationStore {
             val checkpoint = dao.contextCheckpointRow(conversationId)
             val journal = decodeCheckpoint(dao, conversationId, "journal", checkpoint?.journalJson)
             val history = if (checkpoint != null && checkpoint.historyJson == checkpoint.journalJson &&
-                !checkpoint.historyJson.startsWith(io.github.mangi.eta.data.db.ChunkedTextDao.REFERENCE_PREFIX)
+                !checkpoint.historyJson.startsWith(ChunkedTextDao.REFERENCE_PREFIX)
             ) journal else decodeCheckpoint(dao, conversationId, "history", checkpoint?.historyJson)
             val state = AgentChatHomeUiState(
                 roleplay = conversation.roleplayJson.takeIf(String::isNotBlank)?.let { json.decodeFromString<RoleplayBinding>(it) },
@@ -316,6 +323,7 @@ internal object AgentConversationStore {
                 modelId = conversation.modelId,
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
+                earlierStatsPrefix = page.earlierStatsPrefix,
             )
             RoleplayConversationReducer.decorate(state.copy(roleplayOriginalContents =
                 loadRoleplayMessageContents(dao, conversationId, RoleplayConversationReducer.requiredOriginalContentIds(state))))
@@ -351,7 +359,118 @@ internal object AgentConversationStore {
     private suspend fun loadMessagePage(dao: ConversationDao, conversationId: String, before: Int): MessagePage {
         val rows = dao.messagesBefore(conversationId, before, MESSAGE_LOAD_PAGE_SIZE)
         val startIndex = rows.firstOrNull()?.sortIndex ?: 0
-        return MessagePage(rows.mapNotNull { it.toMessageOrNull() }, startIndex, dao.hasMessagesBefore(conversationId, startIndex))
+        val hasEarlier = dao.hasMessagesBefore(conversationId, startIndex)
+        val earlierStatsPrefix = if (hasEarlier) {
+            loadEarlierStatsPrefix(dao, conversationId, startIndex)
+        } else {
+            SessionStatsPrefixState.Empty
+        }
+        return MessagePage(
+            messages = rows.mapNotNull { it.toMessageOrNull() },
+            startIndex = startIndex,
+            hasEarlierMessages = hasEarlier,
+            earlierStatsPrefix = earlierStatsPrefix,
+        )
+    }
+
+    private suspend fun loadEarlierStatsPrefix(
+        dao: ConversationDao,
+        conversationId: String,
+        before: Int,
+    ): SessionStatsPrefixState {
+        if (before <= 0) return SessionStatsPrefixState.Empty
+        val fold = SessionStatsFold()
+        var after = Int.MIN_VALUE
+        while (true) {
+            val rows = dao.statsRowsPage(conversationId, after, before, STATS_LOAD_PAGE_SIZE)
+            if (rows.isEmpty()) break
+            for (row in rows) {
+                when (row.type) {
+                    TYPE_ASSISTANT -> {
+                        val usage = TokenUsageUi(
+                            contextTokens = row.contextTokens,
+                            inputTokens = row.inputTokens,
+                            outputTokens = row.outputTokens,
+                            reasoningTokens = row.reasoningTokens,
+                            cachedTokens = row.cachedTokens,
+                            cacheWriteTokens = row.cacheWriteTokens,
+                            stepCount = row.stepCount,
+                            llmMs = row.llmMs,
+                            toolMs = row.toolMs,
+                            ttftMs = row.ttftMs,
+                            ttftSteps = row.ttftSteps,
+                            decodeMs = row.decodeMs,
+                            decodeTokens = row.decodeTokens,
+                        ).takeUnless { it.isEmpty }
+                        usage?.let { fold.acceptMainUsage(it) }
+                    }
+
+                    TYPE_SYSTEM_NOTICE -> {
+                        val code = SystemNoticeCode.fromWireValue(row.content) ?: continue
+                        val noticeUsage = TokenUsageUi(
+                            contextTokens = if (code == SystemNoticeCode.ContextCompaction) null else row.contextTokens,
+                            inputTokens = row.inputTokens,
+                            outputTokens = row.outputTokens,
+                            reasoningTokens = row.reasoningTokens,
+                            cachedTokens = row.cachedTokens,
+                            cacheWriteTokens = row.cacheWriteTokens,
+                            requestKind = if (code == SystemNoticeCode.ContextCompaction) {
+                                AgentTokenUsage.REQUEST_KIND_COMPACTION
+                            } else {
+                                null
+                            },
+                            stepCount = row.stepCount,
+                            llmMs = row.llmMs,
+                            toolMs = row.toolMs,
+                            ttftMs = row.ttftMs,
+                            ttftSteps = row.ttftSteps,
+                            decodeMs = row.decodeMs,
+                            decodeTokens = row.decodeTokens,
+                        ).takeUnless { it.isEmpty }
+                        if (code == SystemNoticeCode.ContextCompaction) {
+                            val storedBefore = if (noticeUsage != null) row.contextTokens else null
+                            fold.acceptCompaction(
+                                archiveId = row.compactionArchiveId.orEmpty(),
+                                detail = row.resultSummary,
+                                tokensBefore = storedBefore,
+                                usage = noticeUsage,
+                                running = false,
+                            )
+                        } else {
+                            noticeUsage?.let { fold.acceptMainUsage(it) }
+                        }
+                    }
+
+                    TYPE_TOOL -> {
+                        if (row.toolName == AgentSubagentToolCatalog.TOOL_NAME) {
+                            if (row.inputTokens != null || row.outputTokens != null || row.cachedTokens != null) {
+                                fold.acceptSubagent(
+                                    inputTokens = row.inputTokens ?: 0,
+                                    cachedTokens = row.cachedTokens ?: 0,
+                                    outputTokens = row.outputTokens ?: 0,
+                                )
+                            } else if (row.content.isNotBlank()) {
+                                val raw = if (row.content.startsWith(ChunkedTextDao.REFERENCE_PREFIX)) {
+                                    dao.restoreText("conversation_messages", row.id, "content", row.content)
+                                } else {
+                                    row.content
+                                }
+                                SubagentActivitySnapshot.decode(raw)?.usage?.let { subUsage ->
+                                    fold.acceptSubagent(
+                                        inputTokens = subUsage.inputTokens,
+                                        cachedTokens = subUsage.cachedTokens,
+                                        outputTokens = subUsage.outputTokens,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (rows.size < STATS_LOAD_PAGE_SIZE) break
+            after = rows.last().sortIndex
+        }
+        return fold.toPrefixState()
     }
 
     suspend fun loadAllMessages(context: Context, conversationId: String): List<AgentChatMessageUi> =
@@ -401,6 +520,7 @@ internal object AgentConversationStore {
         } }),
         history = emptyList(), journal = emptyList(), roleplay = null, roleplayMessages = RoleplayMessageState(),
         appliedRuntimeRunIds = emptyList(), isConversationLoaded = false, messageStartIndex = 0, hasEarlierMessages = false,
+        earlierStatsPrefix = SessionStatsPrefixState.Empty, liveTurnUsage = null,
         conversationCharacterId = state.roleplay?.characterId ?: state.conversationCharacterId,
         conversationCharacterName = state.roleplay?.characterName ?: state.conversationCharacterName,
         conversationCharacterAvatarPath = state.roleplay?.avatarPath ?: state.conversationCharacterAvatarPath,
@@ -544,7 +664,7 @@ internal object AgentConversationStore {
                 // 系统通知复用空闲的 argumentsSummary 列持久化压缩摘要与覆盖轮数，无需数据库迁移。
                 argumentsSummary = encodeCompactionPayload(summaryText, coveredUserTurns),
                 resultSummary = detail,
-                contextTokens = contextTokens ?: tokensBefore,
+                contextTokens = contextTokens ?: tokensBefore ?: if (code == SystemNoticeCode.ContextCompaction) null else usage?.contextTokens,
                 inputTokens = usage?.inputTokens,
                 outputTokens = usage?.outputTokens,
                 reasoningTokens = usage?.reasoningTokens,
@@ -570,18 +690,33 @@ internal object AgentConversationStore {
                 elapsedSeconds = elapsedSeconds,
             )
 
-            is ToolActivityMessageUi -> ConversationMessageEntity(
-                id = id,
-                conversationId = conversationId,
-                sortIndex = sortIndex,
-                type = TYPE_TOOL,
-                content = command.orEmpty(),
-                toolName = toolName,
-                toolStatus = status.name,
-                argumentsSummary = argumentsSummary,
-                resultSummary = resultSummary,
-                imageCount = imageCount,
-            )
+            is ToolActivityMessageUi -> {
+                val subUsage = if (toolName == AgentSubagentToolCatalog.TOOL_NAME && !command.isNullOrBlank()) {
+                    SubagentActivitySnapshot.decode(command)?.usage?.takeIf {
+                        it.inputTokens > 0 || it.outputTokens > 0 || it.cachedTokens > 0
+                    }
+                } else {
+                    null
+                }
+                ConversationMessageEntity(
+                    id = id,
+                    conversationId = conversationId,
+                    sortIndex = sortIndex,
+                    type = TYPE_TOOL,
+                    content = command.orEmpty(),
+                    inputTokens = subUsage?.inputTokens,
+                    outputTokens = subUsage?.outputTokens,
+                    reasoningTokens = subUsage?.reasoningTokens,
+                    cachedTokens = subUsage?.cachedTokens,
+                    cacheWriteTokens = subUsage?.cacheWriteTokens,
+                    llmMs = subUsage?.llmMs,
+                    toolName = toolName,
+                    toolStatus = status.name,
+                    argumentsSummary = argumentsSummary,
+                    resultSummary = resultSummary,
+                    imageCount = imageCount,
+                )
+            }
 
             is ToolSummaryMessageUi -> ConversationMessageEntity(
                 id = id,
@@ -629,13 +764,14 @@ internal object AgentConversationStore {
 
             TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
                 val noticeUsage = TokenUsageUi(
+                    contextTokens = if (code == SystemNoticeCode.ContextCompaction) null else contextTokens,
                     inputTokens = inputTokens,
                     outputTokens = outputTokens,
                     reasoningTokens = reasoningTokens,
                     cachedTokens = cachedTokens,
                     cacheWriteTokens = cacheWriteTokens,
                     requestKind = if (code == SystemNoticeCode.ContextCompaction) {
-                        io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_COMPACTION
+                        AgentTokenUsage.REQUEST_KIND_COMPACTION
                     } else null,
                     stepCount = stepCount,
                     llmMs = llmMs,
@@ -657,7 +793,11 @@ internal object AgentConversationStore {
                     id = id,
                     code = code,
                     detail = resultSummary,
-                    contextTokens = if (storedBefore != null) null else contextTokens,
+                    contextTokens = if (storedBefore != null || (code != SystemNoticeCode.ContextCompaction && noticeUsage != null)) {
+                        null
+                    } else {
+                        contextTokens
+                    },
                     usage = noticeUsage,
                     archiveId = compactionArchiveId.orEmpty(),
                     tokensBefore = storedBefore,
@@ -799,5 +939,6 @@ internal object AgentConversationStore {
     private const val TYPE_TOOL = "tool"
     private const val TYPE_TOOL_SUMMARY = "tool_summary"
     private const val MESSAGE_LOAD_PAGE_SIZE = 128
+    private const val STATS_LOAD_PAGE_SIZE = 256
     private const val LEGACY_UNNAMED_TITLE = "新对话"
 }

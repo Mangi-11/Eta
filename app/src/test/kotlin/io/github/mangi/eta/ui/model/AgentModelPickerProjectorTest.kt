@@ -275,13 +275,13 @@ class AgentModelPickerProjectorTest {
         assertEquals(3_000L, stats.ttftMs)
         assertEquals(3, stats.ttftSteps)
         assertEquals(3_000L, stats.decodeMs)
-        assertEquals(600, stats.decodeTokens)
-        assertEquals(3_000, stats.promptTokens)
-        assertEquals(600, stats.uncachedInputTokens)
-        assertEquals(2_400, stats.cachedTokens)
-        assertEquals(600, stats.outputTokens)
-        assertEquals(200, stats.reasoningTokens)
-        assertEquals(3_600, stats.totalTokens)
+        assertEquals(600L, stats.decodeTokens)
+        assertEquals(3_000L, stats.promptTokens)
+        assertEquals(600L, stats.uncachedInputTokens)
+        assertEquals(2_400L, stats.cachedTokens)
+        assertEquals(600L, stats.outputTokens)
+        assertEquals(200L, stats.reasoningTokens)
+        assertEquals(3_600L, stats.totalTokens)
         assertEquals("80", formatCacheHitPercent(stats.cachedTokens, stats.promptTokens))
         assertEquals("2.4秒", formatStatDuration(2_400L))
         assertEquals("1分5秒", formatStatDuration(65_000L))
@@ -354,23 +354,120 @@ class AgentModelPickerProjectorTest {
 
         val stats = deriveSessionStatsSummary(messages)
 
-        assertEquals(22_000, stats.promptTokens)
-        assertEquals(11_000, stats.cachedTokens)
-        assertEquals(10_000, stats.cacheWriteTokens)
-        assertEquals(1_000, stats.uncachedInputTokens)
+        assertEquals(22_000L, stats.promptTokens)
+        assertEquals(11_000L, stats.cachedTokens)
+        assertEquals(10_000L, stats.cacheWriteTokens)
+        assertEquals(1_000L, stats.uncachedInputTokens)
         assertEquals(true, stats.hasCacheWriteTokens)
         assertEquals(1, stats.compactionCount)
-        assertEquals(80_500, stats.compactionPromptTokens)
-        assertEquals(78_000, stats.compactionCachedTokens)
-        assertEquals(500, stats.compactionCacheWriteTokens)
-        assertEquals(2_000, stats.compactionUncachedTokens)
+        assertEquals(80_500L, stats.compactionPromptTokens)
+        assertEquals(78_000L, stats.compactionCachedTokens)
+        assertEquals(500L, stats.compactionCacheWriteTokens)
+        assertEquals(2_000L, stats.compactionUncachedTokens)
         assertEquals("fold-1", stats.lastCompactionArchiveId)
         assertEquals(1, stats.subagentCount)
-        assertEquals(5_000, stats.subagentPromptTokens)
-        assertEquals(4_000, stats.subagentCachedTokens)
-        assertEquals(300, stats.subagentOutputTokens)
+        assertEquals(5_000L, stats.subagentPromptTokens)
+        assertEquals(4_000L, stats.subagentCachedTokens)
+        assertEquals(300L, stats.subagentOutputTokens)
         // 总用量 = 普通轮次 (22000 + 400) + 压缩 (80500 + 1000) + 子智能体 (5000 + 300)
-        assertEquals(109_200, stats.totalTokens)
+        assertEquals(109_200L, stats.totalTokens)
+    }
+
+    @Test
+    fun sessionStatsFold_preservesLongTotalsBeyondIntMaxAndStaysInvariantAcrossPrefixSplits() {
+        val hugeTurn = AgentMessageUi(
+            id = "a-huge",
+            content = "超长会话",
+            usage = TokenUsageUi(
+                contextTokens = 200_000,
+                inputTokens = 1_500_000_000,
+                cachedTokens = 1_400_000_000,
+                outputTokens = 10_000_000,
+                stepCount = 20,
+                llmMs = 120_000L,
+                toolMs = 60_000L,
+                ttftMs = 20_000L,
+                ttftSteps = 20,
+                decodeMs = 50_000L,
+                decodeTokens = 10_000_000,
+            ),
+        )
+        val stoppedTurn = SystemNoticeMessageUi(
+            id = "stop-1",
+            code = SystemNoticeCode.Stopped,
+            usage = TokenUsageUi(
+                contextTokens = 210_000,
+                inputTokens = 1_500_000_000,
+                cachedTokens = 1_450_000_000,
+                outputTokens = 5_000_000,
+                stepCount = 15,
+                llmMs = 90_000L,
+                toolMs = 40_000L,
+            ),
+        )
+        val all = listOf(
+            UserMessageUi("u1", "q1"),
+            hugeTurn,
+            UserMessageUi("u2", "q2"),
+            stoppedTurn,
+        )
+        val full = latestContextUsage(all, selectedModel = null)
+        assertEquals(3_015_000_000L, full.sessionStats.totalTokens)
+        assertEquals(3_000_000_000L, full.sessionStats.promptTokens)
+        assertEquals(2, full.sessionStats.turns)
+        assertEquals(35, full.sessionStats.steps)
+        assertEquals(210_000, full.contextTokens)
+
+        for (split in 0..all.size) {
+            val prefix = SessionStatsFold().acceptMessages(all.subList(0, split)).toPrefixState()
+            val projected = latestContextUsage(
+                messages = all.subList(split, all.size),
+                selectedModel = null,
+                earlierStatsPrefix = prefix,
+            )
+            assertEquals("split=$split", full, projected)
+        }
+    }
+
+    @Test
+    fun latestContextUsage_liveTurnUsageSuppressesStaleContextAfterCompactionUntilNextStep() {
+        val messages = listOf(
+            UserMessageUi("u1", "开始"),
+            SystemNoticeMessageUi(
+                id = "c1",
+                code = SystemNoticeCode.ContextCompaction,
+                archiveId = "fold-1",
+                tokensBefore = 180_000,
+                usage = TokenUsageUi(inputTokens = 180_000, cachedTokens = 170_000, outputTokens = 1_000),
+            ),
+        )
+        val liveBeforePostCompaction = LiveTurnUsageUi(
+            usage = TokenUsageUi(
+                contextTokens = 180_000,
+                inputTokens = 900_000,
+                cachedTokens = 850_000,
+                outputTokens = 5_000,
+                stepCount = 5,
+            ),
+            contextClearedByCompaction = true,
+        )
+        val cleared = latestContextUsage(messages, selectedModel = null, liveTurnUsage = liveBeforePostCompaction)
+        assertNull(cleared.contextTokens)
+        assertEquals(1_086_000L, cleared.sessionStats.totalTokens)
+        assertEquals(0, cleared.sessionStats.lastCompactionTurnsAfter)
+
+        val liveAfterPostCompaction = LiveTurnUsageUi(
+            usage = liveBeforePostCompaction.usage.copy(
+                contextTokens = 42_000,
+                inputTokens = 942_000,
+                stepCount = 6,
+            ),
+            contextClearedByCompaction = false,
+        )
+        val refreshed = latestContextUsage(messages, selectedModel = null, liveTurnUsage = liveAfterPostCompaction)
+        assertEquals(42_000, refreshed.contextTokens)
+        assertEquals(6, refreshed.sessionStats.steps)
+        assertEquals(1, refreshed.sessionStats.lastCompactionTurnsAfter)
     }
 
     private fun provider(

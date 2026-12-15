@@ -1198,6 +1198,84 @@ class AgentModelClientLoopTest {
         }
     }
 
+    @Test
+    fun toolCompletionEmitsUpdatedUsageAndToolOnlySteeringPreservesAccumulatedMetrics() {
+        val controller = AgentRunController()
+        val events = mutableListOf<AgentEvent>()
+        var round = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "usage-scripted"
+            override val capabilities: ProviderCapabilities = ProviderCapabilities(
+                endpoint = EndpointKind.CHAT_COMPLETIONS,
+                toolResultImages = false,
+            )
+
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                round += 1
+                return if (round == 1) {
+                    onEvent(
+                        ProviderEvent.Usage(
+                            usage = io.github.mangi.eta.agent.runtime.AgentTokenUsage(
+                                contextTokens = 2_000,
+                                inputTokens = 1_800,
+                                outputTokens = 200,
+                            ),
+                            contextInputTokens = 1_800,
+                        ),
+                    )
+                    ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("call_1", "observe_screen", """{"include_screenshot":false}""")),
+                        ),
+                    )
+                } else {
+                    onEvent(
+                        ProviderEvent.Usage(
+                            usage = io.github.mangi.eta.agent.runtime.AgentTokenUsage(
+                                contextTokens = 3_000,
+                                inputTokens = 2_700,
+                                outputTokens = 300,
+                            ),
+                            contextInputTokens = 2_700,
+                        ),
+                    )
+                    ProviderResponse(assistant(content = "已完成", finishReason = "stop"))
+                }
+            }
+        }
+
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "先查屏幕",
+            toolExecutor = AgentModelClient.ToolExecutor {
+                Thread.sleep(5L)
+                controller.steer("继续收尾")
+                AgentModelClient.ToolResult(content = """{"ok":true}""")
+            },
+            provider = provider,
+            runController = controller,
+            onEvent = { events += it },
+        )
+
+        val round1Usages = events.filterIsInstance<AgentEvent.UsageReceived>().filter { it.round == 1 }
+        // 第 1 步先在模型返回后发一次，工具结束后再补发一次带 toolMs 的 UsageReceived。
+        assertEquals(2, round1Usages.size)
+        assertTrue((round1Usages.last().usage.toolMs ?: 0L) > 0L)
+
+        // 第 1 步无正文气泡，Steering 不应清零累计；第 2 步累计 2 步、输入 4500、输出 500。
+        val finalUsage = events.filterIsInstance<AgentEvent.UsageReceived>().last().usage
+        assertEquals(2, finalUsage.stepCount)
+        assertEquals(4_500, finalUsage.inputTokens)
+        assertEquals(500, finalUsage.outputTokens)
+        assertEquals(3_000, finalUsage.contextTokens)
+        assertTrue((finalUsage.toolMs ?: 0L) > 0L)
+    }
+
     private fun toolEnum(
         tools: List<AgentToolDefinition>,
         toolName: String,

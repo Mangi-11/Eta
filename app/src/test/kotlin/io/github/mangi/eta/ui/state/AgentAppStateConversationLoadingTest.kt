@@ -2,13 +2,23 @@ package io.github.mangi.eta.ui.state
 
 import android.content.Context
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.agent.subagent.SubagentUsageSnapshot
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.ConversationHistoryLoadState
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
+import io.github.mangi.eta.ui.model.TokenUsageUi
+import io.github.mangi.eta.ui.model.ToolActivityMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.latestContextUsage
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -408,6 +418,261 @@ class AgentAppStateConversationLoadingTest {
         database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_new_conversation")
         state.branchConversation("source", "assistant-source-1-0", "保留草稿")
         awaitCondition { state.conversationPaneState.conversations.size == 2 }
+    }
+
+    @Test
+    fun wholeSessionStatsStayConstantAcrossPagingLegacySubagentsAndPageRelease() {
+        val subagentEarly = SubagentActivitySnapshot(
+            subagentId = "sub-early",
+            subagentType = "explore",
+            description = "早期探索",
+            usage = SubagentUsageSnapshot(inputTokens = 50_000, cachedTokens = 40_000, outputTokens = 1_500),
+        ).encode()
+        val subagentLate = SubagentActivitySnapshot(
+            subagentId = "sub-late",
+            subagentType = "code",
+            description = "近期编码",
+            usage = SubagentUsageSnapshot(inputTokens = 30_000, cachedTokens = 25_000, outputTokens = 800),
+        ).encode()
+
+        val allMessages = buildList {
+            add(UserMessageUi("m-0", "第1轮"))
+            add(AgentMessageUi(
+                id = "m-1",
+                content = "第1轮回复",
+                usage = TokenUsageUi(
+                    contextTokens = 100_000,
+                    inputTokens = 100_000,
+                    cachedTokens = 80_000,
+                    outputTokens = 2_000,
+                    reasoningTokens = 500,
+                    stepCount = 4,
+                    llmMs = 10_000L,
+                    toolMs = 5_000L,
+                    ttftMs = 4_000L,
+                    ttftSteps = 4,
+                    decodeMs = 4_000L,
+                    decodeTokens = 2_000,
+                ),
+            ))
+            add(ToolActivityMessageUi(
+                id = "m-2",
+                toolName = "subagent",
+                status = ToolActivityStatusUi.Success,
+                argumentsSummary = "explore",
+                command = subagentEarly,
+            ))
+            add(SystemNoticeMessageUi(
+                id = "m-3",
+                code = SystemNoticeCode.ContextCompaction,
+                detail = "上下文已压缩（fold-1）",
+                archiveId = "fold-1",
+                tokensBefore = 100_000,
+                usage = TokenUsageUi(inputTokens = 101_000, cachedTokens = 95_000, outputTokens = 1_200, llmMs = 3_000L),
+            ))
+            add(SystemNoticeMessageUi(
+                id = "m-4",
+                code = SystemNoticeCode.Stopped,
+                usage = TokenUsageUi(
+                    contextTokens = 25_000,
+                    inputTokens = 45_000,
+                    cachedTokens = 20_000,
+                    outputTokens = 600,
+                    stepCount = 3,
+                    llmMs = 6_000L,
+                    toolMs = 9_000L,
+                ),
+            ))
+            // 填充足够多中间消息，确保上述早期统计完全落在初始 128 条窗口之外。
+            for (i in 5 until 510) {
+                add(ToolActivityMessageUi("m-$i", "shell", ToolActivityStatusUi.Success, "cmd $i"))
+            }
+            add(SystemNoticeMessageUi(
+                id = "m-510",
+                code = SystemNoticeCode.ContextCompaction,
+                detail = "上下文已压缩（fold-2）",
+                archiveId = "fold-2",
+                tokensBefore = 120_000,
+                usage = TokenUsageUi(inputTokens = 121_000, cachedTokens = 110_000, outputTokens = 1_000, llmMs = 2_500L),
+            ))
+            add(ToolActivityMessageUi(
+                id = "m-511",
+                toolName = "subagent",
+                status = ToolActivityStatusUi.Success,
+                argumentsSummary = "code",
+                command = subagentLate,
+            ))
+            add(AgentMessageUi(
+                id = "m-512",
+                content = "最近一轮回复",
+                usage = TokenUsageUi(
+                    contextTokens = 32_000,
+                    inputTokens = 60_000,
+                    cachedTokens = 40_000,
+                    outputTokens = 1_000,
+                    stepCount = 2,
+                    llmMs = 5_000L,
+                    toolMs = 2_000L,
+                    ttftMs = 2_000L,
+                    ttftSteps = 2,
+                    decodeMs = 2_000L,
+                    decodeTokens = 1_000,
+                ),
+            ))
+        }
+        val expectedFull = latestContextUsage(allMessages, selectedModel = null)
+        seed("stats" to AgentChatHomeUiState(
+            messages = allMessages,
+            history = listOf(AgentModelClient.ConversationMessage("user", "第1轮")),
+            journal = listOf(AgentModelClient.ConversationMessage("user", "第1轮")),
+            input = "",
+            isStreaming = false,
+            thinkingEnabled = false,
+        ))
+        // 模拟老版本数据库记录：把早期 subagent 行的数值列清空，验证旧数据 JSON 回退同样精准。
+        EtaDatabase.get(context).openHelper.writableDatabase.execSQL(
+            "UPDATE conversation_messages SET input_tokens = NULL, cached_tokens = NULL, output_tokens = NULL WHERE id = 'm-2'",
+        )
+
+        val state = AgentAppState(context, scope)
+        assertTrue(state.homeState.hasEarlierMessages)
+        assertEquals(128, state.homeState.messages.size)
+        val initialUsage = latestContextUsage(
+            messages = state.homeState.messages,
+            selectedModel = null,
+            earlierStatsPrefix = state.homeState.earlierStatsPrefix,
+            liveTurnUsage = state.homeState.liveTurnUsage,
+        )
+        assertEquals(expectedFull, initialUsage)
+        assertEquals(2, initialUsage.sessionStats.compactionCount)
+        assertEquals(2, initialUsage.sessionStats.subagentCount)
+        assertEquals(3, initialUsage.sessionStats.turns)
+        assertEquals(9, initialUsage.sessionStats.steps)
+
+        // 逐页上翻直到全部加载，每一页统计均保持完全一致。
+        while (state.homeState.hasEarlierMessages) {
+            state.loadEarlierMessages()
+            awaitCondition { !state.isLoadingEarlierMessages }
+            val pageUsage = latestContextUsage(
+                messages = state.homeState.messages,
+                selectedModel = null,
+                earlierStatsPrefix = state.homeState.earlierStatsPrefix,
+                liveTurnUsage = state.homeState.liveTurnUsage,
+            )
+            assertEquals(expectedFull, pageUsage)
+        }
+        assertEquals(allMessages.size, state.homeState.messages.size)
+
+        // 回到底部自动释放旧页，统计数字依然纹丝不动。
+        state.updateHistoryViewport(atLatest = true)
+        awaitCondition { !state.isLoadingEarlierMessages && state.homeState.messages.size == 128 }
+        val afterRelease = latestContextUsage(
+            messages = state.homeState.messages,
+            selectedModel = null,
+            earlierStatsPrefix = state.homeState.earlierStatsPrefix,
+            liveTurnUsage = state.homeState.liveTurnUsage,
+        )
+        assertEquals(expectedFull, afterRelease)
+    }
+
+    @Test
+    fun streamingRunAllowsLoadingEarlierHistoryAndUpdatesStatsPerStepAndOnStop() {
+        seed("stream" to conversation("stream", count = 320))
+        val state = AgentAppState(context, scope)
+        assertEquals(128, state.homeState.messages.size)
+        assertEquals(192, state.homeState.messageStartIndex)
+        assertTrue(state.homeState.hasEarlierMessages)
+
+        // 启动活跃运行并发送纯工具步与在途用量（无正文气泡）。
+        state.registerRunForTest("run-live", "stream")
+        state.applyRunEventForTest(
+            "run-live",
+            AgentEvent.ToolStarted(1, "call-1", "shell", "ls"),
+        )
+        state.applyRunEventForTest(
+            "run-live",
+            AgentEvent.UsageReceived(
+                round = 1,
+                usage = AgentTokenUsage(
+                    contextTokens = 48_000,
+                    inputTokens = 45_000,
+                    cachedTokens = 30_000,
+                    outputTokens = 1_200,
+                    stepCount = 1,
+                    llmMs = 2_000L,
+                    toolMs = 500L,
+                ),
+            ),
+        )
+        val liveReading = latestContextUsage(
+            messages = state.homeState.messages,
+            selectedModel = null,
+            earlierStatsPrefix = state.homeState.earlierStatsPrefix,
+            liveTurnUsage = state.homeState.liveTurnUsage,
+        )
+        assertEquals(48_000, liveReading.contextTokens)
+        assertEquals(46_200L, liveReading.sessionStats.totalTokens)
+        assertEquals(1, liveReading.sessionStats.steps)
+        assertEquals(500L, liveReading.sessionStats.toolMs)
+
+        // 流式运行期间向上翻页加载更早历史：不中断运行、不丢失尾部工具和在途统计。
+        state.loadEarlierMessages()
+        awaitCondition { !state.isLoadingEarlierMessages }
+        assertTrue(state.homeState.isStreaming)
+        assertEquals(64, state.homeState.messageStartIndex)
+        assertEquals(257, state.homeState.messages.size)
+        assertEquals("stream-64", state.homeState.messages.first().id)
+        assertTrue(state.homeState.messages.last() is ToolActivityMessageUi)
+        assertEquals(48_000, state.homeState.liveTurnUsage?.usage?.contextTokens)
+
+        // 流式期间回到底部不会误触发旧页释放。
+        state.updateHistoryViewport(atLatest = true)
+        assertFalse(state.isLoadingEarlierMessages)
+        assertEquals(257, state.homeState.messages.size)
+
+        // 纯工具步中途手动停止：在途统计落盘到 Stopped 系统提示，重启加载依然保留且数据库完整无空洞。
+        state.completeRunWithErrorForTest("run-live", "已停止")
+        awaitCondition { !state.homeState.isStreaming }
+        assertEquals(null, state.homeState.liveTurnUsage)
+        val stoppedNotice = state.homeState.messages.filterIsInstance<SystemNoticeMessageUi>().last()
+        assertEquals(SystemNoticeCode.Stopped, stoppedNotice.code)
+        assertEquals(45_000, stoppedNotice.usage?.inputTokens)
+        assertEquals(48_000, stoppedNotice.usage?.contextTokens)
+        assertEquals(322, runBlocking { EtaDatabase.get(context).conversationDao().messageCount("stream") })
+
+        // 重新打开会话（再次分页回最近 128 条），验证统计与持久化完全无损。
+        val reloaded = requireNotNull(runBlocking { AgentConversationStore.loadConversation(context, "stream") })
+        val reloadedUsage = latestContextUsage(
+            messages = reloaded.messages,
+            selectedModel = null,
+            earlierStatsPrefix = reloaded.earlierStatsPrefix,
+            liveTurnUsage = reloaded.liveTurnUsage,
+        )
+        assertEquals(48_000, reloadedUsage.contextTokens)
+        assertEquals(46_200L, reloadedUsage.sessionStats.totalTokens)
+        assertEquals(1, reloadedUsage.sessionStats.turns)
+        assertEquals(1, reloadedUsage.sessionStats.steps)
+        assertEquals(500L, reloadedUsage.sessionStats.toolMs)
+    }
+
+    private fun AgentAppState.applyRunEventForTest(runId: String, event: AgentEvent) {
+        AgentAppState::class.java.getDeclaredMethod(
+            "applyRunEvent",
+            String::class.java,
+            AgentEvent::class.java,
+            Boolean::class.javaPrimitiveType,
+            Long::class.javaObjectType,
+        ).apply { isAccessible = true }.invoke(this, runId, event, false, null)
+    }
+
+    private fun AgentAppState.completeRunWithErrorForTest(runId: String, error: String) {
+        val result = AgentRuntimeWire.RunResult(runId, false, "", error)
+        AgentAppState::class.java.getDeclaredMethod(
+            "applyRunResult",
+            String::class.java,
+            AgentRuntimeWire.RunResult::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.invoke(this, runId, result, false)
     }
 
     private fun branchSource(): AgentChatHomeUiState {
