@@ -122,6 +122,26 @@
   <string name="provider_i18n_add_header">添加请求头</string>
   <string name="provider_i18n_header_name">名称</string>
   <string name="provider_i18n_header_value">值</string>
+  <string name="provider_i18n_custom_body">自定义请求体</string>
+  <string name="provider_i18n_custom_body_unset">未设置</string>
+  <string name="provider_i18n_custom_body_invalid_title">格式有误</string>
+  <plurals name="provider_i18n_custom_body_count">
+    <item quantity="other">已设置 %d 个字段</item>
+  </plurals>
+  <string name="provider_i18n_custom_body_summary">递归合并到请求 JSON 中；核心协议字段由系统管理。</string>
+  <string name="provider_i18n_custom_body_model_summary">同名字段覆盖服务商配置；核心协议字段由系统管理。</string>
+  <string name="provider_i18n_custom_body_hint">填写合法 JSON 对象，例如 {\"thinking\": {\"type\": \"enabled\"}}。</string>
+  <string name="provider_i18n_custom_body_thinking_hint">包含思考参数：保持默认思考档位时生效，关闭思考时自动忽略。</string>
+  <string name="provider_i18n_custom_body_thinking_disabled_hint">包含思考参数：请开启上方“支持思考”并保持默认档位，否则发送时会被忽略。</string>
+  <string name="provider_i18n_custom_body_format">格式化 JSON</string>
+  <string name="provider_i18n_custom_body_err_too_large">自定义请求体不能超过 16 KB</string>
+  <string name="provider_i18n_custom_body_err_invalid_json">自定义请求体不是合法的 JSON</string>
+  <string name="provider_i18n_custom_body_err_not_object">自定义请求体必须是 JSON 对象（{...}）</string>
+  <string name="provider_i18n_custom_body_err_blank_key">自定义请求体包含空字段名</string>
+  <string name="provider_i18n_custom_body_err_protected_key">字段“%1$s”由系统管理，不能自定义</string>
+  <string name="provider_i18n_model_section_basic">基础信息</string>
+  <string name="provider_i18n_model_section_thinking">思考能力</string>
+  <string name="provider_i18n_model_not_found">模型不存在</string>
   <string name="provider_i18n_gemini_platform">接入平台</string>
   <string name="provider_i18n_gemini_vertex_summary">标准 Vertex AI 接入（Gemini 4）</string>
   <string name="provider_i18n_gemini_ai_studio_summary">原生 Interactions API（AI Studio API Key）</string>

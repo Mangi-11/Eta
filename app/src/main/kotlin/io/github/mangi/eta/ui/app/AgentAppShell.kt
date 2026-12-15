@@ -573,5 +573,8 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.McpServerCalls -> stringResource(R.string.mcp_host_calls)
     is AppRoute.ModelProviderDetail -> stringResource(R.string.route_provider_details)
     is AppRoute.ModelProviderNew -> stringResource(R.string.route_new_provider)
+    is AppRoute.ModelEditor -> stringResource(
+        if (route.modelId.isNullOrBlank()) R.string.page_add_model_532a64 else R.string.page_edit_model_29e31e,
+    )
     null -> stringResource(R.string.app_name)
 }

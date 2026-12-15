@@ -995,6 +995,55 @@ class OpenAiChatCompletionsProviderTest {
         assertTrue(!tool.parametersObject().getJSONArray("oneOf").getJSONObject(0).has("type"))
     }
 
+    @Test
+    fun chatCompletionsProtectsCoreFieldsWhileInjectingCustomThinkingOnDefaultEffort() {
+        val request = OpenAiChatCompletionsProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerSourceType = "custom",
+                baseUrl = "https://relay.example.test/v1",
+                apiKey = "test-key",
+                model = "deepseek-v4.1-flash",
+                systemPrompt = "",
+                thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.DEFAULT,
+                reasoningCapabilities = ModelReasoningCapabilities(
+                    supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
+                    canDisable = true,
+                ),
+                customBody = listOf(
+                    CustomBody("model", JsonPrimitive("hijacked")),
+                    CustomBody("stream", JsonPrimitive(false)),
+                    CustomBody("messages", JsonPrimitive("broken")),
+                    CustomBody("tools", JsonPrimitive("broken")),
+                    CustomBody("tool_choice", JsonPrimitive("none")),
+                    CustomBody("stream_options", JsonPrimitive("broken")),
+                    CustomBody("temperature", JsonPrimitive(0.3)),
+                    CustomBody(
+                        "thinking",
+                        kotlinx.serialization.json.JsonObject(mapOf("type" to JsonPrimitive("enabled"))),
+                    ),
+                ),
+            ),
+            messages = listOf(AgentMessage.userText("你好")),
+            tools = listOf(
+                AgentToolDefinition.of(
+                    name = "lookup",
+                    description = "查询",
+                    parameters = JSONObject().put("type", "object"),
+                ),
+            ),
+        )
+
+        assertEquals("deepseek-v4.1-flash", request.getString("model"))
+        assertEquals(true, request.getBoolean("stream"))
+        assertEquals(1, request.getJSONArray("messages").length())
+        assertEquals(1, request.getJSONArray("tools").length())
+        assertEquals("auto", request.getString("tool_choice"))
+        assertEquals(true, request.getJSONObject("stream_options").getBoolean("include_usage"))
+        assertEquals(0.3, request.getDouble("temperature"), 0.0001)
+        assertEquals("enabled", request.getJSONObject("thinking").getString("type"))
+    }
+
     private fun providerRequest(
         baseUrl: String,
         configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },

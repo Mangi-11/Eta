@@ -122,6 +122,26 @@
   <string name="provider_i18n_add_header">新增請求標頭</string>
   <string name="provider_i18n_header_name">名稱</string>
   <string name="provider_i18n_header_value">值</string>
+  <string name="provider_i18n_custom_body">自訂請求本文</string>
+  <string name="provider_i18n_custom_body_unset">未設定</string>
+  <string name="provider_i18n_custom_body_invalid_title">格式有誤</string>
+  <plurals name="provider_i18n_custom_body_count">
+    <item quantity="other">已設定 %d 個欄位</item>
+  </plurals>
+  <string name="provider_i18n_custom_body_summary">遞迴合併至請求 JSON 中；核心協議欄位由系統管理。</string>
+  <string name="provider_i18n_custom_body_model_summary">同名欄位會覆寫供應商設定；核心協議欄位由系統管理。</string>
+  <string name="provider_i18n_custom_body_hint">填寫合法 JSON 物件，例如 {\"thinking\": {\"type\": \"enabled\"}}。</string>
+  <string name="provider_i18n_custom_body_thinking_hint">包含思考參數：保持預設思考檔位時生效，關閉思考時自動忽略。</string>
+  <string name="provider_i18n_custom_body_thinking_disabled_hint">包含思考參數：請開啟上方「支援思考」並保持預設檔位，否則送出時會被忽略。</string>
+  <string name="provider_i18n_custom_body_format">格式化 JSON</string>
+  <string name="provider_i18n_custom_body_err_too_large">自訂請求本文不能超過 16 KB</string>
+  <string name="provider_i18n_custom_body_err_invalid_json">自訂請求本文不是合法的 JSON</string>
+  <string name="provider_i18n_custom_body_err_not_object">自訂請求本文必須是 JSON 物件（{...}）</string>
+  <string name="provider_i18n_custom_body_err_blank_key">自訂請求本文包含空欄位名稱</string>
+  <string name="provider_i18n_custom_body_err_protected_key">欄位「%1$s」由系統管理，不能自訂</string>
+  <string name="provider_i18n_model_section_basic">基礎資訊</string>
+  <string name="provider_i18n_model_section_thinking">思考能力</string>
+  <string name="provider_i18n_model_not_found">模型不存在</string>
   <string name="provider_i18n_gemini_platform">接入平台</string>
   <string name="provider_i18n_gemini_vertex_summary">標準 Vertex AI 接入（Gemini 4）</string>
   <string name="provider_i18n_gemini_ai_studio_summary">原生 Interactions API（AI Studio API Key）</string>

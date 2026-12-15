@@ -24,6 +24,7 @@ class ProviderComponentsTest {
     fun providerDraftSaverPreservesUnsavedConfiguration() {
         val draft = ProviderConfigDraft(
             headers = listOf(ProviderHeaderDraft(header = io.github.mangi.eta.data.model.CustomHeader("User-Agent", "test-client"))),
+            customBodyJson = """{"temperature": 0.5}""",
             name = "临时提供商",
             baseUrl = "https://api.example.com/v1",
             apiKey = "temporary-key",
@@ -40,6 +41,28 @@ class ProviderComponentsTest {
         }
 
         assertEquals(draft, ProviderConfigDraftSaver.restore(requireNotNull(saved)))
+    }
+
+    @Test
+    fun providerDraftRoundTripsAndClearsCustomBody() {
+        val provider = CustomProviderSetting(
+            id = "custom-body-provider",
+            name = "自定义中转",
+            baseUrl = "https://relay.example.test/v1",
+            apiKey = "test-key",
+        )
+        val draft = ProviderConfigDraft.from(provider).copy(
+            customBodyJson = """{"thinking":{"type":"enabled"},"temperature":0.4}""",
+        )
+
+        val updated = draft.toProvider(provider)
+        assertEquals(listOf("thinking", "temperature"), updated.customBody.map { it.key })
+
+        val reloaded = ProviderConfigDraft.from(updated)
+        assertEquals(updated.customBody, reloaded.toProvider(updated).customBody)
+
+        val cleared = reloaded.copy(customBodyJson = "   ").toProvider(updated)
+        assertTrue(cleared.customBody.isEmpty())
     }
 
     @Test

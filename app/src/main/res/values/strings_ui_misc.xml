@@ -125,6 +125,27 @@
   <string name="provider_i18n_add_header">Add header</string>
   <string name="provider_i18n_header_name">Name</string>
   <string name="provider_i18n_header_value">Value</string>
+  <string name="provider_i18n_custom_body">Custom request body</string>
+  <string name="provider_i18n_custom_body_unset">Not set</string>
+  <string name="provider_i18n_custom_body_invalid_title">Invalid JSON</string>
+  <plurals name="provider_i18n_custom_body_count">
+    <item quantity="one">%d field set</item>
+    <item quantity="other">%d fields set</item>
+  </plurals>
+  <string name="provider_i18n_custom_body_summary">Recursively merged into request JSON; core protocol fields are managed by the system.</string>
+  <string name="provider_i18n_custom_body_model_summary">Overrides provider fields with the same key; core protocol fields are managed by the system.</string>
+  <string name="provider_i18n_custom_body_hint">Enter a valid JSON object, e.g. {\"thinking\": {\"type\": \"enabled\"}}.</string>
+  <string name="provider_i18n_custom_body_thinking_hint">Contains thinking parameters: takes effect on Default effort; stripped when thinking is off.</string>
+  <string name="provider_i18n_custom_body_thinking_disabled_hint">Contains thinking parameters: enable Thinking above and keep Default effort, otherwise they will be ignored.</string>
+  <string name="provider_i18n_custom_body_format">Format JSON</string>
+  <string name="provider_i18n_custom_body_err_too_large">Custom request body cannot exceed 16 KB</string>
+  <string name="provider_i18n_custom_body_err_invalid_json">Custom request body is not valid JSON</string>
+  <string name="provider_i18n_custom_body_err_not_object">Custom request body must be a JSON object ({...})</string>
+  <string name="provider_i18n_custom_body_err_blank_key">Custom request body contains an empty field name</string>
+  <string name="provider_i18n_custom_body_err_protected_key">Field \"%1$s\" is managed by the system and cannot be customized</string>
+  <string name="provider_i18n_model_section_basic">Basic info</string>
+  <string name="provider_i18n_model_section_thinking">Thinking</string>
+  <string name="provider_i18n_model_not_found">Model does not exist</string>
   <string name="provider_i18n_gemini_platform">Platform</string>
   <string name="provider_i18n_gemini_vertex_summary">Standard Vertex AI endpoint (Gemini 4)</string>
   <string name="provider_i18n_gemini_ai_studio_summary">Native Interactions API (AI Studio API Key)</string>
