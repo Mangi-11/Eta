@@ -8,4 +8,7 @@
     <string name="linux_debian_repair_failed">Debian package checks or recovery did not complete. Ensure no other package manager task is running, then retry. If it still fails, run dpkg --configure -a and apt-get --fix-broken install in the Debian terminal to inspect the error.</string>
     <string name="linux_debian_install_timeout">Debian base tool installation timed out. Retry to check and recover unfinished package operations.</string>
     <string name="linux_debian_install_failed">Debian base tool installation failed. Check repositories, other package manager tasks, and available storage in the Debian terminal.</string>
+    <string name="linux_launch_mount_failed">Failed to start the Linux environment or mount required directories before package installation. Check Root access, BusyBox, available storage, and /data/local/tmp permissions, then retry.</string>
+    <string name="linux_proot_workspace_failed">Failed to prepare the rootless Linux workspace before package installation. Check available internal storage and retry.</string>
+    <string name="linux_process_start_failed">Unable to start the Linux environment process before package installation. Check current permissions and runtime setup, then retry.</string>
 </resources>

@@ -8,4 +8,7 @@
     <string name="linux_debian_repair_failed">Debian 软件包检查或修复未完成。请确认没有其他包管理任务后重试；若仍失败，可在 Debian 终端执行 dpkg --configure -a 和 apt-get --fix-broken install 查看错误。</string>
     <string name="linux_debian_install_timeout">Debian 基础工具安装超时，请重试；重试时会检查并恢复未完成的包操作。</string>
     <string name="linux_debian_install_failed">Debian 基础工具安装失败，请在 Debian 终端检查软件源、包管理器占用和存储空间。</string>
+    <string name="linux_launch_mount_failed">Linux 环境启动或目录挂载失败，尚未开始安装软件包。请检查 Root 授权、BusyBox、存储空间及 /data/local/tmp 权限后重试。</string>
+    <string name="linux_proot_workspace_failed">免 Root Linux 环境工作目录准备失败，尚未开始安装软件包。请检查内部存储空间后重试。</string>
+    <string name="linux_process_start_failed">无法启动 Linux 环境进程，尚未开始安装软件包。请检查当前授权与运行环境后重试。</string>
 </resources>

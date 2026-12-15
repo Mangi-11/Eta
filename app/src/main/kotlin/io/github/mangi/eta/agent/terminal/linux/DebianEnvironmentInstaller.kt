@@ -155,14 +155,17 @@ internal class DebianEnvironmentInstaller(
         onProgress(DebianInstallProgress(DebianInstallStage.INSTALLING_TOOLS))
         val result = installCommonTools(rootfs)
         if (result.exitCode != 0) {
-            val (code, messageRes) = when (result.exitCode) {
-                APT_REPAIR_FAILED_EXIT_CODE -> "APT_REPAIR_FAILED" to R.string.linux_debian_repair_failed
-                -2 -> "INSTALL_TIMEOUT" to R.string.linux_debian_install_timeout
-                else -> "APT_INSTALL_FAILED" to R.string.linux_debian_install_failed
+            val backend = LinuxEnvironmentPaths.backendOf(rootfs.absolutePath)
+            return@withContext when (val failure = classifyToolsInstallFailure(result, backend)) {
+                ToolsInstallFailure.BusyBoxUnavailable -> DebianInstallResult.BusyBoxUnavailable
+                ToolsInstallFailure.BaseNotInstalled -> DebianInstallResult.BaseNotInstalled
+                ToolsInstallFailure.EnvironmentUnavailable -> DebianInstallResult.EnvironmentUnavailable
+                is ToolsInstallFailure.StageFailure -> DebianInstallResult.Failed(
+                    DebianInstallStage.INSTALLING_TOOLS,
+                    failure.code,
+                    context.getString(failure.messageRes),
+                )
             }
-            return@withContext DebianInstallResult.Failed(
-                DebianInstallStage.INSTALLING_TOOLS, code, context.getString(messageRes),
-            )
         }
         onProgress(DebianInstallProgress(DebianInstallStage.COMPLETE))
         DebianInstallResult.ToolsInstalled(readInstalledVersion(rootfs) ?: DEBIAN_VERSION)
@@ -183,7 +186,7 @@ internal class DebianEnvironmentInstaller(
         }
         if (!TerminalRuntime.rootAvailable) return InstallerCommandResult(PREFLIGHT_ROOT_UNAVAILABLE, "")
         val requiredApplets = listOf(
-            "ash", "chroot", "grep", "gzip", "mount", "sha256sum", "tar", "unshare", "xz",
+            "ash", "awk", "chroot", "grep", "gzip", "mkdir", "mount", "sha256sum", "tar", "unshare", "xz",
         ).joinToString(" ")
         val command = """
             if [ "${'$'}(id -u)" != 0 ]; then exit $PREFLIGHT_ROOT_UNAVAILABLE; fi
@@ -225,7 +228,7 @@ internal class DebianEnvironmentInstaller(
               "${'$'}eta_temporary/workspace" \
               "${'$'}eta_temporary/storage/emulated/0" \
               "${'$'}eta_temporary/data/local/tmp" \
-              "${'$'}eta_temporary/tmp"
+              "${'$'}eta_temporary/tmp" || exit 67
             "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
             "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard"
             "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
@@ -281,9 +284,11 @@ internal class DebianEnvironmentInstaller(
             TerminalEnvironment.DEBIAN,
             rootfs.absolutePath,
         )
+        val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
             "Debian environment action=install_tools outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}",
+                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+                (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
         return result
     }
@@ -305,7 +310,40 @@ internal class DebianEnvironmentInstaller(
             ?.takeIf { it.matches(Regex("[0-9]+")) }
     }.getOrNull()
 
+    internal sealed interface ToolsInstallFailure {
+        data object BusyBoxUnavailable : ToolsInstallFailure
+        data object BaseNotInstalled : ToolsInstallFailure
+        data object EnvironmentUnavailable : ToolsInstallFailure
+        data class StageFailure(val code: String, val messageRes: Int) : ToolsInstallFailure
+    }
+
     companion object {
+        internal fun classifyToolsInstallFailure(
+            result: InstallerCommandResult,
+            backend: LinuxExecutionBackend,
+        ): ToolsInstallFailure {
+            when (LinuxLaunchDiagnostics.classifyLaunchFailure(result.exitCode, result.output)) {
+                LinuxLaunchDiagnostics.LaunchFailureKind.MOUNT_SETUP -> return ToolsInstallFailure.StageFailure(
+                    code = if (backend == LinuxExecutionBackend.PROOT) "PROOT_WORKSPACE_FAILED" else "LINUX_MOUNT_FAILED",
+                    messageRes = if (backend == LinuxExecutionBackend.PROOT) {
+                        R.string.linux_proot_workspace_failed
+                    } else {
+                        R.string.linux_launch_mount_failed
+                    },
+                )
+                LinuxLaunchDiagnostics.LaunchFailureKind.BUSYBOX_MISSING -> return ToolsInstallFailure.BusyBoxUnavailable
+                LinuxLaunchDiagnostics.LaunchFailureKind.ENVIRONMENT_NOT_READY -> return ToolsInstallFailure.BaseNotInstalled
+                LinuxLaunchDiagnostics.LaunchFailureKind.PROOT_UNAVAILABLE -> return ToolsInstallFailure.EnvironmentUnavailable
+                null -> Unit
+            }
+            return when (result.exitCode) {
+                APT_REPAIR_FAILED_EXIT_CODE -> ToolsInstallFailure.StageFailure("APT_REPAIR_FAILED", R.string.linux_debian_repair_failed)
+                -1 -> ToolsInstallFailure.StageFailure("PROCESS_START_FAILED", R.string.linux_process_start_failed)
+                -2 -> ToolsInstallFailure.StageFailure("INSTALL_TIMEOUT", R.string.linux_debian_install_timeout)
+                else -> ToolsInstallFailure.StageFailure("APT_INSTALL_FAILED", R.string.linux_debian_install_failed)
+            }
+        }
+
         private const val DEBIAN_VERSION = "13"
         private const val COMMON_TOOLS_MARKER = ".eta-common-tools-ready"
         private const val TOOLSET_REVISION = 1

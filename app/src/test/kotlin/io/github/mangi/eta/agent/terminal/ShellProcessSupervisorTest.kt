@@ -12,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.LinuxLaunchDiagnostics
 
 class ShellProcessSupervisorTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -54,6 +55,9 @@ class ShellProcessSupervisorTest {
 
         assertFalse(payload.contains("\\\""))
         assertTrue(payload.contains("unshare -m --propagation private"))
+        assertTrue(payload.contains("\"\$eta_busybox\" ash -c "))
+        assertTrue(payload.contains("mkdir -p /data/local/tmp/eta"))
+        assertTrue(payload.indexOf("mkdir -p /data/local/tmp/eta") < payload.indexOf("unshare -m --propagation private"))
         assertTrue(payload.contains("mount -t proc"))
         assertTrue(payload.contains("eta_mount_required /data/local/tmp"))
         assertTrue(payload.contains("eta_mount_required /data/local/tmp/eta"))
@@ -223,6 +227,75 @@ class ShellProcessSupervisorTest {
             val syntax = ProcessBuilder("sh", "-n", "-c", script).redirectErrorStream(true).start()
             val output = syntax.inputStream.bufferedReader().readText()
             assertEquals(output, 0, syntax.waitFor())
+        }
+    }
+
+    @Test
+    fun chrootMountScriptEmitsStructuredStagesAndFallsBackFromDevRbindToBind() {
+        val supervisor = ShellProcessSupervisor()
+        val rootfs = temporary.newFolder("mount-rootfs")
+        val logFile = File(temporary.root, "busybox.log")
+        val fakeBusybox = File(temporary.root, "fake-busybox").apply {
+            writeText(
+                """
+                #!/bin/sh
+                printf '%s\n' "${'$'}*" >> ${shellQuote(logFile.absolutePath)}
+                if [ "${'$'}1" = mkdir ]; then
+                  shift
+                  exec /bin/mkdir "${'$'}@"
+                fi
+                if [ "${'$'}1" = mount ]; then
+                  if [ "${'$'}2" = -t ] && [ "${'$'}3" = proc ] && [ -n "${'$'}{FAIL_PROC:-}" ]; then
+                    echo 'mount: proc denied' >&2
+                    exit 1
+                  fi
+                  if [ "${'$'}2" = -o ] && [ "${'$'}3" = rbind ] && [ "${'$'}4" = /dev ] && [ -n "${'$'}{FAIL_DEV_RBIND:-}" ]; then
+                    echo 'mount: rbind unsupported' >&2
+                    exit 1
+                  fi
+                  if [ "${'$'}2" = -o ] && [ "${'$'}3" = bind ] && [ "${'$'}4" = /dev ] && [ -n "${'$'}{FAIL_DEV_BIND:-}" ]; then
+                    echo 'mount: bind denied' >&2
+                    exit 1
+                  fi
+                  exit 0
+                fi
+                exit 0
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+
+        fun runMountScript(env: Map<String, String>): Pair<Int, String> {
+            logFile.writeText("")
+            val process = ProcessBuilder(
+                "sh", "-c", supervisor.buildLinuxChrootMountScript(), "eta-mount-test",
+                rootfs.absolutePath, fakeBusybox.absolutePath, "command", "",
+            ).apply {
+                environment().putAll(env)
+                redirectErrorStream(true)
+            }.start()
+            val output = process.inputStream.bufferedReader().readText()
+            return process.waitFor() to output
+        }
+
+        // 1. proc 挂载失败应返回 125 并输出受控 proc_mount 标记
+        val (procCode, procOutput) = runMountScript(mapOf("FAIL_PROC" to "1"))
+        assertEquals(LinuxLaunchDiagnostics.LAUNCH_SETUP_FAILED_EXIT_CODE, procCode)
+        assertEquals("mount_proc_mount", LinuxLaunchDiagnostics.extractFailureTag(procCode, procOutput))
+
+        // 2. /dev rbind 失败且 bind 也失败时应输出 dev_mount 标记
+        val (devCode, devOutput) = runMountScript(mapOf("FAIL_DEV_RBIND" to "1", "FAIL_DEV_BIND" to "1"))
+        assertEquals(LinuxLaunchDiagnostics.LAUNCH_SETUP_FAILED_EXIT_CODE, devCode)
+        assertEquals("mount_dev_mount", LinuxLaunchDiagnostics.extractFailureTag(devCode, devOutput))
+
+        // 3. /dev rbind 失败但 bind 成功时应继续执行到后续检查（macOS 宿主无 /data/local/tmp 时落在 local_tmp_mkdir）
+        val (fallbackCode, fallbackOutput) = runMountScript(mapOf("FAIL_DEV_RBIND" to "1"))
+        val calls = logFile.readLines()
+        assertTrue(calls.any { it.contains("mount -o rbind /dev ") })
+        assertTrue(calls.any { it.contains("mount -o bind /dev ") })
+        if (!File("/data/local/tmp").isDirectory) {
+            assertEquals(LinuxLaunchDiagnostics.LAUNCH_SETUP_FAILED_EXIT_CODE, fallbackCode)
+            assertEquals("mount_local_tmp_mkdir", LinuxLaunchDiagnostics.extractFailureTag(fallbackCode, fallbackOutput))
         }
     }
 }

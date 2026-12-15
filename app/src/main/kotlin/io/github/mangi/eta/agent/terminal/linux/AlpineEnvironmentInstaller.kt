@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.terminal.linux
 
 import android.content.Context
 import android.os.Build
+import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -163,8 +164,19 @@ internal class AlpineEnvironmentInstaller(
         onProgress(AlpineInstallProgress(AlpineInstallStage.CHECKING))
         preflightFailure()?.let { return@withContext it }
         onProgress(AlpineInstallProgress(AlpineInstallStage.INSTALLING_TOOLS))
-        if (!installCommonTools(rootfs)) {
-            return@withContext AlpineInstallResult.Failed(AlpineInstallStage.INSTALLING_TOOLS)
+        val result = installCommonTools(rootfs)
+        if (result.exitCode != 0) {
+            val backend = LinuxEnvironmentPaths.backendOf(rootfs.absolutePath)
+            return@withContext when (val failure = classifyToolsInstallFailure(result, backend)) {
+                ToolsInstallFailure.BusyBoxUnavailable -> AlpineInstallResult.BusyBoxUnavailable
+                ToolsInstallFailure.BaseNotInstalled -> AlpineInstallResult.BaseNotInstalled
+                ToolsInstallFailure.EnvironmentUnavailable -> AlpineInstallResult.EnvironmentUnavailable
+                is ToolsInstallFailure.StageFailure -> AlpineInstallResult.Failed(
+                    AlpineInstallStage.INSTALLING_TOOLS,
+                    failure.code,
+                    failure.messageRes?.let(context::getString),
+                )
+            }
         }
         onProgress(AlpineInstallProgress(AlpineInstallStage.COMPLETE))
         AlpineInstallResult.ToolsInstalled(readInstalledVersion(rootfs) ?: ALPINE_VERSION)
@@ -186,8 +198,11 @@ internal class AlpineEnvironmentInstaller(
         if (!TerminalRuntime.rootAvailable) return InstallerCommandResult(PREFLIGHT_ROOT_UNAVAILABLE, "")
         val requiredApplets = listOf(
             "ash",
+            "awk",
             "chroot",
+            "grep",
             "gzip",
+            "mkdir",
             "mount",
             "sha256sum",
             "tar",
@@ -241,7 +256,7 @@ internal class AlpineEnvironmentInstaller(
               "${'$'}eta_temporary/workspace" \
               "${'$'}eta_temporary/storage/emulated/0" \
               "${'$'}eta_temporary/data/local/tmp" \
-              "${'$'}eta_temporary/tmp"
+              "${'$'}eta_temporary/tmp" || exit 67
             "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
             "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard"
             "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
@@ -274,7 +289,7 @@ internal class AlpineEnvironmentInstaller(
         return result.exitCode == 0
     }
 
-    private suspend fun installCommonTools(rootfs: File): Boolean {
+    private suspend fun installCommonTools(rootfs: File): InstallerCommandResult {
         val packages = AGENT_PACKAGES.joinToString(" ")
         val command = """
             mkdir -p /usr/local/bin
@@ -295,12 +310,14 @@ internal class AlpineEnvironmentInstaller(
             environment = TerminalEnvironment.ALPINE,
             linuxRootfsPath = rootfs.absolutePath,
         )
+        val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
             "Alpine environment action=install_tools " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}",
+                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+                (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
-        return result.exitCode == 0
+        return result
     }
 
     private fun readInstalledVersion(rootfs: File): String? =
@@ -313,7 +330,38 @@ internal class AlpineEnvironmentInstaller(
                 ?.takeIf { value -> value.matches(Regex("[0-9]+(?:\\.[0-9]+){1,2}")) }
         }.getOrNull()
 
+    internal sealed interface ToolsInstallFailure {
+        data object BusyBoxUnavailable : ToolsInstallFailure
+        data object BaseNotInstalled : ToolsInstallFailure
+        data object EnvironmentUnavailable : ToolsInstallFailure
+        data class StageFailure(val code: String?, val messageRes: Int?) : ToolsInstallFailure
+    }
+
     companion object {
+        internal fun classifyToolsInstallFailure(
+            result: InstallerCommandResult,
+            backend: LinuxExecutionBackend,
+        ): ToolsInstallFailure {
+            when (LinuxLaunchDiagnostics.classifyLaunchFailure(result.exitCode, result.output)) {
+                LinuxLaunchDiagnostics.LaunchFailureKind.MOUNT_SETUP -> return ToolsInstallFailure.StageFailure(
+                    code = if (backend == LinuxExecutionBackend.PROOT) "PROOT_WORKSPACE_FAILED" else "LINUX_MOUNT_FAILED",
+                    messageRes = if (backend == LinuxExecutionBackend.PROOT) {
+                        R.string.linux_proot_workspace_failed
+                    } else {
+                        R.string.linux_launch_mount_failed
+                    },
+                )
+                LinuxLaunchDiagnostics.LaunchFailureKind.BUSYBOX_MISSING -> return ToolsInstallFailure.BusyBoxUnavailable
+                LinuxLaunchDiagnostics.LaunchFailureKind.ENVIRONMENT_NOT_READY -> return ToolsInstallFailure.BaseNotInstalled
+                LinuxLaunchDiagnostics.LaunchFailureKind.PROOT_UNAVAILABLE -> return ToolsInstallFailure.EnvironmentUnavailable
+                null -> Unit
+            }
+            return when (result.exitCode) {
+                -1 -> ToolsInstallFailure.StageFailure("PROCESS_START_FAILED", R.string.linux_process_start_failed)
+                else -> ToolsInstallFailure.StageFailure(code = null, messageRes = null)
+            }
+        }
+
         private const val ALPINE_VERSION = "3.24.1"
         private const val COMMON_TOOLS_TIMEOUT_SECONDS = 600L
         private const val PREFLIGHT_ROOT_UNAVAILABLE = 40

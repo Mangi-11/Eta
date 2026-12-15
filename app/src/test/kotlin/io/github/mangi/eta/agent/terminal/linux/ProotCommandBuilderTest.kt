@@ -51,6 +51,26 @@ class ProotCommandBuilderTest {
         assertEquals("ETA_PROOT_UNAVAILABLE", process.errorStream.bufferedReader().readText().trim())
     }
 
+    @Test fun workspaceCreationFailureEmitsStructuredMountMarker() {
+        val native = temporary.newFolder("native-fail-ws")
+        File(native, "libproot_exec.so").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+        File(native, "libproot_loader.so").apply { writeText("loader"); setExecutable(true) }
+        val blockingFile = temporary.newFile("workspace-blocker")
+        val script = ProotCommandBuilder.payload(
+            rootfsPath = temporary.newFolder("rootfs-fail-ws").path,
+            command = "echo hello",
+            nativeDirectory = native,
+            workspace = File(blockingFile, "nested").path,
+            tempDirectory = File(temporary.root, "tmp-fail-ws"),
+        )
+        val process = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+
+        assertEquals(LinuxLaunchDiagnostics.LAUNCH_SETUP_FAILED_EXIT_CODE, exitCode)
+        assertEquals("mount_proot_workspace", LinuxLaunchDiagnostics.extractFailureTag(exitCode, output))
+    }
+
     @Test fun interactivePtySelectsBashOnDebianAndFallsBackToShOnAlpine() {
         val native = temporary.newFolder("native-interactive")
         File(native, "libproot_exec.so").apply {

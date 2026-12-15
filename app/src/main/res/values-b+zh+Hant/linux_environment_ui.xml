@@ -8,4 +8,7 @@
     <string name="linux_debian_repair_failed">Debian 套件檢查或修復未完成。請確認沒有其他套件管理工作後重試；若仍失敗，可在 Debian 終端機執行 dpkg --configure -a 和 apt-get --fix-broken install 查看錯誤。</string>
     <string name="linux_debian_install_timeout">Debian 基礎工具安裝逾時，請重試；重試時會檢查並恢復未完成的套件操作。</string>
     <string name="linux_debian_install_failed">Debian 基礎工具安裝失敗，請在 Debian 終端機檢查軟體來源、套件管理員占用和儲存空間。</string>
+    <string name="linux_launch_mount_failed">Linux 環境啟動或目錄掛載失敗，尚未開始安裝套件。請檢查 Root 授權、BusyBox、儲存空間及 /data/local/tmp 權限後重試。</string>
+    <string name="linux_proot_workspace_failed">免 Root Linux 環境工作目錄準備失敗，尚未開始安裝套件。請檢查內部儲存空間後重試。</string>
+    <string name="linux_process_start_failed">無法啟動 Linux 環境程序，尚未開始安裝套件。請檢查目前授權與執行環境後重試。</string>
 </resources>
