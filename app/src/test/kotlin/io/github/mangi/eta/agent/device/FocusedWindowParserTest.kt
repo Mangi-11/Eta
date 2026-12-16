@@ -16,6 +16,18 @@ class FocusedWindowParserTest {
 
         assertEquals("com.example.app", parsed?.packageName)
         assertEquals("com.example.app/.MainActivity", parsed?.component)
+        assertEquals(0, parsed?.userId)
+    }
+
+    @Test
+    fun `extracts cloned multi-user id from focused window`() {
+        val parsed = FocusedWindowParser.parse(
+            "mCurrentFocus=Window{1a2b3c4 u999 com.tencent.mm/com.tencent.mm.ui.LauncherUI}",
+        )
+
+        assertEquals("com.tencent.mm", parsed?.packageName)
+        assertEquals("com.tencent.mm/com.tencent.mm.ui.LauncherUI", parsed?.component)
+        assertEquals(999, parsed?.userId)
     }
 
     @Test
