@@ -1375,6 +1375,9 @@ internal class AgentBrowserSession(
         )
     }
 
+    // captureViewportBitmap 经 callOnMain 在主线程绘制 WebView，后续标注、裁剪与位图编码在浏览器执行线程完成；
+    // Lint ThreadConstraint 无法识别跨线程同步桥接。
+    @SuppressLint("ThreadConstraint")
     private fun screenshot(args: JSONObject): BrowserToolResult {
         val view = requirePage()
         val annotate = args.optBoolean("annotate", false)
