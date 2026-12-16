@@ -76,6 +76,8 @@
   <string name="skill_i18n_github_invalid_json">GitHub returned invalid JSON</string>
   <string name="skill_i18n_github_redirect_rejected">GitHub download redirected; access to another host was rejected</string>
   <string name="skill_i18n_github_rate_limited">GitHub rate limit reached; please try again later</string>
+  <string name="skill_i18n_github_rate_limited_minutes">GitHub rate limit reached; retry in about %1$d min or import the Skill via ZIP</string>
+  <string name="skill_i18n_github_rate_limited_seconds">GitHub rate limit reached; retry in about %1$d s or import the Skill via ZIP</string>
   <string name="skill_i18n_github_not_found">Public GitHub repository, ref, or path was not found</string>
   <string name="skill_i18n_github_request_failed">GitHub request failed (HTTP %1$d)</string>
   <string name="skill_i18n_github_request_cancelled">GitHub request was cancelled</string>

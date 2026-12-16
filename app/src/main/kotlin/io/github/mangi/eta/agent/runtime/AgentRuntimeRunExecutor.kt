@@ -126,6 +126,7 @@ internal class AgentRuntimeRunExecutor(
             val githubSkillSource = PublicGitHubSkillSource(
                 cacheRoot = appContext.cacheDir,
                 baseClient = AgentHttpClient.client,
+                sharedCache = PublicGitHubSkillSource.processCache,
             )
             val skillContext = SkillContext(
                 installedSkills = skillIndexService.listInstalledSkills()

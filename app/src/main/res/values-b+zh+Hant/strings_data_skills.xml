@@ -76,6 +76,8 @@
   <string name="skill_i18n_github_invalid_json">GitHub 傳回了無效 JSON</string>
   <string name="skill_i18n_github_redirect_rejected">GitHub 下載發生重新導向，已拒絕存取其他主機</string>
   <string name="skill_i18n_github_rate_limited">GitHub 請求受限，請稍後重試</string>
+  <string name="skill_i18n_github_rate_limited_minutes">GitHub 請求受限，請約 %1$d 分鐘後重試，或直接透過 ZIP 匯入</string>
+  <string name="skill_i18n_github_rate_limited_seconds">GitHub 請求受限，請約 %1$d 秒後重試，或直接透過 ZIP 匯入</string>
   <string name="skill_i18n_github_not_found">找不到公開 GitHub 儲存庫、ref 或路徑</string>
   <string name="skill_i18n_github_request_failed">GitHub 請求失敗（HTTP %1$d）</string>
   <string name="skill_i18n_github_request_cancelled">GitHub 請求已取消</string>

@@ -114,7 +114,7 @@ class AgentLocalSkillInstallIntegrationTest {
         assertFalse(json.getBoolean("scriptsExecuted"))
         assertEquals("demo-skill", json.getJSONArray("installed").getJSONObject(0).getString("id"))
         assertFalse(json.getJSONArray("installed").getJSONObject(0).has("description"))
-        assertTrue(requestedUrls.any { "/commits/$COMMIT_SHA" in it })
+        assertFalse(requestedUrls.any { "/commits/$COMMIT_SHA" in it })
         assertTrue(requestedUrls.any { "codeload.github.com/example/skills/zip/$COMMIT_SHA" in it })
         assertTrue(
             indexService.listSkillsForManagement(forceRefresh = true)
@@ -184,6 +184,108 @@ class AgentLocalSkillInstallIntegrationTest {
         )
         assertTrue(nextTurnResource.toString(), nextTurnResource.getBoolean("ok"))
         nextTurnTools.close()
+    }
+
+    @Test
+    fun rateLimitedGitHubApiStillInspectsAndInstallsViaSmartHttpAndCodeload() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val skillsRoot = temporaryFolder.newFolder("fallback-skills")
+        val indexService = SkillIndexService(context, skillsRoot)
+        val requestedUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                requestedUrls += request.url.toString()
+                when (request.url.host) {
+                    "api.github.com" -> Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(403)
+                        .message("Forbidden")
+                        .header("X-RateLimit-Remaining", "0")
+                        .body("""{"message":"API rate limit exceeded"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    "github.com" -> {
+                        val output = ByteArrayOutputStream()
+                        fun pkt(line: String) {
+                            val bytes = line.toByteArray(Charsets.UTF_8)
+                            output.write(String.format("%04x", bytes.size + 4).toByteArray(Charsets.US_ASCII))
+                            output.write(bytes)
+                        }
+                        pkt("# service=git-upload-pack\n")
+                        output.write("0000".toByteArray(Charsets.US_ASCII))
+                        pkt("$COMMIT_SHA HEAD\u0000symref=HEAD:refs/heads/main\n")
+                        pkt("$COMMIT_SHA refs/heads/main\n")
+                        output.write("0000".toByteArray(Charsets.US_ASCII))
+                        Response.Builder()
+                            .request(request)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(output.toByteArray().toResponseBody("application/x-git-upload-pack-advertisement".toMediaType()))
+                            .build()
+                    }
+                    "codeload.github.com" -> Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(repositoryZip().toResponseBody("application/zip".toMediaType()))
+                        .build()
+                    else -> error("unexpected host ${request.url.host}")
+                }
+            }
+            .build()
+        val source = PublicGitHubSkillSource(
+            cacheRoot = temporaryFolder.newFolder("fallback-cache"),
+            baseClient = client,
+        )
+        val tools = AgentLocalTools(
+            context = context,
+            logger = NoOpLogger,
+            githubSkillSource = source,
+            skillPackageInstaller = SkillPackageInstaller(skillsRoot, indexService),
+            skillIndexService = indexService,
+            skillLoader = SkillLoader(skillsRoot),
+            skillResourceReader = SkillResourceReader(skillsRoot),
+        )
+
+        val inspection = JSONObject(
+            tools.execute(
+                AgentModelClient.ToolCall(
+                    id = "inspect-fallback",
+                    name = "skills_inspect_github",
+                    argumentsJson = JSONObject()
+                        .put("repository", "example/skills")
+                        .toString(),
+                ),
+            ).content,
+        )
+        assertTrue(inspection.toString(), inspection.getBoolean("ok"))
+        assertEquals("main", inspection.getString("ref"))
+        assertEquals(COMMIT_SHA, inspection.getString("commitSha"))
+
+        val install = JSONObject(
+            tools.execute(
+                AgentModelClient.ToolCall(
+                    id = "install-fallback",
+                    name = "skills_install_from_github",
+                    argumentsJson = JSONObject()
+                        .put("repository", "example/skills")
+                        .put("paths", JSONArray().put("skills/demo"))
+                        .put("replaceExisting", false)
+                        .toString(),
+                ),
+            ).content,
+        )
+        assertTrue(install.toString(), install.getBoolean("ok"))
+        assertEquals("demo-skill", install.getJSONArray("installed").getJSONObject(0).getString("id"))
+        assertEquals(1, requestedUrls.count { "codeload.github.com/example/skills/zip/$COMMIT_SHA" in it })
+        assertTrue(
+            indexService.listSkillsForManagement(forceRefresh = true)
+                .any { it.id == "demo-skill" && it.enabled && it.source == "user" },
+        )
+        tools.close()
     }
 
     @Test
