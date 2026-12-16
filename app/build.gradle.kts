@@ -112,6 +112,10 @@ android {
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            // 运行期不读取的库内资源：commons-codec 的人名语音规则、仅完整 kotlin-reflect 使用的内建元数据、协程调试探针
+            excludes += "org/apache/commons/codec/language/**"
+            excludes += "kotlin/**.kotlin_builtins"
+            excludes += "DebugProbesKt.bin"
         }
     }
 
