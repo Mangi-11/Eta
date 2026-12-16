@@ -85,8 +85,7 @@ class AgentExecutionServiceTest {
             status = AgentOverlayStatus.RunningTool("tap_element"),
             activeRunCount = 1,
             conversationId = "conv-42",
-            startedAtEpochMs = 1_700_000_000_000L,
-            taskTitle = TASK_TITLE,
+            taskTitle = MODEL_TITLE,
         )
         shadowOf(Looper.getMainLooper()).idle()
         val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
@@ -94,23 +93,19 @@ class AgentExecutionServiceTest {
             val notification = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
             assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
             assertLiveUpdateEligible(notification)
-            assertEquals(TASK_TITLE, notification.title())
-            // 正文必须非空：AOSP 模板在仅有标题时会让左侧图标压住操作按钮。
-            assertEquals(context.getString(R.string.tool_tap_element), notification.text())
+            assertEquals(MODEL_TITLE, notification.title())
+            val expectedText = context.getString(R.string.tool_tap_element)
+            assertEquals(expectedText, notification.text())
             assertNull(notification.getLargeIcon())
-            assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            // 不启用 Chronometer，避免 ColorOS 流体云用计时器独占正文槽位导致动作文案消失。
+            assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
             assertEquals(context.getString(R.string.execution_chip_running), notification.extras.getString("android.shortCriticalText"))
-            assertEquals(
-                listOf(
-                    context.getString(R.string.execution_action_open),
-                    context.getString(R.string.execution_action_stop),
-                ),
-                notification.actions.map { it.title.toString() },
-            )
+            assertTrue(notification.actions.isNullOrEmpty())
             assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
             val publicVersion = requireNotNull(notification.publicVersion)
-            assertEquals(context.getString(R.string.execution_title), publicVersion.title())
-            assertEquals(context.getString(R.string.execution_chip_running), publicVersion.text())
+            assertEquals(MODEL_TITLE, publicVersion.title())
+            assertEquals(expectedText, publicVersion.text())
             val launchIntent = shadowOf(notification.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN_CONVERSATION_ID, launchIntent.action)
             assertEquals("conv-42", launchIntent.getStringExtra(MainActivity.EXTRA_CONVERSATION_ID))
@@ -121,15 +116,14 @@ class AgentExecutionServiceTest {
                 status = AgentOverlayStatus.RunningTool("tap_element"),
                 activeRunCount = 1,
                 conversationId = "conv-42",
-                startedAtEpochMs = 1_700_000_000_000L,
-                taskTitle = TASK_TITLE,
+                taskTitle = MODEL_TITLE,
                 suppressLiveUpdate = true,
             )
             shadowOf(Looper.getMainLooper()).idle()
             val demoted = activeNotification(context)
             assertFalse(demoted.extras.getBoolean("android.requestPromotedOngoing"))
             assertNull(demoted.extras.getString("android.shortCriticalText"))
-            assertEquals(TASK_TITLE, demoted.title())
+            assertEquals(MODEL_TITLE, demoted.title())
             assertTrue(demoted.flags and Notification.FLAG_ONGOING_EVENT != 0)
         } finally {
             AgentExecutionService.release(leaseId)
@@ -140,32 +134,37 @@ class AgentExecutionServiceTest {
 
     @Test
     @Config(sdk = [36])
-    fun lockScreenRedactsTaskTitleUntilUserUnlocks() {
+    fun lockScreenKeepsModelTitleAndRedactsBackgroundCommandText() {
         val context = RuntimeEnvironment.getApplication()
         val leaseId = "test:lock-screen"
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
         AgentExecutionService.updateRunStatus(
             context = context,
-            status = AgentOverlayStatus.Reasoning,
+            status = AgentOverlayStatus.RunningTool("web_search"),
             activeRunCount = 1,
-            taskTitle = TASK_TITLE,
+            taskTitle = MODEL_TITLE,
         )
         shadowOf(Looper.getMainLooper()).idle()
         val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
         try {
-            assertEquals(TASK_TITLE, requireNotNull(shadowOf(controller.get()).lastForegroundNotification).title())
-
             context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
             shadowOf(Looper.getMainLooper()).idle()
-            val locked = activeNotification(context)
-            assertEquals(context.getString(R.string.execution_title), locked.title())
-            assertEquals(context.getString(R.string.overlay_reasoning), locked.text())
-            assertLiveUpdateEligible(locked)
+            val lockedRun = activeNotification(context)
+            assertEquals(MODEL_TITLE, lockedRun.title())
+            assertEquals(context.getString(R.string.tool_web_search), lockedRun.text())
+            assertLiveUpdateEligible(lockedRun)
+
+            // 切回仅后台命令的普通通知时，息屏态仍隐藏原始命令文本，解锁后恢复。
+            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
+            AgentExecutionService.updateBackgroundCommands(listOf("logcat -f /data/local/tmp/eta/test.log"))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(context.getString(R.string.execution_bg_cmd_open_hint), activeNotification(context).text())
 
             context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
             shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(TASK_TITLE, activeNotification(context).title())
+            assertEquals("logcat -f /data/local/tmp/eta/test.log", activeNotification(context).text())
         } finally {
+            AgentExecutionService.updateBackgroundCommands(emptyList())
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -176,11 +175,18 @@ class AgentExecutionServiceTest {
     @Config(sdk = [36])
     fun multipleRunsUseTaskCountAsTitle() {
         val context = RuntimeEnvironment.getApplication()
-        val content = ExecutionNotificationContent.of(context.resources, AgentOverlayStatus.GeneratingAnswer, 3, TASK_TITLE)
+        val content = ExecutionNotificationContent.of(context.resources, AgentOverlayStatus.GeneratingAnswer, 3, MODEL_TITLE)
         assertEquals(context.resources.getQuantityString(R.plurals.execution_title_tasks, 3, 3), content.title)
         assertEquals(content.title, content.publicTitle)
         assertEquals(context.getString(R.string.overlay_generating_answer), content.text)
         assertEquals(context.getString(R.string.execution_chip_answering), content.chipText)
+    }
+
+    @Test
+    fun modelLabelPrefersDisplayNameAndStripsProviderPrefix() {
+        assertEquals("Hy4 Flash", executionModelLabel("Hy4 Flash", "google/hy4-flash"))
+        assertEquals("gemini-2.5-flash", executionModelLabel("  ", "models/gemini-2.5-flash"))
+        assertEquals("", executionModelLabel("", "  "))
     }
 
     @Test
@@ -253,6 +259,6 @@ class AgentExecutionServiceTest {
     private fun Notification.text(): String? = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
     private companion object {
-        const val TASK_TITLE = "帮我订明天去上海的高铁"
+        const val MODEL_TITLE = "Hy4 Flash"
     }
 }

@@ -1132,17 +1132,16 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             conversationId = conversationId,
             archivedSource = archive?.first.orEmpty(),
             archivedKey = archive?.second.orEmpty(),
-            startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
             taskTitle = targetRun?.request?.let(::executionTaskTitle).orEmpty(),
             suppressLiveUpdate = suppressLiveUpdate,
         )
     }
 
-    /** 定时任务用任务名；普通对话用本轮提问摘要；压缩与重写等内部操作没有用户任务可展示。 */
+    /** 定时任务用任务名；其余运行用当前模型名（优先显示名，回退模型 ID）。 */
     private fun executionTaskTitle(request: AgentRuntimeWire.RunRequest): String {
-        scheduledRunContext(request)?.let { return executionTaskSummary(it.taskName) }
-        if (request.operation != AgentRuntimeWire.OP_CHAT) return ""
-        return executionTaskSummary(request.prompt)
+        val scheduledName = scheduledRunContext(request)?.taskName?.let(::executionTaskSummary).orEmpty()
+        if (scheduledName.isNotEmpty()) return scheduledName
+        return executionModelLabel(request.config.modelDisplayName, request.config.model)
     }
 
     private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean =

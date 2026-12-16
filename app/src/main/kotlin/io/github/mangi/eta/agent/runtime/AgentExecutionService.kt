@@ -37,7 +37,7 @@ internal class AgentExecutionService : Service() {
 
     /**
      * 系统「锁屏显示敏感内容」默认允许，VISIBILITY_PRIVATE 只在用户主动关闭时才生效；
-     * 任务原文可能很私密，因此息屏或锁定期间主动改发脱敏内容。
+     * 后台命令通知的正文可能包含敏感命令，因此在息屏或锁定期间主动改发脱敏内容。
      * 息屏时键盘锁可能延迟上锁，故 SCREEN_OFF 即视为锁定，直到 USER_PRESENT 或亮屏且未上锁。
      */
     private var lockScreenRedacted = false
@@ -138,7 +138,6 @@ internal class AgentExecutionService : Service() {
         val conversationIdSnapshot = currentConversationId
         val archivedSourceSnapshot = currentArchivedSource
         val archivedKeySnapshot = currentArchivedKey
-        val startedAtSnapshot = currentStartedAtEpochMs
 
         val openIntent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -194,14 +193,11 @@ internal class AgentExecutionService : Service() {
             .setOngoing(true)
 
         when (content.kind) {
+            // Live Update 卡片保持极简（模型名 + 当前动作），不启用 Chronometer（ColorOS 开启后会用计时器独占正文槽位并忽略 contentText），
+            // 也不放操作按钮，点按卡片直达对话，仅在状态变化时刷新。
             ExecutionNotificationContent.Kind.AGENT_RUN -> {
-                builder
-                    .addAction(0, getString(R.string.execution_action_open), open)
-                    .addAction(0, getString(R.string.execution_action_stop), stop)
-                if (startedAtSnapshot > 0L) {
-                    builder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
-                    publicBuilder.setWhen(startedAtSnapshot).setShowWhen(true).setUsesChronometer(true)
-                }
+                builder.setShowWhen(false)
+                publicBuilder.setShowWhen(false)
             }
             ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS -> builder
                 .addAction(0, getString(R.string.execution_action_open), tap)
@@ -233,7 +229,6 @@ internal class AgentExecutionService : Service() {
         private var currentConversationId: String = ""
         private var currentArchivedSource: String = ""
         private var currentArchivedKey: String = ""
-        private var currentStartedAtEpochMs: Long = 0L
         private var currentTaskTitle: String = ""
         private var backgroundCommandLabels: List<String> = emptyList()
         private var suppressLiveUpdate: Boolean = false
@@ -250,7 +245,6 @@ internal class AgentExecutionService : Service() {
             conversationId: String = "",
             archivedSource: String = "",
             archivedKey: String = "",
-            startedAtEpochMs: Long = 0L,
             taskTitle: String = "",
             suppressLiveUpdate: Boolean = false,
         ) {
@@ -260,13 +254,12 @@ internal class AgentExecutionService : Service() {
                 currentConversationId = conversationId
                 currentArchivedSource = archivedSource
                 currentArchivedKey = archivedKey
-                currentStartedAtEpochMs = startedAtEpochMs
                 currentTaskTitle = taskTitle
                 this.suppressLiveUpdate = suppressLiveUpdate
                 val count = if (activeRunCount > 0) activeRunCount else leases.count()
                 val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle, backgroundCommandLabels)
                 val signature = listOf(
-                    content, conversationId, archivedSource, archivedKey, startedAtEpochMs, suppressLiveUpdate,
+                    content, conversationId, archivedSource, archivedKey, suppressLiveUpdate,
                 ).joinToString("|")
                 if (signature == publishedSignature) return@post
                 publishedSignature = signature
