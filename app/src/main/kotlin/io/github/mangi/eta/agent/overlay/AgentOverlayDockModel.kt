@@ -125,6 +125,14 @@ internal data class OverlayWindowBounds(
     val height: Int,
 )
 
+/** 收起态三层外壳（顶栏胶囊、侧边微缩件、贴边光刃耳标）的合成透明度。 */
+@Immutable
+internal data class OverlayCoverAlphas(
+    val capsule: Float,
+    val mini: Float,
+    val peek: Float,
+)
+
 internal object AgentOverlayDockGeometry {
     /** 虚拟屏首次自动归边的默认右上黄金高度比例：避开顶栏 AppBar，同时远离下半屏侧滑返回热区。 */
     const val DEFAULT_SIDE_VERTICAL_FRACTION = 0.12f
@@ -391,6 +399,35 @@ internal object AgentOverlayDockGeometry {
     fun anchorToPeekProgress(anchor: OverlayAnchor): Float = when (anchor) {
         is OverlayAnchor.EdgePeek -> 1f
         OverlayAnchor.TopCenter, is OverlayAnchor.SideMini -> 0f
+    }
+
+    /**
+     * 计算收起态三层内容在当前变形与展开进度下的透明度。
+     *
+     * 各衰减因子必须先独立截断到 `[0f, 1f]` 再相乘，避免 `miniProgress` 与 `peekProgress`
+     * 同时超过淡出阈值时负负得正、导致顶栏胶囊或微缩层在贴边耳标中泄漏。
+     */
+    fun resolveCoverAlphas(
+        miniProgress: Float,
+        peekProgress: Float,
+        expandProgress: Float,
+    ): OverlayCoverAlphas {
+        val miniP = miniProgress.coerceIn(0f, 1f)
+        val peekP = peekProgress.coerceIn(0f, 1f)
+        val exp = expandProgress.coerceIn(0f, 1f)
+        val coverVisibility = (1f - exp * 1.65f).coerceIn(0f, 1f)
+        val capsuleAlpha = (1f - miniP * 1.45f).coerceIn(0f, 1f) *
+            (1f - peekP * 2f).coerceIn(0f, 1f) *
+            coverVisibility
+        val miniAlpha = ((miniP - 0.12f) / 0.88f).coerceIn(0f, 1f) *
+            (1f - peekP * 1.35f).coerceIn(0f, 1f) *
+            coverVisibility
+        val peekAlpha = ((peekP - 0.18f) / 0.82f).coerceIn(0f, 1f) * coverVisibility
+        return OverlayCoverAlphas(
+            capsule = capsuleAlpha,
+            mini = miniAlpha,
+            peek = peekAlpha,
+        )
     }
 
     private fun verticalTrackBounds(

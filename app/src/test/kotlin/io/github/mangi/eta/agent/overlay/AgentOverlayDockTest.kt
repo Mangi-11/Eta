@@ -221,6 +221,69 @@ class AgentOverlayDockTest {
         assertEquals(OverlayAnchor.TopCenter, savedTop.anchor)
     }
 
+    @Test
+    fun coverAlphasKeepEdgePeekFreeOfCapsuleAndMiniLeakage() {
+        val topAlphas = AgentOverlayDockGeometry.resolveCoverAlphas(
+            miniProgress = AgentOverlayDockGeometry.anchorToMiniProgress(OverlayAnchor.TopCenter),
+            peekProgress = AgentOverlayDockGeometry.anchorToPeekProgress(OverlayAnchor.TopCenter),
+            expandProgress = 0f,
+        )
+        assertEquals(1f, topAlphas.capsule, 0.001f)
+        assertEquals(0f, topAlphas.mini, 0.001f)
+        assertEquals(0f, topAlphas.peek, 0.001f)
+
+        val sideMiniAnchor = OverlayAnchor.SideMini(OverlayDockEdge.LEFT, 0.3f)
+        val miniAlphas = AgentOverlayDockGeometry.resolveCoverAlphas(
+            miniProgress = AgentOverlayDockGeometry.anchorToMiniProgress(sideMiniAnchor),
+            peekProgress = AgentOverlayDockGeometry.anchorToPeekProgress(sideMiniAnchor),
+            expandProgress = 0f,
+        )
+        assertEquals(0f, miniAlphas.capsule, 0.001f)
+        assertEquals(1f, miniAlphas.mini, 0.001f)
+        assertEquals(0f, miniAlphas.peek, 0.001f)
+
+        for (edge in OverlayDockEdge.entries) {
+            val peekAnchor = OverlayAnchor.EdgePeek(edge, 0.3f)
+            val peekAlphas = AgentOverlayDockGeometry.resolveCoverAlphas(
+                miniProgress = AgentOverlayDockGeometry.anchorToMiniProgress(peekAnchor),
+                peekProgress = AgentOverlayDockGeometry.anchorToPeekProgress(peekAnchor),
+                expandProgress = 0f,
+            )
+            assertEquals("EdgePeek($edge) must not leak capsule layer", 0f, peekAlphas.capsule, 0.001f)
+            assertEquals("EdgePeek($edge) must not leak mini layer", 0f, peekAlphas.mini, 0.001f)
+            assertEquals("EdgePeek($edge) must show peek blade at full opacity", 1f, peekAlphas.peek, 0.001f)
+        }
+
+        // 侧边拖入边缘过渡区（miniP=1, peekP=0.6..0.85）以及极端组合（miniP=0, peekP=1）均不得负负得正泄漏。
+        val draggingIntoPeek = AgentOverlayDockGeometry.resolveCoverAlphas(
+            miniProgress = 1f,
+            peekProgress = 0.85f,
+            expandProgress = 0f,
+        )
+        assertEquals(0f, draggingIntoPeek.capsule, 0.001f)
+        assertEquals(0f, draggingIntoPeek.mini, 0.001f)
+        assertTrue(draggingIntoPeek.peek > 0.7f)
+
+        val crossExtreme = AgentOverlayDockGeometry.resolveCoverAlphas(
+            miniProgress = 0f,
+            peekProgress = 1f,
+            expandProgress = 0f,
+        )
+        assertEquals(0f, crossExtreme.capsule, 0.001f)
+        assertEquals(0f, crossExtreme.mini, 0.001f)
+        assertEquals(1f, crossExtreme.peek, 0.001f)
+
+        // 展开舞台完全显现时三层收起态外壳均应归零。
+        val expanded = AgentOverlayDockGeometry.resolveCoverAlphas(
+            miniProgress = 1f,
+            peekProgress = 1f,
+            expandProgress = 1f,
+        )
+        assertEquals(0f, expanded.capsule, 0.001f)
+        assertEquals(0f, expanded.mini, 0.001f)
+        assertEquals(0f, expanded.peek, 0.001f)
+    }
+
     private class InMemorySharedPreferences : SharedPreferences {
         private val data = linkedMapOf<String, Any?>()
 

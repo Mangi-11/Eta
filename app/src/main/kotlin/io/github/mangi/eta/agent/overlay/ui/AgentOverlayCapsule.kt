@@ -466,10 +466,14 @@ private fun SpatialVesselPositioner(
                 val vesselW = liveRect.width.roundToInt().coerceAtLeast(1)
                 val vesselH = liveRect.height.roundToInt().coerceAtLeast(1)
 
-                val coverVisibility = (1f - exp * 1.65f).coerceIn(0f, 1f)
-                val capsuleAlpha = ((1f - miniP * 1.45f) * (1f - peekP * 2f) * coverVisibility).coerceIn(0f, 1f)
-                val miniAlpha = (((miniP - 0.12f) / 0.88f) * (1f - peekP * 1.35f) * coverVisibility).coerceIn(0f, 1f)
-                val peekAlpha = (((peekP - 0.18f) / 0.82f) * coverVisibility).coerceIn(0f, 1f)
+                val coverAlphas = AgentOverlayDockGeometry.resolveCoverAlphas(
+                    miniProgress = miniP,
+                    peekProgress = peekP,
+                    expandProgress = exp,
+                )
+                val capsuleAlpha = coverAlphas.capsule
+                val miniAlpha = coverAlphas.mini
+                val peekAlpha = coverAlphas.peek
 
                 // 胶囊行固定以标准胶囊宽度测量，确保向侧边收缩及拖回顶中过程中文字与微缩镜不重排跳动。
                 val nominalCapsuleW = AgentOverlayDockGeometry.topCapsuleWidth(metrics, virtualDisplayActive)
