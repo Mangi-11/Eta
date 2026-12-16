@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -22,12 +21,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,13 +69,13 @@ internal fun OverlayPhaseIndicator(
         return
     }
     val transition = rememberInfiniteTransition(label = "overlay_phase_indicator")
-    val rotation by transition.animateFloat(
+    val rotationState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
         label = "overlay_phase_rotation",
     )
-    val breathe by transition.animateFloat(
+    val breatheState = transition.animateFloat(
         initialValue = 0.55f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
@@ -84,19 +84,23 @@ internal fun OverlayPhaseIndicator(
     Box(
         modifier = Modifier
             .size(size)
-            .graphicsLayer { rotationZ = rotation }
-            .drawBehind {
+            .graphicsLayer { rotationZ = rotationState.value }
+            .drawWithCache {
                 val radius = this.size.minDimension / 2f
                 val center = Offset(radius, radius)
-                drawCircle(accent.copy(alpha = 0.18f), radius)
-                drawArc(
-                    brush = Brush.sweepGradient(listOf(Color.Transparent, accent), center),
-                    startAngle = 0f,
-                    sweepAngle = 300f,
-                    useCenter = false,
-                    style = Stroke(radius * 0.34f, cap = StrokeCap.Round),
-                )
-                drawCircle(accent.copy(alpha = breathe), radius * 0.26f, center)
+                val sweepBrush = Brush.sweepGradient(listOf(Color.Transparent, accent), center)
+                val arcStroke = Stroke(radius * 0.34f, cap = StrokeCap.Round)
+                onDrawBehind {
+                    drawCircle(accent.copy(alpha = 0.18f), radius)
+                    drawArc(
+                        brush = sweepBrush,
+                        startAngle = 0f,
+                        sweepAngle = 300f,
+                        useCenter = false,
+                        style = arcStroke,
+                    )
+                    drawCircle(accent.copy(alpha = breatheState.value), radius * 0.26f, center)
+                }
             },
     )
 }
@@ -123,11 +127,9 @@ internal fun VirtualDisplayMiniPip(
     }
 
     val innerShape = RoundedCornerShape(10.5.dp)
-    val innerBorder = lerp(
-        MiuixTheme.colorScheme.onSurface.copy(alpha = if (phase == AgentOverlayPhase.PAUSED) 0.28f else 0.12f),
-        accent.copy(alpha = 0.88f),
-        if (phase == AgentOverlayPhase.PAUSED) 0.65f else pulse.value,
-    )
+    val idleBorderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = if (phase == AgentOverlayPhase.PAUSED) 0.28f else 0.12f)
+    val activeBorderColor = accent.copy(alpha = 0.88f)
+    val isPaused = phase == AgentOverlayPhase.PAUSED
 
     Box(
         modifier = modifier
@@ -135,7 +137,24 @@ internal fun VirtualDisplayMiniPip(
             .padding(3.dp)
             .clip(innerShape)
             .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-            .border(width = 0.85.dp, color = innerBorder, shape = innerShape),
+            .drawWithContent {
+                drawContent()
+                val borderColor = lerp(
+                    idleBorderColor,
+                    activeBorderColor,
+                    if (isPaused) 0.65f else pulse.value,
+                )
+                val strokePx = 0.85.dp.toPx()
+                val inset = strokePx / 2f
+                val corner = CornerRadius(10.5.dp.toPx() - inset, 10.5.dp.toPx() - inset)
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx),
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         val frame = snapshot.frame
@@ -155,20 +174,27 @@ internal fun VirtualDisplayMiniPip(
         }
 
         val effect = snapshot.touchEffect
-        if (effect != null && pulse.value > 0.02f) {
+        if (effect != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = pulse.value
+                if (p <= 0.02f) return@Canvas
                 when (effect) {
                     is VirtualTouchEffect.Tap -> {
                         val center = Offset(effect.normalizedX * size.width, effect.normalizedY * size.height)
-                        val r = (3.5.dp + 5.dp * (1f - pulse.value)).toPx()
+                        val r = (3.5.dp + 5.dp * (1f - p)).toPx()
                         drawCircle(
-                            color = accent.copy(alpha = 0.28f * pulse.value),
+                            color = accent.copy(alpha = 0.24f * p),
                             radius = r,
                             center = center,
                         )
                         drawCircle(
-                            color = accent.copy(alpha = 0.92f * pulse.value),
-                            radius = 2.6.dp.toPx(),
+                            color = accent.copy(alpha = 0.92f * p),
+                            radius = 2.4.dp.toPx(),
+                            center = center,
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.9f * p),
+                            radius = 1.05.dp.toPx(),
                             center = center,
                         )
                     }
@@ -176,15 +202,19 @@ internal fun VirtualDisplayMiniPip(
                         val start = Offset(effect.startX * size.width, effect.startY * size.height)
                         val end = Offset(effect.endX * size.width, effect.endY * size.height)
                         drawLine(
-                            color = accent.copy(alpha = 0.65f * pulse.value),
+                            brush = Brush.linearGradient(
+                                listOf(Color.Transparent, accent.copy(alpha = 0.72f * p)),
+                                start = start,
+                                end = end,
+                            ),
                             start = start,
                             end = end,
                             strokeWidth = 1.8.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
                         drawCircle(
-                            color = accent.copy(alpha = 0.92f * pulse.value),
-                            radius = 2.8.dp.toPx(),
+                            color = accent.copy(alpha = 0.92f * p),
+                            radius = 2.6.dp.toPx(),
                             center = end,
                         )
                     }
@@ -254,16 +284,16 @@ internal fun OverlayEdgePeekBlade(
         }
     }
 
-    val breathe = if (phase == AgentOverlayPhase.RUNNING) {
+    val breatheState = if (phase == AgentOverlayPhase.RUNNING) {
         val transition = rememberInfiniteTransition(label = "edge_peek_breathe")
         transition.animateFloat(
             initialValue = 0.48f,
             targetValue = 0.95f,
             animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
             label = "edge_peek_alpha",
-        ).value
+        )
     } else {
-        0.88f
+        null
     }
 
     Box(
@@ -275,6 +305,7 @@ internal fun OverlayEdgePeekBlade(
             )
             .drawBehind {
                 val p = pulse.value
+                val breathe = breatheState?.value ?: 0.88f
                 val bladeW = (3.dp + 1.2.dp * p).toPx().coerceAtMost(size.width)
                 val bladeH = (22.dp + 6.dp * p).toPx().coerceAtMost(size.height * 0.76f)
                 val left = (size.width - bladeW) * 0.5f

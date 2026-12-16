@@ -34,9 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,11 +80,8 @@ internal fun VirtualDisplayMicroLens(
         }
     }
 
-    val borderColor = androidx.compose.ui.graphics.lerp(
-        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-        accent.copy(alpha = 0.78f),
-        pulse.value,
-    )
+    val idleBorder = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    val activeBorder = accent.copy(alpha = 0.78f)
     val lensShape = RoundedCornerShape(6.dp)
 
     Box(
@@ -94,7 +94,19 @@ internal fun VirtualDisplayMicroLens(
             }
             .clip(lensShape)
             .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-            .border(width = 0.85.dp, color = borderColor, shape = lensShape),
+            .drawWithContent {
+                drawContent()
+                val strokePx = 0.85.dp.toPx()
+                val inset = strokePx / 2f
+                val corner = CornerRadius(6.dp.toPx() - inset, 6.dp.toPx() - inset)
+                drawRoundRect(
+                    color = androidx.compose.ui.graphics.lerp(idleBorder, activeBorder, pulse.value),
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx),
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         val frame = snapshot.frame
@@ -114,15 +126,17 @@ internal fun VirtualDisplayMicroLens(
             )
         }
         val effect = snapshot.touchEffect
-        if (effect != null && pulse.value > 0.02f) {
+        if (effect != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val p = pulse.value
+                if (p <= 0.02f) return@Canvas
                 val (nx, ny) = when (effect) {
                     is VirtualTouchEffect.Tap -> effect.normalizedX to effect.normalizedY
                     is VirtualTouchEffect.Swipe -> effect.endX to effect.endY
                 }
                 val center = Offset(nx * size.width, ny * size.height)
                 drawCircle(
-                    color = accent.copy(alpha = 0.85f * pulse.value),
+                    color = accent.copy(alpha = 0.85f * p),
                     radius = 2.2.dp.toPx(),
                     center = center,
                 )
@@ -341,7 +355,7 @@ private fun StagePillButton(
 }
 
 /**
- * 画布内生微距触控光效：点击呈现双层阻尼水波纹，滑动呈现流光尾迹。
+ * 画布内生微距触控光效：与物理屏共享同一套克制极简光学语言，进度仅在 Canvas 绘制阶段读取（零帧重组）。
  */
 @Composable
 private fun VirtualTouchEffectOverlay(
@@ -350,81 +364,64 @@ private fun VirtualTouchEffectOverlay(
 ) {
     if (effect == null) return
     val progress = remember(effect.sequence) { Animatable(0f) }
+    val wakePath = remember(effect.sequence) { Path() }
+    val corePath = remember(effect.sequence) { Path() }
     LaunchedEffect(effect.sequence) {
         val duration = when (effect) {
-            is VirtualTouchEffect.Tap -> if (effect.longPress) 540 else 380
-            is VirtualTouchEffect.Swipe -> effect.durationMs.coerceIn(240, 900)
+            is VirtualTouchEffect.Tap -> if (effect.longPress) {
+                GestureMotionSpec.clampLongPressHoldMs(effect.durationMs) + GestureMotionSpec.LONG_PRESS_RELEASE_MS
+            } else {
+                GestureMotionSpec.TAP_TOTAL_MS
+            }
+            is VirtualTouchEffect.Swipe -> {
+                GestureMotionSpec.clampSwipeMoveMs(effect.durationMs) + GestureMotionSpec.SWIPE_RELEASE_MS
+            }
         }
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = duration,
-                easing = if (effect is VirtualTouchEffect.Tap) FastOutSlowInEasing else LinearEasing,
+                easing = LinearEasing,
             ),
         )
     }
 
-    val p = progress.value
-    if (p >= 0.99f) return
-
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val p = progress.value
+        if (p >= 0.999f) return@Canvas
         when (effect) {
             is VirtualTouchEffect.Tap -> {
-                val cx = effect.normalizedX * size.width
-                val cy = effect.normalizedY * size.height
-                val center = Offset(cx, cy)
-                val maxRadius = (if (effect.longPress) 20.dp else 15.dp).toPx()
-                val minRadius = 3.5.dp.toPx()
-                val radius = lerp(minRadius, maxRadius, p)
-                val fade = (1f - p).coerceIn(0f, 1f)
-
-                drawCircle(
-                    color = accent.copy(alpha = 0.18f * fade),
-                    radius = radius,
-                    center = center,
-                )
-                drawCircle(
-                    color = accent.copy(alpha = 0.88f * fade),
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = 1.6.dp.toPx()),
-                )
-                drawCircle(
-                    color = accent.copy(alpha = 0.92f * (1f - p * 0.7f)),
-                    radius = 2.8.dp.toPx(),
-                    center = center,
-                )
+                val center = Offset(effect.normalizedX * size.width, effect.normalizedY * size.height)
+                if (effect.longPress) {
+                    drawMinimalLongPressCue(
+                        center = center,
+                        progress = p,
+                        holdDurationMs = GestureMotionSpec.clampLongPressHoldMs(effect.durationMs),
+                        accent = accent,
+                        scale = VIRTUAL_TOUCH_SCALE,
+                    )
+                } else {
+                    drawMinimalTapCue(
+                        center = center,
+                        progress = p,
+                        accent = accent,
+                        scale = VIRTUAL_TOUCH_SCALE,
+                    )
+                }
             }
 
-            is VirtualTouchEffect.Swipe -> {
-                val sx = effect.startX * size.width
-                val sy = effect.startY * size.height
-                val ex = effect.endX * size.width
-                val ey = effect.endY * size.height
-                val curX = lerp(sx, ex, p)
-                val curY = lerp(sy, ey, p)
-                val fade = if (p < 0.75f) 1f else (1f - (p - 0.75f) / 0.25f).coerceIn(0f, 1f)
-
-                drawLine(
-                    color = accent.copy(alpha = 0.55f * fade),
-                    start = Offset(sx, sy),
-                    end = Offset(curX, curY),
-                    strokeWidth = 2.2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(
-                    color = accent.copy(alpha = 0.9f * fade),
-                    radius = 4.2.dp.toPx(),
-                    center = Offset(curX, curY),
-                )
-                drawCircle(
-                    color = accent.copy(alpha = 0.36f * fade),
-                    radius = 8.5.dp.toPx(),
-                    center = Offset(curX, curY),
-                    style = Stroke(width = 1.2.dp.toPx()),
-                )
-            }
+            is VirtualTouchEffect.Swipe -> drawMinimalSwipeCue(
+                start = Offset(effect.startX * size.width, effect.startY * size.height),
+                end = Offset(effect.endX * size.width, effect.endY * size.height),
+                progress = p,
+                moveDurationMs = GestureMotionSpec.clampSwipeMoveMs(effect.durationMs),
+                isScrollAction = effect.isScrollAction,
+                accent = accent,
+                scale = VIRTUAL_TOUCH_SCALE,
+                wakePath = wakePath,
+                corePath = corePath,
+            )
         }
     }
 }
@@ -482,6 +479,7 @@ internal fun VirtualDisplayMaterializeOverlay(
     }
 }
 
+private const val VIRTUAL_TOUCH_SCALE = 0.64f
 private val StageMattePadding = 10.dp
 private val StageCanvasCorner = 18.dp
 internal val StageCanvasHeight = 336.dp

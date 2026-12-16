@@ -37,6 +37,7 @@ import io.github.mangi.eta.agent.overlay.OverlayAnchor
 import io.github.mangi.eta.agent.overlay.OverlayCardMetrics
 import io.github.mangi.eta.agent.overlay.OverlayDockEdge
 import io.github.mangi.eta.agent.overlay.OverlayViewport
+import io.github.mangi.eta.agent.overlay.ui.AgentGestureOverlayLayer
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayCapsule
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGestureEngine
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGlow
@@ -299,6 +300,7 @@ internal class AgentRuntimeOverlayHost(
                     corners = screenCornerRadii(),
                     virtualDisplay = virtualDisplayState.value,
                 )
+                AgentGestureOverlayLayer()
                 AgentOverlayCapsule(
                     state = state.value,
                     spatialState = spatialState,
