@@ -539,7 +539,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 conversationKey = conversationKey,
                 title = normalized.take(40),
             )
-            val result = runtimeClient.run(
+            val outcome = runtimeClient.run(
                 request = AgentRuntimeWire.RunRequest(
                     runId = runId,
                     prompt = normalized,
@@ -557,6 +557,8 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 ),
                 onEvent = { event -> handleRuntimeEvent(runId, event) },
             )
+            val result = (outcome as? AgentRuntimeClient.RunOutcome.Completed)?.result
+                ?: return@launch
             val shouldStopAfterResult = withContext(Dispatchers.Main.immediate) {
                 if (activeRunId != runId) return@withContext false
                 flushPendingDelta(runId)

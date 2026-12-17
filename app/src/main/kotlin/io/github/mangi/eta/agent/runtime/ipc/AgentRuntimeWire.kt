@@ -5,7 +5,10 @@ import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 
 import android.content.ComponentName
 import android.content.Intent
+import android.os.Binder
 import android.os.Bundle
+import android.os.Message
+import android.os.Messenger
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import io.github.mangi.eta.agent.model.AgentConversationCodec
@@ -439,6 +442,53 @@ internal object AgentRuntimeWire {
             )
         } catch (throwable: Throwable) {
             closeImageDescriptors(bundle)
+            throw throwable
+        }
+    }
+
+    /**
+     * 发送 `MSG_START_RUN`。
+     *
+     * 同进程 [Messenger] 不经过 Binder Parcel 序列化，必须像 [AgentWireText] 一样显式复制图片描述符所有权，
+     * 使调用方在发送返回后即可立即关闭自身的传输资源，无需与 Runtime 后台物化竞态。
+     */
+    fun sendStartRequest(target: Messenger, message: Message) {
+        val original = message.data
+        var localCopy: Bundle? = null
+        var sentThroughWireText = false
+        try {
+            if (target.binder is Binder) {
+                val copy = duplicateImageDescriptorsForLocalSend(original)
+                localCopy = copy
+                message.data = copy
+            }
+            sentThroughWireText = true
+            AgentWireText.send(target, message)
+            localCopy = null
+        } finally {
+            localCopy?.let(::closeImageDescriptors)
+            if (!sentThroughWireText) AgentWireText.close(original)
+        }
+    }
+
+    private fun duplicateImageDescriptorsForLocalSend(bundle: Bundle): Bundle {
+        val copy = Bundle(bundle)
+        val images = bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java) ?: return copy
+        val copiedImages = ArrayList<Bundle>(images.size)
+        try {
+            images.forEach { image ->
+                val imageCopy = Bundle(image)
+                image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.let { fd ->
+                    imageCopy.putParcelable(KEY_IMAGE_FD, fd.dup())
+                }
+                copiedImages += imageCopy
+            }
+            copy.putParcelableArrayList(KEY_IMAGES, copiedImages)
+            return copy
+        } catch (throwable: Throwable) {
+            copiedImages.forEach { image ->
+                runCatching { image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close() }
+            }
             throw throwable
         }
     }

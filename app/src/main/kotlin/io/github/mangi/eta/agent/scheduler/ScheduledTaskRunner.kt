@@ -395,10 +395,24 @@ internal object ScheduledTaskRunner {
                 AgentRuntimeClient(context, AndroidAgentLogger).cancelRun(runId)
             }
         }
-        val runResult = try {
+        val runOutcome = try {
             AgentRuntimeClient(context, AndroidAgentLogger).run(request) { _ -> }
         } finally {
             watchdog.cancel()
+        }
+        val runResult = when (runOutcome) {
+            is AgentRuntimeClient.RunOutcome.Completed -> runOutcome.result
+            AgentRuntimeClient.RunOutcome.Detached -> {
+                // 定时任务执行器自身持有运行记录与看门狗，等待意外中断时显式取消孤儿运行，保持库与 Runtime 一致。
+                runCatching { AgentRuntimeClient(context, AndroidAgentLogger).cancelRun(runId) }
+                AgentRuntimeWire.RunResult(
+                    runId = runId,
+                    ok = false,
+                    content = "",
+                    error = context.getString(R.string.runtime_err_wait_interrupted),
+                    contextSnapshotRef = runId,
+                )
+            }
         }
 
         val finishedAt = System.currentTimeMillis()
