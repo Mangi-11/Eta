@@ -154,15 +154,33 @@ internal class SessionStatsFold(
         tokensBefore: Int?,
         usage: TokenUsageUi?,
         running: Boolean = false,
+        outcome: CompactionOutcome? = null,
+        summaryText: String? = null,
+        coveredUserTurns: Int? = null,
+        contextTokens: Int? = null,
     ) {
-        // 压缩标记会使压缩前的上下文占用读数失效，直到压缩后下一次模型响应返回新水位。
+        val status = resolveCompactionStatus(
+            running = running,
+            outcome = outcome,
+            archiveId = archiveId,
+            usage = usage,
+            summaryText = summaryText,
+            coveredUserTurns = coveredUserTurns,
+            contextTokens = contextTokens,
+            detail = detail,
+        )
+        // 仅在压缩真正提交成功后才使旧水位失效；进行中、失败或停止时原始上下文仍在，保留原水位。
+        if (status != CompactionStatus.Succeeded) return
         latestContextTokens = null
-        if (running) return
         diagnostics.acceptCompaction(
             archiveId = archiveId,
             detail = detail,
             tokensBefore = tokensBefore,
             usage = usage,
+            outcome = outcome,
+            summaryText = summaryText,
+            coveredUserTurns = coveredUserTurns,
+            contextTokens = contextTokens,
         )
         if (usage == null) return
         val breakdown = CacheUsageDiagnostics.resolvePromptBreakdown(usage)
@@ -213,6 +231,10 @@ internal class SessionStatsFold(
                             tokensBefore = message.tokensBefore,
                             usage = message.usage,
                             running = message.running,
+                            outcome = message.compactionOutcome,
+                            summaryText = message.summaryText,
+                            coveredUserTurns = message.coveredUserTurns,
+                            contextTokens = message.contextTokens,
                         )
                     } else {
                         message.usage?.let { acceptMainUsage(it) }

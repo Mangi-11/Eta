@@ -138,7 +138,10 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         )
         val wireTools = tools.toOpenAiJsonArray(OpenAiToolSchema::normalize)
         if (compat.cacheControlFormat == OpenAiChatCacheControlFormat.ANTHROPIC) {
-            applyAnthropicCacheControl(wireMessages, wireTools)
+            val skipTrailingCompactionPrompt = purpose == ProviderRequestPurpose.COMPACTION &&
+                (messages.lastOrNull() as? AgentMessage.User)?.origin ==
+                io.github.mangi.eta.agent.model.AgentUserTurnOrigin.COMPACTION_PROMPT
+            applyAnthropicCacheControl(wireMessages, wireTools, skipTrailingCompactionPrompt)
         }
         if (purpose == ProviderRequestPurpose.COMPACTION) {
             return JSONObject().also { request ->
@@ -208,7 +211,11 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         }
     }
 
-    private fun applyAnthropicCacheControl(messages: JSONArray, tools: JSONArray) {
+    private fun applyAnthropicCacheControl(
+        messages: JSONArray,
+        tools: JSONArray,
+        skipTrailingCompactionPrompt: Boolean = false,
+    ) {
         fun ephemeralMarker() = JSONObject().put("type", "ephemeral")
         fun markMessageText(message: JSONObject): Boolean {
             val content = message.opt("content")
@@ -248,7 +255,12 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         if (tools.length() > 0) {
             tools.optJSONObject(tools.length() - 1)?.put("cache_control", ephemeralMarker())
         }
-        for (i in messages.length() - 1 downTo 0) {
+        val lastSearchIndex = if (skipTrailingCompactionPrompt && messages.length() >= 2) {
+            messages.length() - 2
+        } else {
+            messages.length() - 1
+        }
+        for (i in lastSearchIndex downTo 0) {
             val msg = messages.optJSONObject(i) ?: continue
             val role = msg.optString("role")
             if ((role == "user" || role == "assistant" || role == "tool") && markMessageText(msg)) {

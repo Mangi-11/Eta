@@ -776,6 +776,10 @@
     <string name="compactor_err_no_history">No history content is available to compact.</string>
     <string name="compactor_err_no_reduction">The summary did not reduce context size; the original context was kept.</string>
     <string name="summarizer_err_invalid_summary">The model did not return a complete, bounded summary; the original context was kept.</string>
+    <string name="summarizer_err_truncated">The summary output was truncated before completion; the original context was kept.</string>
+    <string name="summarizer_err_content_filter">Summary generation was blocked by content filtering; the original context was kept.</string>
+    <string name="summarizer_err_empty">The model returned an empty summary; the original context was kept.</string>
+    <string name="summarizer_err_too_long">The generated summary exceeded the length limit (%1$d/%2$d chars); the original context was kept.</string>
     <string name="summarizer_err_tool_call">The model attempted to call a tool while summarizing; the original context was kept.</string>
 
     <!-- AgentRuntime errors & details -->

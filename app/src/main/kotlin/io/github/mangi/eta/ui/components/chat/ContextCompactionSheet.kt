@@ -47,14 +47,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.markdown.StaticMarkdown
+import io.github.mangi.eta.ui.model.CompactionStatus
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
+import io.github.mangi.eta.ui.model.compactionStatus
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -132,21 +133,10 @@ internal fun stripCompactionMachineHeader(content: String): String {
     return if (headerEnd >= 0) trimmed.substring(headerEnd + 2).trim() else trimmed
 }
 
-internal fun isCompactionFailureDetail(detail: String?): Boolean {
-    val text = detail?.trim().orEmpty()
-    if (text.isEmpty()) return false
-    return text.startsWith("上下文压缩失败") ||
-        text.startsWith("上下文压缩已中断") ||
-        text.startsWith("上下文压缩已停止") ||
-        text == AppStrings.get(R.string.ui_misc_compaction_failed, "上下文压缩失败") ||
-        text == AppStrings.get(R.string.ui_misc_compaction_interrupted, "上下文压缩已中断") ||
-        text == AppStrings.get(R.string.ui_misc_compaction_stopped, "上下文压缩已停止")
-}
-
 /**
  * 上下文压缩时间线胶囊：
  * - 运行中展示图标脉冲，不可点击；
- * - 失败态展示轻量错误着色；
+ * - 失败态展示轻量错误着色与具体原因，不回退挂载其他压缩摘要；
  * - 完成后保持精炼单行并附带右箭头，点击弹出 GlassBottomSheet 查看完整压缩摘要。
  */
 @Composable
@@ -154,40 +144,43 @@ internal fun ContextCompactionMarker(
     message: SystemNoticeMessageUi,
     modifier: Modifier = Modifier,
 ) {
+    val status = message.compactionStatus()
+    val running = status == CompactionStatus.Running
+    val failed = status == CompactionStatus.Failed
+    val succeeded = status == CompactionStatus.Succeeded
     val historyIndex = LocalCompactionHistorySummaries.current
-    val fallbackEntry = remember(historyIndex, message.summaryText, message.archiveId) {
-        if (message.summaryText.isNullOrBlank()) historyIndex.resolve(message.archiveId) else null
+    val fallbackEntry = remember(status, historyIndex, message.summaryText, message.archiveId) {
+        if (succeeded && message.summaryText.isNullOrBlank()) historyIndex.resolve(message.archiveId) else null
     }
-    val resolvedSummary = remember(message.summaryText, fallbackEntry) {
-        message.summaryText?.takeIf(String::isNotBlank) ?: fallbackEntry?.summaryText
+    val resolvedSummary = remember(status, message.summaryText, fallbackEntry) {
+        if (succeeded) message.summaryText?.takeIf(String::isNotBlank) ?: fallbackEntry?.summaryText else null
     }
-    val resolvedCoveredTurns = message.coveredUserTurns ?: fallbackEntry?.coveredUserTurns
-    val failed = !message.running && isCompactionFailureDetail(message.detail)
+    val resolvedCoveredTurns = if (succeeded) message.coveredUserTurns ?: fallbackEntry?.coveredUserTurns else null
     val hasMetrics = message.archiveId.isNotBlank() ||
         message.tokensBefore != null ||
         message.usage != null ||
         resolvedCoveredTurns != null
-    val canInspect = !message.running && !failed && (resolvedSummary != null || hasMetrics)
+    val canInspect = succeeded && (resolvedSummary != null || hasMetrics)
     var showSheet by rememberSaveable(message.id) { mutableStateOf(false) }
 
-    val pulseAlpha = rememberActivePulse(active = message.running, label = "compaction_pulse")
+    val pulseAlpha = rememberActivePulse(active = running, label = "compaction_pulse")
     val colors = MiuixTheme.colorScheme
-    val pillShape = RoundedCornerShape(percent = 50)
+    val pillShape = if (failed) RoundedCornerShape(16.dp) else RoundedCornerShape(percent = 50)
     val containerColor = if (failed) StatusError.copy(alpha = 0.08f) else colors.surfaceContainer
     val borderColor = if (failed) StatusError.copy(alpha = 0.28f) else colors.outline.copy(alpha = 0.45f)
-    val iconTint = when {
-        message.running -> colors.primary
-        failed -> StatusError
-        else -> colors.onSurfaceVariantSummary
+    val iconTint = when (status) {
+        CompactionStatus.Running -> colors.primary
+        CompactionStatus.Failed -> StatusError
+        CompactionStatus.Succeeded -> colors.onSurfaceVariantSummary
     }
     val textColor = if (failed) StatusError else colors.onSurfaceVariantSummary
 
-    val pillLabel = when {
-        message.running -> message.detail?.takeIf(String::isNotBlank)
+    val pillLabel = when (status) {
+        CompactionStatus.Running -> message.detail?.takeIf(String::isNotBlank)
             ?: stringResource(R.string.context_compaction)
-        failed -> message.detail?.takeIf(String::isNotBlank)
+        CompactionStatus.Failed -> message.detail?.takeIf(String::isNotBlank)
             ?: stringResource(R.string.ui_misc_compaction_failed)
-        else -> buildList {
+        CompactionStatus.Succeeded -> buildList {
             add(stringResource(R.string.compaction_marker_done))
             when {
                 resolvedCoveredTurns != null && resolvedCoveredTurns > 0 ->
@@ -228,7 +221,7 @@ internal fun ContextCompactionMarker(
                 contentDescription = null,
                 modifier = Modifier
                     .size(12.5.dp)
-                    .graphicsLayer(alpha = if (message.running) pulseAlpha else 1f),
+                    .graphicsLayer(alpha = if (running) pulseAlpha else 1f),
                 tint = iconTint,
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -236,7 +229,7 @@ internal fun ContextCompactionMarker(
                 text = pillLabel,
                 style = MiuixTheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
                 color = textColor,
-                maxLines = 1,
+                maxLines = if (failed) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (canInspect) {

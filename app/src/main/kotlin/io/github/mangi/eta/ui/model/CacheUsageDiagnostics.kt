@@ -1,8 +1,6 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
-import io.github.mangi.eta.R
-import io.github.mangi.eta.core.AppStrings
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -140,8 +138,22 @@ internal object CacheUsageDiagnostics {
             detail: String?,
             tokensBefore: Int?,
             usage: TokenUsageUi?,
+            outcome: CompactionOutcome? = null,
+            summaryText: String? = null,
+            coveredUserTurns: Int? = null,
+            contextTokens: Int? = null,
         ) {
-            if (isCompactionFailureDetail(detail)) return
+            val status = resolveCompactionStatus(
+                running = false,
+                outcome = outcome,
+                archiveId = archiveId,
+                usage = usage,
+                summaryText = summaryText,
+                coveredUserTurns = coveredUserTurns,
+                contextTokens = contextTokens,
+                detail = detail,
+            )
+            if (status != CompactionStatus.Succeeded) return
             if (usage == null && archiveId.isBlank()) return
             val breakdown = usage?.let(::resolvePromptBreakdown)
             currentCompaction = MutableCompaction(
@@ -314,6 +326,10 @@ internal object CacheUsageDiagnostics {
                             detail = message.detail,
                             tokensBefore = message.tokensBefore,
                             usage = message.usage,
+                            outcome = message.compactionOutcome,
+                            summaryText = message.summaryText,
+                            coveredUserTurns = message.coveredUserTurns,
+                            contextTokens = message.contextTokens,
                         )
                     } else if (message.code != SystemNoticeCode.ContextCompaction) {
                         message.usage?.let { analyzer.acceptTurnUsage(it) }
@@ -324,18 +340,5 @@ internal object CacheUsageDiagnostics {
             }
         }
         return analyzer.report()
-    }
-
-    private fun isCompactionFailureDetail(detail: String?): Boolean {
-        if (detail.isNullOrBlank()) return false
-        return detail.contains("失败") ||
-            detail.contains("失敗") ||
-            detail.contains("中断") ||
-            detail.contains("中斷") ||
-            detail.contains("fail", ignoreCase = true) ||
-            detail.contains("interrupt", ignoreCase = true) ||
-            detail == AppStrings.get(R.string.ui_misc_compaction_failed, "上下文压缩失败") ||
-            detail == AppStrings.get(R.string.ui_misc_compaction_interrupted, "上下文压缩已中断") ||
-            detail == AppStrings.get(R.string.ui_misc_compaction_stopped, "上下文压缩已停止")
     }
 }

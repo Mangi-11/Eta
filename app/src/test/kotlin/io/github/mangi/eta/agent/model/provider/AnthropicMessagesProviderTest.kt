@@ -1094,6 +1094,41 @@ class AnthropicMessagesProviderTest {
         assertEquals(0.9, built.getDouble("top_p"), 0.0001)
     }
 
+    @Test
+    fun compactionCacheBreakpointLandsOnHistoryPrefixInsteadOfEphemeralCompactionPrompt() {
+        val body = AnthropicMessagesProvider.buildRequestJson(
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.ANTHROPIC,
+                providerSourceType = ProviderSourceTypes.ANTHROPIC,
+                baseUrl = "https://api.anthropic.com",
+                apiKey = "test-key",
+                model = "claude-sonnet-5",
+                systemPrompt = "系统提示",
+            ),
+            messages = listOf(
+                AgentMessage.system("系统提示"),
+                AgentMessage.userText("第一轮问题"),
+                AgentMessage.assistant(content = "第一轮回答"),
+                AgentMessage.userText("请生成摘要", origin = AgentUserTurnOrigin.COMPACTION_PROMPT),
+            ),
+            tools = listOf(
+                AgentToolDefinition.of(
+                    name = "lookup",
+                    description = "查询",
+                    parameters = JSONObject().put("type", "object"),
+                ),
+            ),
+            purpose = ProviderRequestPurpose.COMPACTION,
+        )
+
+        val sentMessages = body.getJSONArray("messages")
+        assertEquals(3, sentMessages.length())
+        val assistantTurnBlock = sentMessages.getJSONObject(1).getJSONArray("content").getJSONObject(0)
+        val compactionPromptBlock = sentMessages.getJSONObject(2).getJSONArray("content").getJSONObject(0)
+        assertTrue(assistantTurnBlock.has("cache_control"))
+        assertFalse(compactionPromptBlock.has("cache_control"))
+    }
+
     private fun signedToolAssistant(
         id: String,
         signature: String,

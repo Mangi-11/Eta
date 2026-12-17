@@ -31,6 +31,7 @@ import io.github.mangi.eta.core.safeStackTrace
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.CompactionOutcome
 import io.github.mangi.eta.ui.model.MessageSourceUi
 import io.github.mangi.eta.ui.model.SessionStatsFold
 import io.github.mangi.eta.ui.model.SessionStatsPrefixState
@@ -429,12 +430,18 @@ internal object AgentConversationStore {
                         ).takeUnless { it.isEmpty }
                         if (code == SystemNoticeCode.ContextCompaction) {
                             val storedBefore = if (noticeUsage != null) row.contextTokens else null
+                            val legacyContextTokens = if (storedBefore != null) null else row.contextTokens
+                            val payload = decodeCompactionPayload(row.compactionPayload)
                             fold.acceptCompaction(
                                 archiveId = row.compactionArchiveId.orEmpty(),
                                 detail = row.resultSummary,
                                 tokensBefore = storedBefore,
                                 usage = noticeUsage,
                                 running = false,
+                                outcome = payload.outcome,
+                                summaryText = payload.summaryText,
+                                coveredUserTurns = payload.coveredUserTurns,
+                                contextTokens = legacyContextTokens,
                             )
                         } else {
                             noticeUsage?.let { fold.acceptMainUsage(it) }
@@ -661,8 +668,12 @@ internal object AgentConversationStore {
                 sortIndex = sortIndex,
                 type = TYPE_SYSTEM_NOTICE,
                 content = code.wireValue,
-                // 系统通知复用空闲的 argumentsSummary 列持久化压缩摘要与覆盖轮数，无需数据库迁移。
-                argumentsSummary = encodeCompactionPayload(summaryText, coveredUserTurns),
+                // 系统通知复用空闲的 argumentsSummary 列持久化压缩摘要、覆盖轮数与显式终态，无需数据库迁移。
+                argumentsSummary = if (code == SystemNoticeCode.ContextCompaction) {
+                    encodeCompactionPayload(summaryText, coveredUserTurns, compactionOutcome)
+                } else {
+                    null
+                },
                 resultSummary = detail,
                 contextTokens = contextTokens ?: tokensBefore ?: if (code == SystemNoticeCode.ContextCompaction) null else usage?.contextTokens,
                 inputTokens = usage?.inputTokens,
@@ -784,10 +795,10 @@ internal object AgentConversationStore {
                 val storedBefore = if (code == SystemNoticeCode.ContextCompaction && noticeUsage != null) {
                     contextTokens
                 } else null
-                val (storedSummary, storedCoveredTurns) = if (code == SystemNoticeCode.ContextCompaction) {
+                val payload = if (code == SystemNoticeCode.ContextCompaction) {
                     decodeCompactionPayload(argumentsSummary)
                 } else {
-                    null to null
+                    CompactionPayload.Empty
                 }
                 SystemNoticeMessageUi(
                     id = id,
@@ -801,8 +812,9 @@ internal object AgentConversationStore {
                     usage = noticeUsage,
                     archiveId = compactionArchiveId.orEmpty(),
                     tokensBefore = storedBefore,
-                    summaryText = storedSummary,
-                    coveredUserTurns = storedCoveredTurns,
+                    summaryText = payload.summaryText,
+                    coveredUserTurns = payload.coveredUserTurns,
+                    compactionOutcome = payload.outcome,
                 )
             }
 
@@ -906,29 +918,47 @@ internal object AgentConversationStore {
             }
         }
 
-    private fun encodeCompactionPayload(summaryText: String?, coveredUserTurns: Int?): String? {
+    private data class CompactionPayload(
+        val summaryText: String? = null,
+        val coveredUserTurns: Int? = null,
+        val outcome: CompactionOutcome? = null,
+    ) {
+        companion object {
+            val Empty = CompactionPayload()
+        }
+    }
+
+    private fun encodeCompactionPayload(
+        summaryText: String?,
+        coveredUserTurns: Int?,
+        outcome: CompactionOutcome?,
+    ): String? {
         val cleaned = summaryText?.trim().orEmpty()
         val turns = coveredUserTurns?.takeIf { it > 0 }
-        if (cleaned.isEmpty() && turns == null) return null
+        if (cleaned.isEmpty() && turns == null && outcome == null) return null
         return JSONObject().apply {
             put("schema", COMPACTION_PAYLOAD_SCHEMA_V1)
             if (cleaned.isNotEmpty()) put("summary", cleaned)
             if (turns != null) put("covered_turns", turns)
+            if (outcome != null) put("outcome", outcome.wireValue)
         }.toString()
     }
 
-    private fun decodeCompactionPayload(raw: String?): Pair<String?, Int?> {
+    private fun decodeCompactionPayload(raw: String?): CompactionPayload {
         val text = raw?.trim().orEmpty()
-        if (text.isEmpty()) return null to null
+        if (text.isEmpty()) return CompactionPayload.Empty
         if (text.startsWith("{") && text.contains("\"$COMPACTION_PAYLOAD_SCHEMA_V1\"")) {
             val parsed = runCatching { JSONObject(text) }.getOrNull()
             if (parsed != null && parsed.optString("schema") == COMPACTION_PAYLOAD_SCHEMA_V1) {
                 val summary = parsed.optString("summary").takeIf(String::isNotBlank)
                 val turns = parsed.optInt("covered_turns", 0).takeIf { it > 0 }
-                return summary to turns
+                val outcome = CompactionOutcome.fromWireValue(
+                    parsed.optString("outcome").takeIf(String::isNotBlank),
+                )
+                return CompactionPayload(summaryText = summary, coveredUserTurns = turns, outcome = outcome)
             }
         }
-        return text to null
+        return CompactionPayload(summaryText = text)
     }
 
     private const val COMPACTION_PAYLOAD_SCHEMA_V1 = "eta_compaction_v1"

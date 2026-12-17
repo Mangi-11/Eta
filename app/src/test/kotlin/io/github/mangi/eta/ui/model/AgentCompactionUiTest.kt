@@ -25,4 +25,31 @@ class AgentCompactionUiTest {
         val next = latestContextUsage(listOf(response, compaction, response.copy(id = "next", usage = TokenUsageUi(contextTokens = 4_000))), null)
         assertEquals(4_000, next.contextTokens)
     }
+
+    @Test
+    fun failedOrRunningCompactionPreservesPreviousContextUsage() {
+        val response = AgentMessageUi("answer", "答案", usage = TokenUsageUi(contextTokens = 266_794))
+        val runningCompaction = SystemNoticeMessageUi(
+            id = "compact-running",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "正在压缩上下文…",
+            running = true,
+        )
+        assertEquals(266_794, latestContextUsage(listOf(response, runningCompaction), null).contextTokens)
+
+        val explicitFailed = SystemNoticeMessageUi(
+            id = "compact-failed",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "模型生成摘要时输出被截断，原始上下文已保留。",
+            compactionOutcome = CompactionOutcome.Failed,
+        )
+        assertEquals(266_794, latestContextUsage(listOf(response, explicitFailed), null).contextTokens)
+
+        val legacyFailed = SystemNoticeMessageUi(
+            id = "compact-legacy-failed",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "模型未返回完整且有界的摘要，原始上下文已保留。",
+        )
+        assertEquals(266_794, latestContextUsage(listOf(response, legacyFailed), null).contextTokens)
+    }
 }

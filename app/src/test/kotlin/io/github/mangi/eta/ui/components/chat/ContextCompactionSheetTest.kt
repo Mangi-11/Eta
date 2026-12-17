@@ -1,6 +1,12 @@
 package io.github.mangi.eta.ui.components.chat
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.ui.model.CompactionOutcome
+import io.github.mangi.eta.ui.model.CompactionStatus
+import io.github.mangi.eta.ui.model.SystemNoticeCode
+import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
+import io.github.mangi.eta.ui.model.TokenUsageUi
+import io.github.mangi.eta.ui.model.compactionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,11 +58,77 @@ class ContextCompactionSheetTest {
     }
 
     @Test
-    fun isCompactionFailureDetailMatchesFailureAndIgnoresSuccess() {
-        assertTrue(isCompactionFailureDetail("上下文压缩失败，原始上下文已保留。"))
-        assertTrue(isCompactionFailureDetail("上下文压缩已中断"))
-        assertTrue(isCompactionFailureDetail("上下文压缩已停止"))
-        assertFalse(isCompactionFailureDetail("上下文已压缩（fold-1），用量将在下一次模型响应后更新。"))
-        assertFalse(isCompactionFailureDetail(null))
+    fun compactionStatusPrefersExplicitOutcomeAndRecoversLegacyRecords() {
+        // 显式终态优先于任意文本。
+        assertEquals(
+            CompactionStatus.Running,
+            SystemNoticeMessageUi("c-run", SystemNoticeCode.ContextCompaction, running = true).compactionStatus(),
+        )
+        assertEquals(
+            CompactionStatus.Failed,
+            SystemNoticeMessageUi(
+                id = "c-fail-explicit",
+                code = SystemNoticeCode.ContextCompaction,
+                detail = "模型未返回完整且有界的摘要，原始上下文已保留。",
+                compactionOutcome = CompactionOutcome.Failed,
+            ).compactionStatus(),
+        )
+        assertEquals(
+            CompactionStatus.Succeeded,
+            SystemNoticeMessageUi(
+                id = "c-ok-explicit",
+                code = SystemNoticeCode.ContextCompaction,
+                detail = "上下文压缩完成",
+                compactionOutcome = CompactionOutcome.Succeeded,
+            ).compactionStatus(),
+        )
+
+        // 历史库中无 outcome 字段的失败记录（包含非“失败”前缀的具体错误文案）应自动恢复为失败态。
+        for (legacyFailure in listOf(
+            "上下文压缩失败，原始上下文已保留。",
+            "上下文压缩已中断",
+            "上下文压缩已停止",
+            "模型未返回完整且有界的摘要，原始上下文已保留。",
+            "摘要未能缩小上下文，原始上下文已保留。",
+            "模型接口返回 HTTP 503",
+            "Context compaction failed",
+            "The model did not return a complete, bounded summary; the original context was kept.",
+        )) {
+            assertEquals(
+                "应判为失败: $legacyFailure",
+                CompactionStatus.Failed,
+                SystemNoticeMessageUi("legacy-fail", SystemNoticeCode.ContextCompaction, detail = legacyFailure)
+                    .compactionStatus(),
+            )
+        }
+
+        // 历史库中无 outcome 字段的成功记录（含结构化载荷或历史成功文案）保持成功态。
+        assertEquals(
+            CompactionStatus.Succeeded,
+            SystemNoticeMessageUi(
+                id = "legacy-ok-archive",
+                code = SystemNoticeCode.ContextCompaction,
+                detail = "上下文已压缩（fold-1），用量将在下一次模型响应后更新。",
+                archiveId = "fold-1",
+            ).compactionStatus(),
+        )
+        assertEquals(
+            CompactionStatus.Succeeded,
+            SystemNoticeMessageUi(
+                id = "legacy-ok-usage",
+                code = SystemNoticeCode.ContextCompaction,
+                usage = TokenUsageUi(inputTokens = 10_000, outputTokens = 400),
+            ).compactionStatus(),
+        )
+        assertEquals(
+            CompactionStatus.Succeeded,
+            SystemNoticeMessageUi("legacy-ok-text", SystemNoticeCode.ContextCompaction, detail = "上下文已压缩")
+                .compactionStatus(),
+        )
+        assertEquals(
+            CompactionStatus.Succeeded,
+            SystemNoticeMessageUi("legacy-ok-null", SystemNoticeCode.ContextCompaction, detail = null)
+                .compactionStatus(),
+        )
     }
 }

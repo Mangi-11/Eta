@@ -4,9 +4,12 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.CompactionOutcome
+import io.github.mangi.eta.ui.model.LiveTurnUsageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
+import io.github.mangi.eta.ui.model.TokenUsageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
@@ -581,20 +584,23 @@ class AgentRunMessageProjectorTest {
         )
         assertEquals(base + completed, success)
 
-        // 失败结果把同一条标记改写为失败原因。
+        // 失败结果把同一条标记改写为明确失败态，并清除残留的成功载荷。
         val failed = AgentRunMessageProjector.mergeCompactionResultNotice(
-            runId, base + completed, ok = false, detail = "上下文压缩失败",
+            runId, base + completed, ok = false, detail = "模型生成摘要时输出被截断，原始上下文已保留。",
         )
-        assertEquals("上下文压缩失败", failed.filterIsInstance<SystemNoticeMessageUi>().single().detail)
+        val failedNotice = failed.filterIsInstance<SystemNoticeMessageUi>().single()
+        assertEquals("模型生成摘要时输出被截断，原始上下文已保留。", failedNotice.detail)
+        assertEquals(CompactionOutcome.Failed, failedNotice.compactionOutcome)
+        assertNull(failedNotice.contextTokens)
+        assertEquals("", failedNotice.archiveId)
 
         // 事件标记缺失时（如断连恢复路径）才补一条结果标记。
         val appended = AgentRunMessageProjector.mergeCompactionResultNotice(
             runId, base, ok = true, detail = "上下文压缩完成",
         )
-        assertEquals(
-            "assistant-$runId-compaction-result",
-            appended.filterIsInstance<SystemNoticeMessageUi>().single().id,
-        )
+        val appendedNotice = appended.filterIsInstance<SystemNoticeMessageUi>().single()
+        assertEquals("assistant-$runId-compaction-result", appendedNotice.id)
+        assertEquals(CompactionOutcome.Succeeded, appendedNotice.compactionOutcome)
 
         // 仍在进行中的标记被结果收尾，不停留在运行态。
         val finalized = AgentRunMessageProjector.mergeCompactionResultNotice(
@@ -603,13 +609,64 @@ class AgentRunMessageProjectorTest {
         val finishedNotice = finalized.filterIsInstance<SystemNoticeMessageUi>().single()
         assertEquals("上下文压缩完成", finishedNotice.detail)
         assertFalse(finishedNotice.running)
+        assertEquals(CompactionOutcome.Succeeded, finishedNotice.compactionOutcome)
 
         // finishContextCompaction 只收尾仍在运行的标记，已完成标记保持 token 信息。
         val interrupted = projector.finishContextCompaction(runId, base + started, "上下文压缩已中断")
         val interruptedNotice = interrupted.filterIsInstance<SystemNoticeMessageUi>().single()
         assertEquals("上下文压缩已中断", interruptedNotice.detail)
         assertFalse(interruptedNotice.running)
+        assertEquals(CompactionOutcome.Failed, interruptedNotice.compactionOutcome)
         assertEquals(base + completed, projector.finishContextCompaction(runId, base + completed, "上下文压缩已中断"))
+    }
+
+    @Test
+    fun compactionEventsOnlyInvalidateLiveContextTokensOnSuccess() {
+        val projector = AgentRunMessageProjector(nowElapsedRealtime = { 1_000L })
+        val runId = "run-live-compact"
+        val initialLive = LiveTurnUsageUi(usage = TokenUsageUi(contextTokens = 180_000, inputTokens = 175_000))
+
+        val started = projector.projectEvent(
+            runId = runId,
+            event = AgentEvent.ContextCompaction("op-1", AgentEvent.ContextCompaction.PHASE_STARTED, tokensBefore = 180_000),
+            messages = emptyList(),
+            liveTurnUsage = initialLive,
+        )
+        assertEquals(false, started.liveTurnUsage?.contextClearedByCompaction)
+        assertNull((started.messages.single() as SystemNoticeMessageUi).compactionOutcome)
+
+        val failed = projector.projectEvent(
+            runId = runId,
+            event = AgentEvent.ContextCompaction(
+                operationId = "op-1",
+                phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                tokensBefore = 180_000,
+                reasonCode = "CONTEXT_SUMMARY_TRUNCATED",
+                errorDetail = "模型生成摘要时输出被截断，原始上下文已保留。",
+            ),
+            messages = started.messages,
+            liveTurnUsage = started.liveTurnUsage,
+        )
+        assertEquals(false, failed.liveTurnUsage?.contextClearedByCompaction)
+        val failedNotice = failed.messages.single() as SystemNoticeMessageUi
+        assertEquals(CompactionOutcome.Failed, failedNotice.compactionOutcome)
+        assertEquals("模型生成摘要时输出被截断，原始上下文已保留。", failedNotice.detail)
+
+        val completed = projector.projectEvent(
+            runId = runId,
+            event = AgentEvent.ContextCompaction(
+                operationId = "op-2",
+                phase = AgentEvent.ContextCompaction.PHASE_COMPLETED,
+                tokensBefore = 180_000,
+                archiveId = "fold-1",
+                summaryText = "摘要正文",
+                coveredUserTurns = 5,
+            ),
+            messages = failed.messages,
+            liveTurnUsage = failed.liveTurnUsage,
+        )
+        assertEquals(true, completed.liveTurnUsage?.contextClearedByCompaction)
+        assertEquals(CompactionOutcome.Succeeded, (completed.messages.last() as SystemNoticeMessageUi).compactionOutcome)
     }
 
     @Test

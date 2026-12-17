@@ -116,12 +116,22 @@ class AgentRuntimeWireTest {
                 ),
                 archiveId = "fold-2",
             ),
+            AgentEvent.ContextCompaction(
+                operationId = "failed-detail",
+                phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                tokensBefore = 120_000,
+                reasonCode = "CONTEXT_SUMMARY_TRUNCATED",
+                errorDetail = "模型生成摘要时输出被截断，原始上下文已保留。",
+            ),
         )) {
             val bundle = AgentRuntimeWire.eventToBundle(event)
             assertEquals(event.tokensBefore != null, bundle.containsKey("tokens_before"))
             assertEquals(event.tokensAfter != null, bundle.containsKey("tokens_after"))
             assertEquals(event, AgentRuntimeWire.eventFromBundle(bundle))
             assertEquals(event, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(event)))
+            if (event.errorDetail.isNotBlank()) {
+                assertFalse(event.toLogLine().contains(event.errorDetail))
+            }
         }
     }
 

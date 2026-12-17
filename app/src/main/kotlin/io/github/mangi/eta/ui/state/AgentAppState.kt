@@ -2749,13 +2749,16 @@ internal class AgentAppState(
             result.error
         }
         updateRunTrace(runId) { messages ->
-            runMessageProjector.finishContextCompaction(runId,
-                runMessageProjector.finalizeRun(runId, messages),
-                if (result.ok) {
+            runMessageProjector.finishContextCompaction(
+                runId = runId,
+                messages = runMessageProjector.finalizeRun(runId, messages),
+                detail = if (result.ok) {
                     appContext.getString(R.string.ui_misc_compaction_completed)
                 } else {
                     compactionErrorDetail ?: appContext.getString(R.string.ui_misc_compaction_stopped)
-                })
+                },
+                failed = !result.ok,
+            )
         }
         if (result.contextSnapshotRef.isBlank()) {
             applyConversationHistoryResult(runId, result.transcript, result.contextSnapshot, !result.ok || result.contextSnapshot != null)

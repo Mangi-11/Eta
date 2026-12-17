@@ -186,7 +186,8 @@ internal object AgentRuntimeWire {
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
     private const val MAX_DRAIN_REASONING_CHARS = 4_000
-    private const val MAX_COMPACTION_SUMMARY_WIRE_CHARS = 12_000
+    private const val MAX_COMPACTION_SUMMARY_WIRE_CHARS = 32_000
+    private const val MAX_COMPACTION_ERROR_WIRE_CHARS = 512
     private const val TRUNCATED_SUFFIX = "\n\n[跨进程结果过长，已截断]"
     private const val MAX_START_REQUEST_PARCEL_BYTES = 768 * 1024
 
@@ -802,6 +803,9 @@ internal object AgentRuntimeWire {
                 if (event.coveredUserTurns > 0) {
                     putInt("compaction_covered_turns", event.coveredUserTurns)
                 }
+                if (event.errorDetail.isNotBlank()) {
+                    putString("compaction_error_detail", event.errorDetail.take(MAX_COMPACTION_ERROR_WIRE_CHARS))
+                }
                 event.usage?.takeUnless { it.isEmpty }?.let { putTokenUsage(it, prefix = "compaction_usage_") }
             }
 
@@ -996,6 +1000,7 @@ internal object AgentRuntimeWire {
             archiveId = bundle.getString("compaction_archive_id").orEmpty(),
             summaryText = bundle.getString("compaction_summary").orEmpty(),
             coveredUserTurns = bundle.getInt("compaction_covered_turns", 0),
+            errorDetail = bundle.getString("compaction_error_detail").orEmpty(),
         )
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),

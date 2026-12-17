@@ -14,6 +14,8 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.CompactionOutcome
+import io.github.mangi.eta.ui.model.SessionStatsFold
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -719,5 +721,71 @@ class AgentConversationStoreTest {
 
         val missing = AgentConversationStore.load(context, AgentConversationStore.InitialSelection.Specific("deleted"))
         assertEquals(null, missing.selectedConversationId)
+    }
+
+    @Test
+    fun compactionOutcomeRoundTripsAndFailedCompactionInPrefixPreservesContextTokens() = runBlocking {
+        // 构造超过单页（128 条）的消息，使早期的失败压缩落入 earlierStatsPrefix，验证分页前缀与内存全量折叠严格等价。
+        val failedCompaction = SystemNoticeMessageUi(
+            id = "compaction-failed-1",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "模型生成摘要时输出被截断，原始上下文已保留。",
+            compactionOutcome = CompactionOutcome.Failed,
+        )
+        val succeededCompaction = SystemNoticeMessageUi(
+            id = "compaction-ok-1",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "上下文已压缩（fold-1），用量将在下一次模型响应后更新。",
+            archiveId = "fold-1",
+            tokensBefore = 90_000,
+            summaryText = "阶段摘要",
+            coveredUserTurns = 4,
+            compactionOutcome = CompactionOutcome.Succeeded,
+        )
+        val messages = buildList {
+            add(
+                AgentMessageUi(
+                    id = "assistant-early",
+                    content = "早期回答",
+                    usage = TokenUsageUi(contextTokens = 266_794, inputTokens = 260_000, outputTokens = 6_794),
+                ),
+            )
+            add(failedCompaction)
+            repeat(130) { index ->
+                add(UserMessageUi(id = "u-$index", content = "消息 $index"))
+            }
+            add(succeededCompaction)
+            add(failedCompaction.copy(id = "compaction-failed-tail"))
+        }
+
+        AgentConversationStore.save(
+            context = context,
+            selectedConversationId = "conv-compact-prefix",
+            conversationsById = mapOf(
+                "conv-compact-prefix" to AgentChatHomeUiState(
+                    messages = messages,
+                    input = "",
+                    isStreaming = false,
+                    thinkingEnabled = false,
+                ),
+            ),
+            titles = mapOf("conv-compact-prefix" to "压缩前缀测试"),
+            updatedAt = mapOf("conv-compact-prefix" to 100L),
+        )
+
+        val loaded = AgentConversationStore.load(context).conversationsById.getValue("conv-compact-prefix")
+        assertTrue(loaded.hasEarlierMessages)
+        // 窗口外仅有 assistant-early（266,794）与失败的压缩标记，前缀水位必须保持 266,794 不被清零。
+        assertEquals(266_794, loaded.earlierStatsPrefix.latestContextTokens)
+
+        // 窗口内的成功与失败终态应原样往返落盘。
+        val restoredNotices = loaded.messages.filterIsInstance<SystemNoticeMessageUi>()
+        assertEquals(CompactionOutcome.Succeeded, restoredNotices.first { it.id == "compaction-ok-1" }.compactionOutcome)
+        assertEquals(CompactionOutcome.Failed, restoredNotices.first { it.id == "compaction-failed-tail" }.compactionOutcome)
+
+        // 分页前缀 + 窗口折叠 与 全量内存折叠严格等价。
+        val fullFold = SessionStatsFold().acceptMessages(messages).toContextUsage(400_000)
+        val pagedFold = SessionStatsFold(loaded.earlierStatsPrefix).acceptMessages(loaded.messages).toContextUsage(400_000)
+        assertEquals(fullFold, pagedFold)
     }
 }

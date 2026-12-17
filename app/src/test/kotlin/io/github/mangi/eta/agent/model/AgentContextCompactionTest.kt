@@ -137,7 +137,10 @@ class AgentContextCompactionTest {
         assertEquals(listOf("完成最新请求"), result.transcript.map { it.content })
         val snapshot = checkNotNull(result.contextSnapshot)
         assertTrue(snapshot.messages.any { it.contextSummary })
-        assertEquals("最新请求必须保留", snapshot.messages.last().content)
+        // 热尾窗保留最近完整闭合轮次：最新用户请求与其回答成对留存，不再把已答完的 user 悬空留在末尾。
+        assertTrue(snapshot.messages.any { it.role == "user" && it.content == "最新请求必须保留" })
+        assertEquals("assistant", snapshot.messages.last().role)
+        assertEquals("完成最新请求", snapshot.messages.last().content)
         assertEquals(9, snapshot.consumedUserTurns)
         assertTrue(events.filterIsInstance<AgentEvent.ContextCompaction>().any { it.phase == "completed" })
         assertTrue(snapshots.all { AgentContextSnapshot.decode(it.encode()) == it })
@@ -327,7 +330,16 @@ class AgentContextCompactionTest {
 
         assertFalse(compacted.toString().contains("STALE_SIGNATURE"))
         assertTrue(compacted.toString().contains("新的问题"))
-        assertFalse(compacted.toString().contains("toolu_old"))
+        // 热尾窗保留最近已完成的工具轮次原文（同时已剥离过期签名）；全量折叠（retainRecentTail=false）则将其一并折入摘要。
+        assertTrue(compacted.toString().contains("toolu_old"))
+        val fullCompacted = AgentContextCompactor(
+            config,
+            provider { _, _ -> response("此前任务已完成。") },
+            AgentRunController(),
+        ).compact(messages, 1, retainRecentTail = false)
+        assertFalse(fullCompacted.toString().contains("STALE_SIGNATURE"))
+        assertTrue(fullCompacted.toString().contains("新的问题"))
+        assertFalse(fullCompacted.toString().contains("toolu_old"))
     }
 
     @Test
@@ -443,7 +455,11 @@ class AgentContextCompactionTest {
             onEvent = events::add,
         )
         assertEquals(finalText, result.content)
-        assertTrue(events.filterIsInstance<AgentEvent.ContextCompaction>().any { it.phase == "failed" })
+        val failedEvent = events.filterIsInstance<AgentEvent.ContextCompaction>()
+            .single { it.phase == AgentEvent.ContextCompaction.PHASE_FAILED }
+        assertEquals("CONTEXT_SUMMARY_TRUNCATED", failedEvent.reasonCode)
+        assertTrue(failedEvent.errorDetail.isNotBlank())
+        assertEquals(failedEvent.errorDetail, failedEvent.displayMessage)
         assertNotNull(result.contextSnapshot)
         assertEquals(finalText, result.contextSnapshot!!.messages.last().content)
         assertEquals(finalText, result.transcript.last().content)
@@ -522,7 +538,8 @@ class AgentContextCompactionTest {
         assertFalse(compactionReq.messages.toString().contains("PRIVATE_OBS_IMAGE"))
         assertFalse(compactionReq.messages.toString().contains("PRIVATE_AUTOMATIC_SCREEN_CONTENT"))
         assertTrue(compactionReq.messages.toString().contains("历史任务 1"))
-        assertTrue(compactionReq.messages.toString().contains("当前问题"))
+        // 热尾窗保留当前未答完的活跃轮次与刚执行的工具结果，压缩请求只折叠此前已完成的旧前缀。
+        assertFalse(compactionReq.messages.toString().contains("当前问题"))
         assertEquals(
             AgentUserTurnOrigin.COMPACTION_PROMPT,
             (compactionReq.messages.last() as AgentMessage.User).origin,
@@ -539,6 +556,8 @@ class AgentContextCompactionTest {
         assertEquals("fold-1", summaryMsg.compactionArchiveId)
         assertTrue(summaryMsg.content.contains("fold-1"))
         assertTrue(summaryMsg.content.contains(AgentConversationToolCatalog.READ_HISTORY))
+        assertTrue(snapshot.messages.any { it.role == "user" && it.content == "当前问题" })
+        assertTrue(snapshot.messages.any { it.role == "tool" && it.toolCallId == "call-1" })
     }
 
     @Test
@@ -637,6 +656,148 @@ class AgentContextCompactionTest {
         val compactToolNames = compactRequest.effectiveTools.map { it.name }
         assertTrue(AgentConversationToolCatalog.READ_HISTORY in compactToolNames)
         assertEquals(chatRequest.effectiveTools, compactRequest.effectiveTools)
+    }
+
+    @Test
+    fun manualCompactionOfSingleCompletedTurnDoesNotLeaveAnsweredUserDangling() {
+        val singleTurn = listOf(
+            AgentModelClient.ConversationMessage("user", "请排查内存泄漏"),
+            AgentModelClient.ConversationMessage("assistant", "已定位根因并给出修复方案。".repeat(200)),
+        )
+        val result = AgentModelClient.complete(
+            config = config,
+            prompt = "",
+            toolExecutor = AgentModelClient.ToolExecutor { error("不应执行工具") },
+            history = singleTurn,
+            compactOnly = true,
+            provider = provider { _, _ -> response("### 当前目标\n- 内存泄漏已排查完成。") },
+        )
+        val snapshot = checkNotNull(result.contextSnapshot)
+        assertEquals(1, snapshot.messages.size)
+        assertTrue(snapshot.messages.single().contextSummary)
+        assertEquals(1, snapshot.messages.single().compactedUserTurns)
+    }
+
+    @Test
+    fun preOutputContextOverflowAutoCompactsOnceAndRetriesCleanly() {
+        var chatRequests = 0
+        var compactionRequests = 0
+        val events = mutableListOf<AgentEvent>()
+        val result = AgentModelClient.complete(
+            config = config.copy(autoCompactionEnabled = true),
+            prompt = "继续完成排查",
+            toolExecutor = AgentModelClient.ToolExecutor { error("不应执行工具") },
+            history = history(),
+            onEvent = events::add,
+            provider = provider { request, _ ->
+                if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                    compactionRequests++
+                    response("### 当前目标\n- 此前历史已压缩。")
+                } else {
+                    chatRequests++
+                    if (chatRequests == 1) {
+                        throw AgentModelFailure("CONTEXT_OVERFLOW", false, "模型上下文超过容量限制。")
+                    }
+                    assertTrue(request.messages.toString().contains("此前历史已压缩"))
+                    assertTrue(request.messages.toString().contains("继续完成排查"))
+                    response("压缩自救后完成回答")
+                }
+            },
+        )
+
+        assertEquals("压缩自救后完成回答", result.content)
+        assertEquals(2, chatRequests)
+        assertEquals(1, compactionRequests)
+        assertTrue(events.filterIsInstance<AgentEvent.ContextCompaction>().any {
+            it.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED
+        })
+
+        // 关闭自动压缩时，CONTEXT_OVERFLOW 不触发自救，直接报错。
+        var disabledCompactions = 0
+        val disabledFailure = assertThrows(AgentModelExecutionException::class.java) {
+            AgentModelClient.complete(
+                config = config.copy(autoCompactionEnabled = false),
+                prompt = "继续",
+                toolExecutor = AgentModelClient.ToolExecutor { error("不应执行工具") },
+                history = history(),
+                provider = provider { request, _ ->
+                    if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                        disabledCompactions++
+                        response("不应触发")
+                    } else {
+                        throw AgentModelFailure("CONTEXT_OVERFLOW", false, "模型上下文超过容量限制。")
+                    }
+                },
+            )
+        }
+        assertEquals("CONTEXT_OVERFLOW", (disabledFailure.cause as AgentModelFailure).code)
+        assertEquals(0, disabledCompactions)
+
+        // 即使压缩后仍然溢出，每轮最多自救一次，不陷入死循环。
+        var persistentChatRequests = 0
+        var persistentCompactions = 0
+        val persistentFailure = assertThrows(AgentModelExecutionException::class.java) {
+            AgentModelClient.complete(
+                config = config.copy(autoCompactionEnabled = true),
+                prompt = "继续",
+                toolExecutor = AgentModelClient.ToolExecutor { error("不应执行工具") },
+                history = history(),
+                provider = provider { request, _ ->
+                    if (request.purpose == ProviderRequestPurpose.COMPACTION) {
+                        persistentCompactions++
+                        response("压缩摘要")
+                    } else {
+                        persistentChatRequests++
+                        throw AgentModelFailure("CONTEXT_OVERFLOW", false, "模型上下文超过容量限制。")
+                    }
+                },
+            )
+        }
+        assertEquals("CONTEXT_OVERFLOW", (persistentFailure.cause as AgentModelFailure).code)
+        assertEquals(2, persistentChatRequests)
+        assertEquals(1, persistentCompactions)
+    }
+
+    @Test
+    fun cacheReuseOverflowFallsBackToBoundedIsolatedSummary() {
+        val giantToolOutput = "LOG_LINE_".repeat(2_000)
+        val messages = mutableListOf<AgentMessage>(
+            AgentMessage.system("规则"),
+            AgentMessage.userText("查看日志"),
+            AgentMessage.assistant(
+                toolCalls = listOf(AgentModelClient.ToolCall("call-log", "run_command", "{}")),
+                stopReason = AssistantStopReason.TOOL_USE,
+                rawStopReason = "tool_calls",
+            ),
+            AgentMessage.ToolResult(toolCallId = "call-log", content = giantToolOutput),
+            AgentMessage.assistant(content = "已读取日志。"),
+        )
+        var attempts = 0
+        var isolatedPromptText = ""
+        val outcome = AgentContextCompactor(
+            config = config,
+            provider = provider { request, _ ->
+                attempts++
+                if (attempts == 1) {
+                    assertTrue(request.tools.isNotEmpty())
+                    throw AgentModelFailure("CONTEXT_OVERFLOW", false, "模型上下文超过容量限制。")
+                }
+                assertTrue(request.tools.isEmpty())
+                isolatedPromptText = (request.messages[1] as AgentMessage.User).plainText()
+                response("### 当前目标\n- 已完成日志检查。")
+            },
+            controller = AgentRunController(),
+            mainTools = AgentToolDefinition.fromJsonArray(
+                AgentToolCatalog.build(terminalTools = false, browserTools = false),
+            ),
+            mainSessionId = "s-overflow",
+            enableCacheReuse = true,
+        ).compactWithOutcome(messages, 1, retainRecentTail = false)
+
+        assertEquals(2, attempts)
+        assertEquals("fold-1", outcome.archiveId)
+        assertTrue(isolatedPromptText.contains("已省略"))
+        assertTrue(isolatedPromptText.length < giantToolOutput.length)
     }
 
     private fun history() = (1..6).flatMap { turn ->

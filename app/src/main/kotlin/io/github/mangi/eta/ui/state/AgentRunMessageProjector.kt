@@ -9,7 +9,10 @@ import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.CompactionOutcome
+import io.github.mangi.eta.ui.model.CompactionStatus
 import io.github.mangi.eta.ui.model.LiveTurnUsageUi
+import io.github.mangi.eta.ui.model.compactionStatus
 import io.github.mangi.eta.ui.model.MessageSourceUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -44,7 +47,12 @@ internal class AgentRunMessageProjector(
         is AgentEvent.UsageReceived -> projectUsage(runId, event.round, event.usage.toUi(), messages, liveTurnUsage)
         is AgentEvent.ContextCompaction -> {
             val updated = applyEvent(runId, event, messages, replayEpochMs)
-            val nextLive = liveTurnUsage?.copy(contextClearedByCompaction = true)
+            // 只有压缩真正提交成功后，压缩前的上下文水位才失效；进行中或失败时保留原水位。
+            val nextLive = if (event.phase == AgentEvent.ContextCompaction.PHASE_COMPLETED) {
+                liveTurnUsage?.copy(contextClearedByCompaction = true)
+            } else {
+                liveTurnUsage
+            }
             EventProjection(updated, nextLive)
         }
         else -> EventProjection(applyEvent(runId, event, messages, replayEpochMs), liveTurnUsage)
@@ -126,12 +134,18 @@ internal class AgentRunMessageProjector(
         is AgentEvent.HostedToolFinished -> finishHostedTool(runId, event, messages)
         is AgentEvent.ContextCompaction -> {
             val id = "assistant-$runId-compaction-${event.operationId}"
+            val running = event.phase == AgentEvent.ContextCompaction.PHASE_STARTED
+            val outcome = when (event.phase) {
+                AgentEvent.ContextCompaction.PHASE_STARTED -> null
+                AgentEvent.ContextCompaction.PHASE_COMPLETED -> CompactionOutcome.Succeeded
+                else -> CompactionOutcome.Failed
+            }
             messages.filterNot { it.id == id } + SystemNoticeMessageUi(
                 id = id,
                 code = SystemNoticeCode.ContextCompaction,
                 detail = event.displayMessage,
                 contextTokens = event.tokensAfter,
-                running = event.phase == AgentEvent.ContextCompaction.PHASE_STARTED,
+                running = running,
                 usage = event.usage?.takeUnless { it.isEmpty }?.toUi()?.copy(
                     requestKind = AgentTokenUsage.REQUEST_KIND_COMPACTION,
                 ),
@@ -139,6 +153,7 @@ internal class AgentRunMessageProjector(
                 tokensBefore = event.tokensBefore,
                 summaryText = event.summaryText.takeIf(String::isNotBlank),
                 coveredUserTurns = event.coveredUserTurns.takeIf { it > 0 },
+                compactionOutcome = outcome,
             )
         }
         is AgentEvent.ModelRetryScheduled -> scheduleModelRetry(runId, event, messages)
@@ -289,10 +304,15 @@ internal class AgentRunMessageProjector(
         runId: String,
         messages: List<AgentChatMessageUi>,
         detail: String,
+        failed: Boolean = true,
     ): List<AgentChatMessageUi> = messages.map { message ->
         if (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ContextCompaction &&
             message.id.startsWith("assistant-$runId-compaction-") && message.running) {
-            message.copy(detail = detail, running = false)
+            message.copy(
+                detail = detail,
+                running = false,
+                compactionOutcome = if (failed) CompactionOutcome.Failed else CompactionOutcome.Succeeded,
+            )
         } else message
     }
 
@@ -868,6 +888,7 @@ internal class AgentRunMessageProjector(
             ok: Boolean,
             detail: String,
         ): List<AgentChatMessageUi> {
+            val outcome = if (ok) CompactionOutcome.Succeeded else CompactionOutcome.Failed
             val index = messages.indexOfLast {
                 it is SystemNoticeMessageUi && it.code == SystemNoticeCode.ContextCompaction &&
                     it.id.startsWith("assistant-$runId-compaction-")
@@ -877,13 +898,33 @@ internal class AgentRunMessageProjector(
                     id = "assistant-$runId-compaction-result",
                     code = SystemNoticeCode.ContextCompaction,
                     detail = detail,
+                    compactionOutcome = outcome,
                 )
             }
             val notice = messages[index] as SystemNoticeMessageUi
-            if (ok && !notice.running) return messages
+            if (ok && notice.compactionStatus() == CompactionStatus.Succeeded) return messages
             return messages.mapIndexed { i, message ->
                 if (i == index && message is SystemNoticeMessageUi) {
-                    message.copy(detail = detail, running = false)
+                    if (ok) {
+                        message.copy(
+                            detail = detail,
+                            running = false,
+                            compactionOutcome = CompactionOutcome.Succeeded,
+                        )
+                    } else {
+                        // 失败态清空任何成功载荷，杜绝失败胶囊携带残留摘要或用量。
+                        message.copy(
+                            detail = detail,
+                            contextTokens = null,
+                            running = false,
+                            usage = null,
+                            archiveId = "",
+                            tokensBefore = null,
+                            summaryText = null,
+                            coveredUserTurns = null,
+                            compactionOutcome = CompactionOutcome.Failed,
+                        )
+                    }
                 } else {
                     message
                 }

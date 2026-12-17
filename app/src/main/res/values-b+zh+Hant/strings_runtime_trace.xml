@@ -717,6 +717,10 @@
     <string name="compactor_err_no_history">沒有可壓縮的歷史內容。</string>
     <string name="compactor_err_no_reduction">摘要未能縮小上下文，已保留原始上下文。</string>
     <string name="summarizer_err_invalid_summary">模型未回傳完整且有界的摘要，已保留原始上下文。</string>
+    <string name="summarizer_err_truncated">模型產生摘要時輸出遭截斷，已保留原始上下文。</string>
+    <string name="summarizer_err_content_filter">模型產生摘要時觸發內容審核限制，已保留原始上下文。</string>
+    <string name="summarizer_err_empty">模型未回傳有效摘要內容，已保留原始上下文。</string>
+    <string name="summarizer_err_too_long">模型產生的摘要超出長度上限（%1$d/%2$d 字元），已保留原始上下文。</string>
     <string name="summarizer_err_tool_call">模型在產生摘要時嘗試呼叫工具，已保留原始上下文。</string>
 
     <!-- AgentRuntime errors & details -->

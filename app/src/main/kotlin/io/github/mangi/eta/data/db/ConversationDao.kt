@@ -173,6 +173,7 @@ internal interface ConversationDao : ChunkedTextDao {
             "END AS content, " +
             "tool_name, " +
             "CASE WHEN type = 'system_notice' THEN result_summary ELSE NULL END AS result_summary, " +
+            "CASE WHEN type = 'system_notice' AND content = 'context_compaction' THEN arguments_summary ELSE NULL END AS compaction_payload, " +
             "context_tokens, input_tokens, output_tokens, reasoning_tokens, " +
             "cached_tokens, cache_write_tokens, compaction_archive_id, " +
             "step_count, llm_ms, tool_ms, ttft_ms, ttft_steps, decode_ms, decode_tokens " +

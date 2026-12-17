@@ -86,6 +86,7 @@ internal data class ConversationStatsRow(
     val content: String,
     @ColumnInfo(name = "tool_name") val toolName: String?,
     @ColumnInfo(name = "result_summary") val resultSummary: String?,
+    @ColumnInfo(name = "compaction_payload") val compactionPayload: String? = null,
     @ColumnInfo(name = "context_tokens") val contextTokens: Int?,
     @ColumnInfo(name = "input_tokens") val inputTokens: Int?,
     @ColumnInfo(name = "output_tokens") val outputTokens: Int?,

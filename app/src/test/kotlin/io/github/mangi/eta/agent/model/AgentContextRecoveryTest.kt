@@ -158,35 +158,106 @@ class AgentContextRecoveryTest {
     }
 
     @Test
-    fun summaryFailureDoesNotSplitOrRetryAndKeepsOriginalHistory() {
-        for (code in listOf("CONTEXT_OVERFLOW", "MODEL_TIMEOUT")) {
-            val messages = messages()
-            val original = messages.toList()
-            var requests = 0
+    fun summaryRetriesTransientProviderErrorsUpToBudgetAndKeepsHistoryOnExhaustion() {
+        val noWaitRetry = AgentModelRetry(maxRetries = 2) { _, _ -> }
+        // 瞬态超时先失败 1 次、第 2 次恢复时，应成功完成压缩。
+        val recoverableMessages = messages()
+        var recoverableAttempts = 0
+        val recoverableSession = AgentContextSession(
+            config,
+            recoverableMessages,
+            1,
+            "operation",
+            provider { _, _ ->
+                if (++recoverableAttempts == 1) throw AgentModelFailure("MODEL_TIMEOUT", true, "fixture")
+                response("重试后生成的有效摘要。")
+            },
+            AgentRunController(),
+            {},
+            {},
+            summaryRetry = noWaitRetry,
+        )
+        recoverableSession.compact(force = true)
+        assertEquals(2, recoverableAttempts)
+        assertNotNull(recoverableSession.snapshot())
+
+        // 持续瞬态错误耗尽 2 次重试（共 3 次尝试）后失败并保留原始历史。
+        val exhaustedMessages = messages()
+        val exhaustedOriginal = exhaustedMessages.toList()
+        var exhaustedAttempts = 0
+        val exhaustedSession = AgentContextSession(
+            config,
+            exhaustedMessages,
+            1,
+            "operation",
+            provider { _, _ ->
+                exhaustedAttempts++
+                throw AgentModelFailure("MODEL_TIMEOUT", true, "fixture")
+            },
+            AgentRunController(),
+            {},
+            { fail("失败摘要不能提交") },
+            summaryRetry = noWaitRetry,
+        )
+        val failure = assertThrows(AgentModelFailure::class.java) { exhaustedSession.compact(force = true) }
+        assertEquals("MODEL_TIMEOUT", failure.code)
+        assertEquals(3, exhaustedAttempts)
+        assertEquals(exhaustedOriginal, exhaustedMessages)
+        assertNull(exhaustedSession.snapshot())
+
+        // 非瞬态错误（如 CONTEXT_OVERFLOW / HTTP_401）绝不重试。
+        for (code in listOf("CONTEXT_OVERFLOW", "HTTP_401")) {
+            val nonRetryMessages = messages()
+            val nonRetryOriginal = nonRetryMessages.toList()
+            var attempts = 0
             val session = AgentContextSession(
                 config,
-                messages,
+                nonRetryMessages,
                 1,
                 "operation",
                 provider { _, _ ->
-                    requests++
-                    throw AgentModelFailure(code, true, "fixture")
+                    attempts++
+                    throw AgentModelFailure(code, false, "fixture")
                 },
                 AgentRunController(),
                 {},
                 { fail("失败摘要不能提交") },
+                summaryRetry = noWaitRetry,
             )
-            val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
-            assertEquals(code, failure.code)
-            assertEquals(1, requests)
-            assertEquals(original, messages)
+            val err = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
+            assertEquals(code, err.code)
+            assertEquals(1, attempts)
+            assertEquals(nonRetryOriginal, nonRetryMessages)
             assertNull(session.snapshot())
         }
     }
 
     @Test
-    fun invalidSummaryDoesNotRetryAndKeepsOriginalHistory() {
-        for ((content, stop) in listOf("" to "stop", "半截" to "length", "长".repeat(12_001) to "stop")) {
+    fun invalidSummaryDistinguishesFailureCausesDoesNotRetryAndKeepsOriginalHistory() {
+        // 放宽 12,000 字符硬墙后，15,000 字符的完整长摘要应正常通过（前提是仍缩小了上下文）。
+        val longAcceptedMessages = messages()
+        val longAcceptedSession = AgentContextSession(
+            config,
+            longAcceptedMessages,
+            1,
+            "operation",
+            provider { _, _ -> response("摘".repeat(15_000), "stop") },
+            AgentRunController(),
+            {},
+            {},
+        )
+        longAcceptedSession.compact(force = true)
+        assertNotNull(longAcceptedSession.snapshot())
+
+        val cases = listOf(
+            Triple("", "stop", "CONTEXT_SUMMARY_EMPTY"),
+            Triple("null", "stop", "CONTEXT_SUMMARY_EMPTY"),
+            Triple("半截", "length", "CONTEXT_SUMMARY_TRUNCATED"),
+            Triple("拦截", "content_filter", "CONTEXT_SUMMARY_CONTENT_FILTER"),
+            Triple("未知", "other_stop", "CONTEXT_SUMMARY_INVALID"),
+            Triple("长".repeat(AgentContextSummarizer.MAX_SUMMARY_CHARS + 1), "stop", "CONTEXT_SUMMARY_TOO_LONG"),
+        )
+        for ((content, stop, expectedCode) in cases) {
             val messages = messages()
             val original = messages.toList()
             var requests = 0
@@ -204,7 +275,7 @@ class AgentContextRecoveryTest {
                 { fail("不应提交无效摘要") },
             )
             val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
-            assertEquals("CONTEXT_SUMMARY_INVALID", failure.code)
+            assertEquals("stop=$stop len=${content.length}", expectedCode, failure.code)
             assertEquals(1, requests)
             assertEquals(original, messages)
         }

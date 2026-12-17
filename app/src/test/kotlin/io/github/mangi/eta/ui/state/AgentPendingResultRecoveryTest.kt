@@ -5,10 +5,13 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.CompactionOutcome
+import io.github.mangi.eta.ui.model.CompactionStatus
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
+import io.github.mangi.eta.ui.model.compactionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -315,5 +318,39 @@ class AgentPendingResultRecoveryTest {
         )
         assertEquals(listOf("user", "assistant"), recovered.state.history.map { it.role })
         assertEquals("继续检查", recovered.state.history.first().content)
+    }
+
+    @Test
+    fun failedManualCompactionRecoveryMarksExplicitFailedOutcome() {
+        val started = SystemNoticeMessageUi(
+            id = "assistant-compact-run-compaction-op-1",
+            code = SystemNoticeCode.ContextCompaction,
+            detail = "正在压缩上下文…",
+            running = true,
+        )
+        val recovered = AgentPendingResultRecovery.apply(
+            state = AgentChatUiState(
+                messages = listOf(started),
+                input = "",
+                isStreaming = true,
+                isCompacting = true,
+                thinkingEnabled = false,
+            ),
+            runId = "compact-run",
+            result = AgentRuntimeWire.RunResult(
+                runId = "compact-run",
+                ok = false,
+                content = "",
+                error = "模型生成摘要时输出被截断，原始上下文已保留。",
+                operation = AgentRuntimeWire.OP_COMPACT,
+            ),
+            supplements = emptyList(),
+        )
+
+        val notice = recovered.state.messages.single() as SystemNoticeMessageUi
+        assertFalse(notice.running)
+        assertEquals(CompactionOutcome.Failed, notice.compactionOutcome)
+        assertEquals(CompactionStatus.Failed, notice.compactionStatus())
+        assertEquals("模型生成摘要时输出被截断，原始上下文已保留。", notice.detail)
     }
 }
