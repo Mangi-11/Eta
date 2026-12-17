@@ -221,6 +221,7 @@
   <string name="subagent_i18n_step_thinking">思考</string>
   <string name="subagent_i18n_action_summarizing">正在整理彙報…</string>
   <string name="subagent_i18n_action_analyzing">正在分析結果…</string>
+  <string name="subagent_i18n_action_retrying">模型暫時無法使用，%1$d 秒後重試（%2$d/%3$d）…</string>
   <string name="subagent_i18n_action_failed">執行失敗</string>
 
   <!-- Work step outcome labels -->

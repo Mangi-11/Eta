@@ -232,6 +232,7 @@
   <string name="subagent_i18n_step_thinking">Thinking</string>
   <string name="subagent_i18n_action_summarizing">Summarizing report…</string>
   <string name="subagent_i18n_action_analyzing">Analyzing results…</string>
+  <string name="subagent_i18n_action_retrying">Model temporarily unavailable, retrying in %1$ds (%2$d/%3$d)…</string>
   <string name="subagent_i18n_action_failed">Execution failed</string>
 
   <!-- Work step outcome labels -->

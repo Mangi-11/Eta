@@ -19,11 +19,85 @@ internal class AgentModelFailure(
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)
         private val permanentCodes = setOf(
             "insufficient_quota", "quota_exceeded", "billing_error", "usage_limit_reached",
+            "gousagelimiterror", "freeusagelimiterror",
+            "subscription_sharing_usage_limit_exceeded",
+            "subscription_sharing_workplace_individual_usage_limit_exceeded",
         )
+        private val permanentMessageHints = listOf(
+            "insufficient_quota",
+            "quota exceeded",
+            "out of budget",
+            "billing",
+            "usage limit",
+            "available balance",
+            "gousagelimiterror",
+            "freeusagelimiterror",
+        )
+        /** 统一按小写规范化匹配，避免供应商/网关大小写与 `_error` 后缀差异漏判瞬态重试。 */
         private val transientCodes = setOf(
-            "rate_limit_exceeded", "rate_limit_error", "overloaded_error", "server_error",
-            "api_error", "internal_error", "provider_unavailable", "service_unavailable",
-            "RESOURCE_EXHAUSTED", "UNAVAILABLE", "INTERNAL", "DEADLINE_EXCEEDED",
+            "rate_limit_exceeded", "rate_limit_error", "too_many_requests",
+            "overloaded", "overloaded_error", "model_overloaded", "capacity_exceeded", "slow_down",
+            "server_error", "internal_server_error", "internal_error", "api_error",
+            "provider_unavailable", "service_unavailable", "service_unavailable_error", "upstream_unavailable",
+            "upstream_error", "upstream_stream_read_error", "bad_gateway", "gateway_timeout",
+            "request_timeout", "timeout",
+            "resource_exhausted", "unavailable", "internal", "deadline_exceeded", "aborted",
+        )
+        private val transientMessagePattern = Regex(
+            listOf(
+                "overloaded",
+                "server_busy",
+                "servers are currently busy",
+                "currently experiencing high demand",
+                "model is at capacity",
+                "rate.?limit",
+                "too many requests",
+                "service.?(?:is.?)?(?:temporarily.?)?unavailable",
+                "provider.?(?:is.?)?temporarily.?unavailable",
+                "upstream.?(?:sse.?)?(?:stream|request).?failed",
+                "unable to forward upstream",
+                "stream disconnected before completion",
+                "stream was interrupted",
+                "connection.?(?:closed|reset|lost|refused)",
+                "socket hang up",
+                "please retry your request",
+                "try your request again",
+                "you can retry your request",
+            ).joinToString("|"),
+            RegexOption.IGNORE_CASE,
+        )
+        private val nonOverflowPattern = Regex(
+            "rate.?limit|too many requests|throttling|service.?unavailable|overloaded",
+            RegexOption.IGNORE_CASE,
+        )
+        private val overflowCodes = setOf(
+            "context_length_exceeded",
+            "context_window_exceeded",
+            "model_context_window_exceeded",
+            "prompt_too_long",
+            "input_too_long",
+            "request_too_large",
+        )
+        private val overflowMessagePattern = Regex(
+            listOf(
+                "maximum context length",
+                "prompt (?:is )?too long",
+                "prompt exceeds max length",
+                "input is too long",
+                "exceeds the context window",
+                "context window exceeded",
+                "context window exceeds",
+                "model_context_window_exceeded",
+                "exceeded model token limit",
+                "token limit exceeded",
+                "too many tokens",
+                "request payload size exceeds",
+                "decoded body exceeds \\d+ bytes",
+                "range of input length should be",
+                "(?:input|total|prompt) token(?: count)?.*exceed",
+                "exceeds the maximum.*input tokens",
+            ).joinToString("|"),
+            RegexOption.IGNORE_CASE,
         )
 
         private val invalidApiKeyReasons = setOf("API_KEY_INVALID", "API_KEY_EXPIRED")
@@ -35,7 +109,7 @@ internal class AgentModelFailure(
                 null
             }
             authenticationFailure(error)?.let { return it }
-            if (isContextOverflow(error)) return AgentModelFailure(
+            if (isContextOverflow(error, status)) return AgentModelFailure(
                 "CONTEXT_OVERFLOW",
                 false,
                 AppStrings.get(R.string.model_err_context_overflow, "模型上下文超过容量限制。"),
@@ -86,11 +160,13 @@ internal class AgentModelFailure(
                 error.optString("type"),
                 error.optString("status"),
                 error.optJSONObject("metadata")?.optString("error_type").orEmpty(),
-            )
+            ).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            val errorMessage = error.optString("message")
             return AgentModelFailure(
                 code = "PROVIDER_STREAM_ERROR",
-                retryable = !isPermanent(error, error.optString("message")) &&
-                    codes.any { it in transientCodes || it.toIntOrNull() in transientStatus },
+                retryable = !isPermanent(error, errorMessage) &&
+                    (codes.any { it in transientCodes || it.toIntOrNull() in transientStatus } ||
+                        transientMessagePattern.containsMatchIn(errorMessage)),
                 message = message,
             )
         }
@@ -122,18 +198,15 @@ internal class AgentModelFailure(
             else -> null
         }
 
-        private fun isContextOverflow(error: JSONObject?): Boolean {
+        private fun isContextOverflow(error: JSONObject?, status: Int? = null): Boolean {
+            if (status == 413) return true
             if (error == null) return false
-            if (listOf(error.optString("code"), error.optString("type")).any {
-                it in setOf("context_length_exceeded", "context_window_exceeded", "prompt_too_long", "input_too_long")
-            }) return true
-            val message = error.optString("message").lowercase()
-            return message.contains("maximum context length") || message.contains("prompt is too long") ||
-                message.contains("exceeds the context window") || message.contains("too many tokens") ||
-                message.contains("request payload size exceeds") ||
-                ((message.contains("input token count") || message.contains("total token count") ||
-                    message.contains("prompt token")) && message.contains("exceed")) ||
-                (message.contains("exceeds the maximum") && message.contains("input tokens"))
+            val code = error.optString("code").trim().lowercase()
+            val type = error.optString("type").trim().lowercase()
+            if (code in overflowCodes || type in overflowCodes) return true
+            val message = error.optString("message")
+            if (message.isBlank() || nonOverflowPattern.containsMatchIn(message)) return false
+            return overflowMessagePattern.containsMatchIn(message)
         }
 
         private fun authenticationFailure(error: JSONObject?): AgentModelFailure? {
@@ -151,9 +224,11 @@ internal class AgentModelFailure(
             } else null
         }
 
-        private fun isPermanent(error: JSONObject?, body: String): Boolean =
-            error?.optString("code") in permanentCodes || error?.optString("type") in permanentCodes ||
-                listOf("insufficient_quota", "quota exceeded", "out of budget", "billing", "usage limit")
-                    .any { body.contains(it, ignoreCase = true) }
+        private fun isPermanent(error: JSONObject?, body: String): Boolean {
+            val code = error?.optString("code")?.trim()?.lowercase()
+            val type = error?.optString("type")?.trim()?.lowercase()
+            return code in permanentCodes || type in permanentCodes ||
+                permanentMessageHints.any { body.contains(it, ignoreCase = true) }
+        }
     }
 }
