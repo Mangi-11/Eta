@@ -9,7 +9,17 @@ import io.github.mangi.eta.hook.support.HookRegistrar
 import io.github.mangi.eta.hook.support.HookSupport
 
 internal object OriginOsDoubleFingerHooks {
-    private const val STARTER_CLASS = "com.vivo.accessibilityenhance.dc.uj0"
+    private enum class Signature(
+        val starter: String,
+        val event: String,
+        val state: String,
+        val owner: String,
+    ) {
+        OS6("uj0", "c", "b", "m"),
+        OS5("e30", "b", "a", "l"),
+        OS7("mm0", "c", "b", "m"),
+    }
+
     private const val ACTIVE_DOUBLE_FINGER_EVENT = 8
     private const val HOOK_ID = "originos.double-finger-long-press"
     private const val DESCRIPTION = "StarterCircleSearchDoubleFinger dispatch"
@@ -20,17 +30,28 @@ internal object OriginOsDoubleFingerHooks {
         loader: ClassLoader,
     ): HookInstallation =
         HookRegistrar(module, logger, "OriginOsDoubleFinger").install {
-            val dispatcher = HookSupport.findClassOrNull(loader, "$STARTER_CLASS\$a")
-            val runDispatch = dispatcher?.let { HookSupport.findMethod(it, "run") }
-            val eventType = dispatcher?.let { HookSupport.findField(it, "c") }
-            val gestureState = dispatcher?.let { HookSupport.findField(it, "b") }
+            val (signature, starter) = Signature.entries.firstNotNullOfOrNull { signature ->
+                val name = "com.vivo.accessibilityenhance.dc.${signature.starter}"
+                val candidate = HookSupport.findClassOrNull(loader, "$name\$a") ?: return@firstNotNullOfOrNull null
+                val owner = HookSupport.findField(candidate, signature.owner)
+                if (owner?.type?.name == name && Runnable::class.java.isAssignableFrom(candidate)) {
+                    signature to owner
+                } else {
+                    null
+                }
+            } ?: run {
+                missing(HOOK_ID, DESCRIPTION, "OriginOS: 未找到双指长按分发入口")
+                return@install
+            }
+            val dispatcher = starter.declaringClass
+            val runDispatch = HookSupport.findMethod(dispatcher, "run")
+            val eventType = HookSupport.findField(dispatcher, signature.event)
+            val gestureState = HookSupport.findField(dispatcher, signature.state)
             val isGestureActive = gestureState?.let { HookSupport.findMethod(it.type, "a") }
-            val starter = dispatcher?.let { HookSupport.findField(it, "m") }
-            val context = starter?.let { HookSupport.findField(it.type, "c") }
+            val context = HookSupport.findField(starter.type, "c")
             if (runDispatch == null || runDispatch.returnType != Void.TYPE ||
                 eventType == null || eventType.type != Int::class.javaPrimitiveType ||
                 gestureState == null || isGestureActive == null || isGestureActive.returnType != Boolean::class.javaPrimitiveType ||
-                starter == null || starter.type.name != STARTER_CLASS ||
                 context == null || context.type != Context::class.java
             ) {
                 missing(HOOK_ID, DESCRIPTION, "OriginOS: 双指长按分发签名不匹配")

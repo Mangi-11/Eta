@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
@@ -42,6 +43,7 @@ internal object OriginOsContextualSearch {
         var started: Boolean = false,
     )
 
+    private val requiresSearchConfig = Build.VERSION.SDK_INT >= 37
     private val pendingLaunch = ThreadLocal<LaunchReceipt>()
 
     fun tryStart(
@@ -69,6 +71,8 @@ internal object OriginOsContextualSearch {
         return try {
             request.writeInterfaceToken(DESCRIPTOR)
             request.writeInt(gesture.entryPoint)
+            // Android 17 的 AIDL 需要读取 ContextualSearchConfig，写入 null 让系统使用默认配置。
+            if (requiresSearchConfig) request.writeTypedObject(null, 0)
             if (!binder.transact(START_GESTURE_SEARCH, request, reply, 0)) {
                 logger.warnThrottled("originos_search_reply_unavailable") { "OriginOS: 一圈即搜系统请求未被处理，保留系统行为" }
                 return false
@@ -117,7 +121,16 @@ internal object OriginOsContextualSearch {
         val startCode = frameworkStub?.let { HookSupport.findField(it, "TRANSACTION_startContextualSearch")?.getInt(null) }
         val hookId = "originos.contextual-search-request"
         val description = "IContextualSearchManager.Stub.onTransact"
-        val startSearch = serverStub?.let { HookSupport.findMethod(it, "startContextualSearch", intType) }
+        val startSearch = if (requiresSearchConfig) {
+            val config = HookSupport.findClassOrNull(loader, "android.app.contextualsearch.ContextualSearchConfig")
+            if (serverStub != null && config != null) {
+                HookSupport.findMethod(serverStub, "startContextualSearch", intType, config)
+            } else {
+                null
+            }
+        } else {
+            serverStub?.let { HookSupport.findMethod(it, "startContextualSearch", intType) }
+        }
         if (onTransact == null || startCode == null || serverStub == null || startSearch?.returnType != Void.TYPE ||
             onTransact.returnType != Boolean::class.javaPrimitiveType
         ) {
