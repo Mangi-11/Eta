@@ -54,7 +54,8 @@ internal enum class ImageGenResolution(
 ) {
     R_1K("1K", R.string.imagegen_resolution_1k, "1K 标准"),
     R_2K("2K", R.string.imagegen_resolution_2k, "2K 高清"),
-    R_4K("4K", R.string.imagegen_resolution_4k, "4K 超清");
+    R_4K("4K", R.string.imagegen_resolution_4k, "4K 超清"),
+    R_8K("8K", R.string.imagegen_resolution_8k, "8K 极清");
 
     val displayLabel: String
         get() = AppStrings.get(displayLabelRes, fallbackDisplayLabel)
@@ -66,6 +67,7 @@ internal enum class ImageGenResolution(
                 "1K", "STANDARD", "LOW", "MEDIUM" -> R_1K
                 "2K", "HD", "HIGH" -> R_2K
                 "4K", "ULTRA" -> R_4K
+                "8K" -> R_8K
                 else -> R_1K
             }
         }
@@ -89,10 +91,16 @@ internal data class ImageGenModelPreset(
 internal object ImageGenModelPresets {
     val GEMINI: List<ImageGenModelPreset> = listOf(
         ImageGenModelPreset(
+            id = "gemini-nano-banana-3",
+            rawLabel = "Nano Banana 3",
+            noteRes = R.string.imagegen_preset_note_gemini_nano_banana_3,
+            fallbackNote = "最新主力 · 支持 1K~8K 与多图编辑",
+        ),
+        ImageGenModelPreset(
             id = "gemini-nano-banana-2.1",
             rawLabel = "Nano Banana 2.1",
             noteRes = R.string.imagegen_preset_note_gemini_nano_banana_2_1,
-            fallbackNote = "主力推荐 · 1K/2K/4K 与多图一致",
+            fallbackNote = "1K/2K/4K 与多图一致",
         ),
         ImageGenModelPreset(
             id = "gemini-3.1-flash-lite-image",
@@ -259,7 +267,7 @@ internal data class GeminiImageConfig(
     val vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
 ) {
     companion object {
-        const val DEFAULT_MODEL = "gemini-nano-banana-2.1"
+        const val DEFAULT_MODEL = "gemini-nano-banana-3"
     }
 }
 

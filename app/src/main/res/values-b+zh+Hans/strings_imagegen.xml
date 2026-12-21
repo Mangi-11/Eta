@@ -29,11 +29,13 @@
     <string name="imagegen_resolution_1k">1K 标准</string>
     <string name="imagegen_resolution_2k">2K 高清</string>
     <string name="imagegen_resolution_4k">4K 超清</string>
+    <string name="imagegen_resolution_8k">8K 极清</string>
 
     <!-- Model presets -->
     <string name="imagegen_preset_custom_model">自定义模型 ID</string>
     <string name="imagegen_preset_label_kolors">可图 Kolors</string>
-    <string name="imagegen_preset_note_gemini_nano_banana_2_1">主力推荐 · 1K/2K/4K 与多图一致</string>
+    <string name="imagegen_preset_note_gemini_nano_banana_3">最新主力 · 支持 1K~8K 与多图编辑</string>
+    <string name="imagegen_preset_note_gemini_nano_banana_2_1">1K/2K/4K 与多图一致</string>
     <string name="imagegen_preset_note_gemini_3_1_flash_lite">极速低价 · 仅 1K 分辨率</string>
     <string name="imagegen_preset_note_gemini_3_1_flash">支持 1K~4K 与多参考图</string>
     <string name="imagegen_preset_note_gemini_3_pro">专业排版与复杂指令推理</string>
@@ -58,7 +60,6 @@
 
     <!-- Settings screen -->
     <string name="imagegen_enable_title">启用 AI 生图</string>
-    <string name="imagegen_enable_summary">开启后任何对话模型都能自动调用生图与改图工具，生成的图片直接显示在聊天流中</string>
     <string name="imagegen_section_service">生图服务</string>
     <string name="imagegen_provider_channel">提供商</string>
     <string name="imagegen_credential_source">密钥来源</string>
@@ -66,8 +67,6 @@
     <string name="imagegen_link_provider_no_key">%1$s（未填 Key）</string>
     <string name="imagegen_link_standalone">独立填写 API Key</string>
     <string name="imagegen_model_presets">常用模型预设</string>
-    <string name="imagegen_official_default">官方默认</string>
-    <string name="imagegen_linked_provider_footer_with_url">当前完整复用「%1$s」的 API Key 与连接地址（%2$s）。如需指定其他地址或地域，请将「凭据来源」切换为「独立填写 API Key」。</string>
     <string name="imagegen_linked_provider_footer">已复用「%1$s」的密钥与地址</string>
     <string name="imagegen_section_connection">连接与模型参数</string>
     <string name="imagegen_field_model_id">模型 ID</string>
@@ -77,8 +76,6 @@
     <string name="imagegen_gemini_endpoint_vertex">Google Cloud Vertex AI</string>
     <string name="imagegen_field_base_url_optional">接口地址（留空使用官方默认）</string>
     <string name="imagegen_field_vertex_project">Vertex Project（Express 模式留空）</string>
-    <string name="imagegen_field_vertex_project_placeholder">留空走官方 global Express 端点</string>
-    <string name="imagegen_field_vertex_location">Vertex Location</string>
     <string name="imagegen_field_vertex_location_default">Vertex Location（默认 global）</string>
     <string name="imagegen_field_openai_base_url">接口 Base URL（OpenAI 或兼容中转）</string>
     <string name="imagegen_field_xai_base_url">xAI Base URL</string>
@@ -96,13 +93,11 @@
     <string name="imagegen_default_resolution">清晰度</string>
     <string name="imagegen_quality_standard_auto">标准画质（自动）</string>
     <string name="imagegen_quality_high">高清画质（High）</string>
-    <string name="imagegen_resolution_fixed_by_model">%1$s（当前模型固定）</string>
     <string name="imagegen_doubao_watermark_title">添加 AI 生成水印</string>
     <string name="imagegen_doubao_watermark_summary">在图片右下角添加水印</string>
     <string name="imagegen_qwen_prompt_extend_title">提示词智能润色</string>
     <string name="imagegen_qwen_prompt_extend_summary">自动补充画面细节</string>
     <string name="imagegen_qwen_watermark_title">添加 Qwen-Image 水印</string>
-    <string name="imagegen_default_off">默认关闭</string>
     <string name="imagegen_action_test">试画测试</string>
     <string name="imagegen_action_testing">试画中…</string>
     <string name="imagegen_action_save_config">保存配置</string>

@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.GeminiEndpointMode
+import io.github.mangi.eta.data.model.GeminiImageConfig
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
 import io.github.mangi.eta.data.model.ImageGenBackend
 import io.github.mangi.eta.data.model.ImageGenCredentials
@@ -178,6 +179,53 @@ class ImageGenClientsTest {
             "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-2.5-flash-image:generateContent",
             expressUrl,
         )
+    }
+
+    @Test
+    fun geminiNanoBanana3IsDefaultPresetSupports8KAndOtherModelsClampToNearestBound() {
+        assertEquals("gemini-nano-banana-3", GeminiImageConfig.DEFAULT_MODEL)
+        assertEquals("gemini-nano-banana-3", ImageGenModelPresets.GEMINI.first().id)
+        assertEquals(ImageGenResolution.R_8K, ImageGenResolution.fromWireValue("8k"))
+
+        val nb3Config = ImageGenRuntimeConfig(
+            enabled = true,
+            backend = ImageGenBackend.GEMINI,
+            model = "gemini-nano-banana-3",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+            apiKey = "test-key",
+            defaultResolution = ImageGenResolution.R_8K,
+        )
+        assertEquals(
+            listOf(
+                ImageGenResolution.R_1K,
+                ImageGenResolution.R_2K,
+                ImageGenResolution.R_4K,
+                ImageGenResolution.R_8K,
+            ),
+            nb3Config.capability.supportedResolutions,
+        )
+        assertEquals(14, nb3Config.capability.maxReferenceImages)
+        assertEquals(ImageGenResolution.R_8K, nb3Config.effectiveDefaultResolution)
+
+        val interactionsBody = ImageGenClient.buildGeminiInteractionsBody(
+            nb3Config,
+            ImageGenRequest(prompt = "studio watch", aspectRatio = ImageGenAspectRatio.RATIO_16_9, resolution = ImageGenResolution.R_8K),
+        )
+        assertEquals("gemini-nano-banana-3", interactionsBody.getString("model"))
+        assertEquals("8K", interactionsBody.getJSONObject("response_format").getString("image_size"))
+        assertEquals("16:9", interactionsBody.getJSONObject("response_format").getString("aspect_ratio"))
+
+        val vertexBody = ImageGenClient.buildGeminiVertexBody(
+            nb3Config.copy(geminiEndpointMode = GeminiEndpointMode.VERTEX_AI),
+            ImageGenRequest(prompt = "studio watch", resolution = ImageGenResolution.R_8K),
+        )
+        assertEquals(
+            "8K",
+            vertexBody.getJSONObject("generationConfig").getJSONObject("imageConfig").getString("imageSize"),
+        )
+
+        val nb21Cap = ImageGenModelCapability.resolve(ImageGenBackend.GEMINI, "gemini-nano-banana-2.1")
+        assertEquals(ImageGenResolution.R_4K, nb21Cap.clampResolution(ImageGenResolution.R_8K))
     }
 
     @Test

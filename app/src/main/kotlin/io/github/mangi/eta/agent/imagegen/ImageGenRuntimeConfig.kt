@@ -25,8 +25,14 @@ internal data class ImageGenModelCapability(
     /** OpenAI GPT-Image 系列中，该档位语义为画质（标准 / 高清）而非像素倍率。 */
     val resolutionIsQualityTier: Boolean = false,
 ) {
-    fun clampResolution(requested: ImageGenResolution): ImageGenResolution =
-        if (requested in supportedResolutions) requested else supportedResolutions.first()
+    fun clampResolution(requested: ImageGenResolution): ImageGenResolution {
+        if (requested in supportedResolutions) return requested
+        return if (requested.ordinal > supportedResolutions.last().ordinal) {
+            supportedResolutions.last()
+        } else {
+            supportedResolutions.first()
+        }
+    }
 
     companion object {
         fun resolve(
@@ -49,6 +55,18 @@ internal data class ImageGenModelCapability(
                             supportedResolutions = listOf(ImageGenResolution.R_1K),
                             sendsResolutionParam = false,
                             maxReferenceImages = 3,
+                            supportsEdit = true,
+                        )
+                    lower.contains("nano-banana-3") ->
+                        ImageGenModelCapability(
+                            supportedResolutions = listOf(
+                                ImageGenResolution.R_1K,
+                                ImageGenResolution.R_2K,
+                                ImageGenResolution.R_4K,
+                                ImageGenResolution.R_8K,
+                            ),
+                            sendsResolutionParam = true,
+                            maxReferenceImages = 14,
                             supportsEdit = true,
                         )
                     else ->
@@ -227,7 +245,7 @@ internal object ImageGenSizeMapper {
         if (trimmed in setOf("low", "medium", "high")) return trimmed
         return when (resolution) {
             ImageGenResolution.R_1K -> null
-            ImageGenResolution.R_2K, ImageGenResolution.R_4K -> "high"
+            ImageGenResolution.R_2K, ImageGenResolution.R_4K, ImageGenResolution.R_8K -> "high"
         }
     }
 
@@ -322,7 +340,7 @@ internal object ImageGenSizeMapper {
                 ImageGenAspectRatio.RATIO_2_3 -> "1664x2496"
                 ImageGenAspectRatio.AUTO -> "2K"
             }
-            ImageGenResolution.R_4K -> when (aspectRatio) {
+            ImageGenResolution.R_4K, ImageGenResolution.R_8K -> when (aspectRatio) {
                 ImageGenAspectRatio.RATIO_1_1 -> "4096x4096"
                 ImageGenAspectRatio.RATIO_16_9 -> "5504x3040"
                 ImageGenAspectRatio.RATIO_9_16 -> "3040x5504"

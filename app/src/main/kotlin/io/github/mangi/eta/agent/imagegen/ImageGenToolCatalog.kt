@@ -36,7 +36,7 @@ internal object ImageGenToolCatalog {
                 "resolution",
                 JSONObject()
                     .put("type", "string")
-                    .put("enum", JSONArray(listOf("1K", "2K", "4K")))
+                    .put("enum", JSONArray(listOf("1K", "2K", "4K", "8K")))
                     .put("description", "清晰度档位（可选）；未明确要求高分辨率时省略以遵循用户默认配置。"),
             )
             .put(

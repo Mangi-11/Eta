@@ -29,11 +29,13 @@
     <string name="imagegen_resolution_1k">1K Standard</string>
     <string name="imagegen_resolution_2k">2K HD</string>
     <string name="imagegen_resolution_4k">4K Ultra HD</string>
+    <string name="imagegen_resolution_8k">8K Ultra</string>
 
     <!-- Model presets -->
     <string name="imagegen_preset_custom_model">Custom model ID</string>
     <string name="imagegen_preset_label_kolors">Kolors</string>
-    <string name="imagegen_preset_note_gemini_nano_banana_2_1">Recommended · 1K/2K/4K &amp; multi-image consistency</string>
+    <string name="imagegen_preset_note_gemini_nano_banana_3">Latest flagship · 1K–8K &amp; multi-image editing</string>
+    <string name="imagegen_preset_note_gemini_nano_banana_2_1">1K/2K/4K &amp; multi-image consistency</string>
     <string name="imagegen_preset_note_gemini_3_1_flash_lite">Ultra-fast &amp; low-cost · 1K only</string>
     <string name="imagegen_preset_note_gemini_3_1_flash">1K–4K &amp; multiple reference images</string>
     <string name="imagegen_preset_note_gemini_3_pro">Pro typography &amp; complex instruction reasoning</string>
@@ -58,7 +60,6 @@
 
     <!-- Settings screen -->
     <string name="imagegen_enable_title">Enable AI image generation</string>
-    <string name="imagegen_enable_summary">When enabled, any chat model can automatically invoke image generation and editing tools, showing generated images directly in the conversation.</string>
     <string name="imagegen_section_service">Image service</string>
     <string name="imagegen_provider_channel">Provider</string>
     <string name="imagegen_credential_source">API key source</string>
@@ -66,8 +67,6 @@
     <string name="imagegen_link_provider_no_key">%1$s (No API key)</string>
     <string name="imagegen_link_standalone">Enter standalone API key</string>
     <string name="imagegen_model_presets">Model presets</string>
-    <string name="imagegen_official_default">Official default</string>
-    <string name="imagegen_linked_provider_footer_with_url">Reusing the API key and endpoint (%2$s) from “%1$s”. To specify a different URL or region, switch “Credential source” to “Enter standalone API key”.</string>
     <string name="imagegen_linked_provider_footer">Using API key and URL from “%1$s”.</string>
     <string name="imagegen_section_connection">Connection &amp; model</string>
     <string name="imagegen_field_model_id">Model ID</string>
@@ -77,8 +76,6 @@
     <string name="imagegen_gemini_endpoint_vertex">Google Cloud Vertex AI</string>
     <string name="imagegen_field_base_url_optional">Endpoint URL (leave blank for official default)</string>
     <string name="imagegen_field_vertex_project">Vertex Project (leave blank for Express mode)</string>
-    <string name="imagegen_field_vertex_project_placeholder">Leave blank to use the official global Express endpoint</string>
-    <string name="imagegen_field_vertex_location">Vertex Location</string>
     <string name="imagegen_field_vertex_location_default">Vertex Location (default: global)</string>
     <string name="imagegen_field_openai_base_url">Base URL (OpenAI or compatible relay)</string>
     <string name="imagegen_field_xai_base_url">xAI Base URL</string>
@@ -96,13 +93,11 @@
     <string name="imagegen_default_resolution">Resolution</string>
     <string name="imagegen_quality_standard_auto">Standard (Auto)</string>
     <string name="imagegen_quality_high">High quality (High)</string>
-    <string name="imagegen_resolution_fixed_by_model">%1$s (fixed by model)</string>
     <string name="imagegen_doubao_watermark_title">Add AI watermark</string>
     <string name="imagegen_doubao_watermark_summary">Adds a watermark to the bottom-right corner</string>
     <string name="imagegen_qwen_prompt_extend_title">Smart prompt enhancement</string>
     <string name="imagegen_qwen_prompt_extend_summary">Automatically enriches prompt details</string>
     <string name="imagegen_qwen_watermark_title">Add Qwen-Image watermark</string>
-    <string name="imagegen_default_off">Off by default</string>
     <string name="imagegen_action_test">Test generation</string>
     <string name="imagegen_action_testing">Generating…</string>
     <string name="imagegen_action_save_config">Save settings</string>
