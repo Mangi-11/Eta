@@ -6,18 +6,16 @@
     <string name="provider_url_vertex_project_invalid">Invalid Vertex AI Project ID or project number.</string>
     <string name="provider_url_vertex_location_invalid">Invalid Vertex AI Location.</string>
     <string name="provider_url_vertex_official_path">Official Vertex AI endpoint must be the API root URL or a project and location path.</string>
-    <string name="provider_url_vertex_project_required">Gemini 4 requires a standard Vertex AI project. Enter a Project ID or project number.</string>
+    <string name="provider_url_vertex_project_required">Official Vertex AI endpoint requires a standard project. Enter a Project ID or project number.</string>
     <string name="provider_url_vertex_mismatch">Project and location in the Vertex AI endpoint URL must match the configuration.</string>
-    <string name="provider_url_vertex_gemini4_only">Vertex AI chat only supports Gemini 4 series models.</string>
+    <string name="provider_url_vertex_model_invalid">Invalid Vertex AI model ID. Only letters, numbers, dots, underscores, and hyphens are allowed.</string>
 
-    <string name="provider_err_vertex_thinking_unsupported">The current Vertex AI model does not support the selected reasoning effort. Choose Default or a supported effort.</string>
+    <string name="provider_err_vertex_thinking_unsupported">Vertex AI protocol does not support the selected reasoning effort. Choose Default or a supported effort.</string>
     <string name="provider_err_vertex_tool_call_id_missing">Vertex AI tool call is missing an Eta call ID.</string>
-    <string name="provider_err_vertex_input_type_unsupported">Vertex AI Gemini does not support this input content type.</string>
     <string name="provider_err_gemini_image_source">Gemini image input must be a Base64 image or an accessible image URL.</string>
     <string name="provider_err_gemini_image_http_source">Gemini image input must be a Base64 image or an HTTP URL.</string>
     <string name="provider_err_gemini_image_url_invalid">Invalid Gemini image input URL.</string>
     <string name="provider_err_gemini_image_mime_unknown">Unable to identify the media type of the Gemini image URL.</string>
-    <string name="provider_err_gemini_input_type_unsupported">Gemini does not support this input content type.</string>
     <string name="provider_err_vertex_stream_failed">Vertex AI Gemini streaming response failed.</string>
     <string name="provider_err_vertex_blocked">Vertex AI blocked this request or reply.</string>
     <string name="provider_err_vertex_output_limit">Vertex AI reached the single-response output limit before finishing. Narrow the task or lower reasoning effort and retry.</string>

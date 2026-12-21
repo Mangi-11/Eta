@@ -70,6 +70,27 @@ class GeminiModelCatalogHttpTest {
     }
 
     @Test
+    fun heliumCatalogEntryIncludesMinimalThroughXHighThinkingCapabilities() {
+        val model = GeminiModelCatalog.parsePage("""{"models":[
+            {"name":"models/gemini-helium","displayName":"Gemini Helium","supportedGenerationMethods":["generateContent"]}]}""")
+            .models.single()
+        assertEquals("gemini-helium", model.modelId)
+        assertTrue(model.supportsReasoning)
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(
+            listOf(
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            ),
+            capabilities.supportedEfforts,
+        )
+        assertEquals(ReasoningEffort.HIGH, capabilities.defaultEffort)
+    }
+
+    @Test
     fun vertexModeProbesTheSelectedModelAndReports404WithoutRetry() = runBlocking {
         val requestedPaths = mutableListOf<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

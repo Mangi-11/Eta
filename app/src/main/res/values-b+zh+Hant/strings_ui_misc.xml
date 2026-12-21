@@ -75,8 +75,6 @@
   <string name="provider_i18n_drag_handle">拖曳排序</string>
   <string name="provider_i18n_enabled_count">已啟用 (%1$d)</string>
   <string name="provider_i18n_disabled_count">未啟用 (%1$d)</string>
-  <string name="provider_i18n_add_gemini">新增 Gemini</string>
-  <string name="provider_i18n_add_gemini_summary">支援 Google AI Studio 與 Vertex AI</string>
   <string name="provider_i18n_add_custom">新增自訂供應商</string>
   <string name="provider_i18n_add_custom_summary">支援 Messages、Responses、Chat 與 Gemini 協定</string>
   <string name="provider_i18n_api_protocol">API 協定</string>
@@ -145,12 +143,8 @@
   <string name="provider_i18n_max_output_tokens_label">最大輸出長度（tokens，留空自動）</string>
   <string name="provider_i18n_max_output_tokens_invalid">最大輸出長度必須是正整數</string>
   <string name="provider_i18n_max_output_tokens_fallback">留空將沿用目錄預設最大輸出（%1$s tokens）</string>
-  <string name="provider_i18n_gemini_platform">接入平台</string>
-  <string name="provider_i18n_gemini_vertex_summary">標準 Vertex AI 接入（Gemini 4）</string>
-  <string name="provider_i18n_gemini_ai_studio_summary">原生 Interactions API（AI Studio API Key）</string>
   <string name="provider_i18n_auth_method">認證方式</string>
   <string name="provider_i18n_auth_account_login">帳號登入</string>
-  <string name="provider_i18n_vertex_project_placeholder">官方端點需要 Google Cloud 專案</string>
   <string name="provider_i18n_login_interrupted">登入已中斷，請重試</string>
   <plurals name="provider_i18n_login_synced_models">
     <item quantity="other">已登入，已同步 %d 個遠端模型</item>
@@ -166,10 +160,8 @@
   <plurals name="provider_i18n_synced_remote_models">
     <item quantity="other">已同步 %d 個遠端模型</item>
   </plurals>
-  <string name="provider_i18n_vertex_gemini4_only">Vertex AI 對話僅支援 Gemini 4 系列模型。</string>
   <string name="provider_i18n_gemini_thinking_levels">設定思考檔位</string>
   <string name="provider_i18n_gemini_thinking_summary">關閉時僅使用 Default，不傳送檔位參數；不會關閉模型自身的思考。</string>
-  <string name="provider_i18n_vertex_effort_help">檔位依 Gemini 4 模型提供，Default 始終可用。</string>
   <string name="provider_i18n_gemini_effort_help">可手動選擇檔位，是否支援由伺服器驗證。Default 始終可用。</string>
   <string name="provider_i18n_vertex_test_ok">連線成功（已驗證模型：%1$s）</string>
   <string name="provider_i18n_vertex_config_invalid">Vertex AI 連線設定無效。</string>
@@ -279,8 +271,6 @@
   <string name="ui_misc_perm_action_authorize">授權</string>
   <string name="ui_misc_perm_dnd_title">勿擾模式</string>
   <string name="ui_misc_perm_dnd_summary">切換靜音、震動與響鈴模式</string>
-  <string name="ui_misc_not_enabled">未開啟</string>
-  <string name="ui_misc_enabled_with_value">已開啟 · %1$s</string>
   <string name="ui_misc_saving">儲存中…</string>
   <string name="ui_misc_image_saved_gallery">已儲存到相簿 Pictures/Eta</string>
   <string name="ui_misc_save_failed_retry">儲存失敗，請重試</string>

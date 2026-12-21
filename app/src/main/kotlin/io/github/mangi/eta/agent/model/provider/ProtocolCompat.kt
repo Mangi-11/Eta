@@ -4,6 +4,7 @@ import io.github.mangi.eta.agent.model.ProviderReplayOrigin
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import kotlin.math.ceil
 import kotlin.math.max
@@ -120,9 +121,8 @@ internal object ProtocolCompat {
     private const val MIN_CLAMPED_MAX_TOKENS = 1_024
     const val OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
-    private val GEMINI_LEVEL_MODEL_REGEX = Regex(
-        """gemini-3(?:\.\d+)?-(?:pro|flash)|gemini(?:-live)?-([4-9]|\d{2,})|gemma-?4""",
-    )
+    // 仅旧代 Gemini 1.x / 2.x（如 2.5）使用 thinkingBudget，新一代及未来新命名模型默认使用离散 thinkingLevel。
+    private val GEMINI_BUDGET_MODEL_REGEX = Regex("""gemini-(?:1(?:\.\d+)?|2(?:\.\d+)?)\b""")
 
     private val DEEPSEEK_CHAT_EFFORT_MAP = mapOf(
         ReasoningEffort.LOW to ReasoningEffort.LOW,
@@ -481,16 +481,13 @@ internal object ProtocolCompat {
 
     fun geminiGenerateContent(config: AgentModelClient.ModelConfig): GeminiGenerateContentProtocolCompat {
         val resolvedSource = sourceType(config)
-        val normalizedModel = config.model.trim().lowercase()
-            .removePrefix("publishers/google/models/")
-            .removePrefix("models/")
-        val usesLevel = normalizedModel == "gemini-flash-latest" ||
-            normalizedModel == "gemini-flash-lite-latest" ||
-            GEMINI_LEVEL_MODEL_REGEX.containsMatchIn(normalizedModel)
+        val normalizedModel = GeminiModelCapabilities.normalize(config.model)
+        val usesBudget = config.reasoningCapabilities?.supportsBudget == true ||
+            GEMINI_BUDGET_MODEL_REGEX.containsMatchIn(normalizedModel)
         return GeminiGenerateContentProtocolCompat(
             sourceType = resolvedSource,
             supportsTemperature = config.supportsTemperature != false,
-            usesDiscreteThinkingLevel = usesLevel,
+            usesDiscreteThinkingLevel = !usesBudget,
         )
     }
 

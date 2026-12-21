@@ -97,6 +97,34 @@ class GeminiGenerateContentTest {
         assertEquals("HIGH", gemini4Thinking.getString("thinkingLevel"))
         assertFalse(gemini4Thinking.has("thinkingBudget"))
 
+        // 不带 4 的 Gemini Helium 以及未来任意新命名模型默认走离散 thinkingLevel（仅旧代 1.x/2.x 走 thinkingBudget）。
+        val heliumCaps = GeminiModelCapabilities.resolveGenerateContentReasoning(catalogModel("gemini-helium"))
+        val heliumBody = GeminiGenerateContentRequest.build(
+            config = baseConfig("gemini-helium").copy(
+                reasoningCapabilities = heliumCaps,
+                reasoningEffort = ReasoningEffort.MINIMAL,
+            ),
+            messages = messages,
+            tools = tools,
+        )
+        val heliumThinking = heliumBody.getJSONObject("generationConfig").getJSONObject("thinkingConfig")
+        assertTrue(heliumThinking.getBoolean("includeThoughts"))
+        assertEquals("MINIMAL", heliumThinking.getString("thinkingLevel"))
+        assertFalse(heliumThinking.has("thinkingBudget"))
+
+        val futureBody = GeminiGenerateContentRequest.build(
+            config = baseConfig("gemini-lithium").copy(
+                thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.HIGH,
+            ),
+            messages = messages,
+            tools = tools,
+        )
+        val futureThinking = futureBody.getJSONObject("generationConfig").getJSONObject("thinkingConfig")
+        assertTrue(futureThinking.getBoolean("includeThoughts"))
+        assertEquals("HIGH", futureThinking.getString("thinkingLevel"))
+        assertFalse(futureThinking.has("thinkingBudget"))
+
         // Gemini 2.5 Flash 支持通过 thinkingBudget 编码推理强度，并在关闭时发送 thinkingBudget = 0。
         val flashCaps = GeminiModelCapabilities.resolveGenerateContentReasoning(catalogModel("gemini-2.5-flash"))
         val flashActive = GeminiGenerateContentRequest.build(

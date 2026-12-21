@@ -188,7 +188,7 @@ internal object GeminiModelCatalog {
         requireNotNull(model) {
             AppStrings.get(
                 R.string.repo_err_vertex_model_required,
-                "请先保存连接并为当前地域添加或启用一个 Gemini 4 模型。",
+                "请先保存连接并为当前地域添加或启用一个 Vertex AI 模型。",
             )
         }
         val url = ProviderUrls.vertexCountTokensUrl(

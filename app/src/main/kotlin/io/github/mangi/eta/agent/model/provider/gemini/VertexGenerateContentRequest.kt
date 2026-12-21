@@ -113,10 +113,10 @@ internal object VertexGenerateContentRequest {
         val effort = config.effectiveReasoningEffort
         val thinking = JSONObject().put("includeThoughts", true)
         if (effort != ReasoningEffort.DEFAULT) {
-            require(effort in GeminiModelCapabilities.reasoningCapabilities(config.model)?.supportedEfforts.orEmpty()) {
+            require(effort in GeminiModelCapabilities.configurableEfforts) {
                 AppStrings.get(
                     R.string.provider_err_vertex_thinking_unsupported,
-                    "当前 Vertex AI 模型不支持所选思考档位，请使用 Default 或模型支持的档位。",
+                    "Vertex AI 协议不支持所选思考档位，请使用 Default 或协议支持的档位。",
                 )
             }
             thinking.put("thinkingLevel", effort.wireValue.uppercase())

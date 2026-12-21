@@ -70,7 +70,6 @@
   <string name="skill_i18n_github_invalid_repository">GitHub repository 無效</string>
   <string name="skill_i18n_github_tree_too_large">儲存庫目錄過大，GitHub 未傳回完整結果；請提供明確的 Skill 路徑</string>
   <string name="skill_i18n_github_too_many_candidates">候選 Skill 超過 %1$d 個，請縮小儲存庫路徑</string>
-  <string name="skill_i18n_github_commit_mismatch">GitHub 傳回的 commit 與已檢查版本不一致</string>
   <string name="skill_i18n_github_missing_default_branch">GitHub 未傳回預設分支</string>
   <string name="skill_i18n_github_invalid_commit_sha">GitHub 未傳回有效 commit/tree SHA</string>
   <string name="skill_i18n_github_invalid_json">GitHub 傳回了無效 JSON</string>
@@ -141,7 +140,7 @@
   <string name="repo_err_provider_catalog_size_limit">供應商模型目錄超過大小限制</string>
   <string name="repo_err_gemini_catalog_duplicate_page_token">Gemini 模型目錄傳回重複的分頁權杖</string>
   <string name="repo_err_api_key_required">請先填寫 API Key</string>
-  <string name="repo_err_vertex_model_required">請先儲存連線並為目前區域新增或啟用一個 Gemini 4 模型。</string>
+  <string name="repo_err_vertex_model_required">請先儲存連線並為目前區域新增或啟用一個 Vertex AI 模型。</string>
   <string name="repo_err_vertex_invalid_token_count">Vertex AI 傳回了無效的 token 計數回應。</string>
   <string name="repo_err_codex_catalog_invalid_entry">Codex 模型目錄包含無效模型項目</string>
   <string name="repo_err_codex_catalog_invalid_visibility">Codex 模型目錄缺少有效的可見性資訊</string>

@@ -6,18 +6,16 @@
     <string name="provider_url_vertex_project_invalid">Vertex AI Project ID 或專案編號無效。</string>
     <string name="provider_url_vertex_location_invalid">Vertex AI Location 無效。</string>
     <string name="provider_url_vertex_official_path">Vertex AI 官方位址應填寫 API 根位址或專案與區域路徑。</string>
-    <string name="provider_url_vertex_project_required">Gemini 4 需要標準 Vertex AI 專案，請填寫 Project ID 或專案編號。</string>
+    <string name="provider_url_vertex_project_required">Vertex AI 官方位址需要標準專案，請填寫 Project ID 或專案編號。</string>
     <string name="provider_url_vertex_mismatch">Vertex AI 接口位址中的專案與區域必須與設定一致。</string>
-    <string name="provider_url_vertex_gemini4_only">Vertex AI 對話僅支援 Gemini 4 系列模型。</string>
+    <string name="provider_url_vertex_model_invalid">Vertex AI 模型 ID 無效，僅允許字母、數字、點、底線和連字號。</string>
 
-    <string name="provider_err_vertex_thinking_unsupported">目前 Vertex AI 模型不支援所選思考檔位，請使用 Default 或模型支援的檔位。</string>
+    <string name="provider_err_vertex_thinking_unsupported">Vertex AI 協定不支援所選思考檔位，請使用 Default 或協定支援的檔位。</string>
     <string name="provider_err_vertex_tool_call_id_missing">Vertex AI 工具呼叫缺少 Eta 呼叫識別碼。</string>
-    <string name="provider_err_vertex_input_type_unsupported">Vertex AI Gemini 不支援此輸入內容類型。</string>
     <string name="provider_err_gemini_image_source">Gemini 圖片輸入必須為 Base64 圖片或可存取的圖片位址。</string>
     <string name="provider_err_gemini_image_http_source">Gemini 圖片輸入必須為 Base64 圖片或 HTTP 位址。</string>
     <string name="provider_err_gemini_image_url_invalid">Gemini 圖片輸入位址無效。</string>
     <string name="provider_err_gemini_image_mime_unknown">無法識別 Gemini 圖片位址的媒體類型。</string>
-    <string name="provider_err_gemini_input_type_unsupported">Gemini 不支援此輸入內容類型。</string>
     <string name="provider_err_vertex_stream_failed">Vertex AI Gemini 串流回應失敗。</string>
     <string name="provider_err_vertex_blocked">Vertex AI 攔截了本次請求或回覆。</string>
     <string name="provider_err_vertex_output_limit">Vertex AI 達到單次輸出上限，回覆未完成。請縮小任務範圍或降低思考檔位後重試。</string>

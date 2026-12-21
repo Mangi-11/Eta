@@ -109,6 +109,42 @@ class GeminiInteractionsTest {
     }
 
     @Test
+    fun heliumResolvesFiveLevelsIncludingMinimalAndXHighAndRequestsSummaries() {
+        val provider = GeminiProviderSetting(id = "gemini", name = "Gemini")
+        val model = Model(id = "helium", modelId = "gemini-helium", displayName = "Gemini Helium")
+        val capabilities = requireNotNull(RuntimeConfigRepository.reasoningCapabilities(provider, model))
+        assertEquals(
+            listOf(
+                ReasoningEffort.DEFAULT,
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            ),
+            capabilities.selectableEfforts,
+        )
+        assertEquals(ReasoningEffort.HIGH, capabilities.defaultEffort)
+        assertTrue(capabilities.mandatory)
+        assertFalse(capabilities.supportsBudget)
+        assertEquals(capabilities, GeminiModelCapabilities.reasoningCapabilities(" models/gemini-helium "))
+        for (effort in capabilities.selectableEfforts) {
+            val body = GeminiInteractionsRequest.build(
+                config().copy(model = model.modelId, reasoningCapabilities = capabilities, reasoningEffort = effort),
+                emptyList(),
+            )
+            val generation = body.getJSONObject("generation_config")
+            assertEquals("auto", generation.getString("thinking_summaries"))
+            assertFalse(generation.has("thinking_budget"))
+            if (effort == ReasoningEffort.DEFAULT) {
+                assertFalse(generation.has("thinking_level"))
+            } else {
+                assertEquals(effort.wireValue, generation.getString("thinking_level"))
+            }
+        }
+    }
+
+    @Test
     fun thoughtSummaryStartAndDeltaReachVisibleThinkingWithoutExposingSignature() {
         val events = mutableListOf<ProviderEvent>()
         val result = read(

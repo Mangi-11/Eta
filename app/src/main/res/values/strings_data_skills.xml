@@ -70,7 +70,6 @@
   <string name="skill_i18n_github_invalid_repository">Invalid GitHub repository name</string>
   <string name="skill_i18n_github_tree_too_large">Repository tree is too large and GitHub returned truncated results; please specify an explicit Skill path</string>
   <string name="skill_i18n_github_too_many_candidates">More than %1$d candidate Skills found; please narrow the repository path</string>
-  <string name="skill_i18n_github_commit_mismatch">The commit returned by GitHub does not match the inspected version</string>
   <string name="skill_i18n_github_missing_default_branch">GitHub did not return a default branch</string>
   <string name="skill_i18n_github_invalid_commit_sha">GitHub did not return a valid commit/tree SHA</string>
   <string name="skill_i18n_github_invalid_json">GitHub returned invalid JSON</string>
@@ -141,7 +140,7 @@
   <string name="repo_err_provider_catalog_size_limit">Provider model catalog exceeded the size limit</string>
   <string name="repo_err_gemini_catalog_duplicate_page_token">Gemini model catalog returned a duplicate pagination token</string>
   <string name="repo_err_api_key_required">Please enter an API Key first</string>
-  <string name="repo_err_vertex_model_required">Please save the connection and add or enable a Gemini 4 model for the current region first.</string>
+  <string name="repo_err_vertex_model_required">Please save the connection and add or enable a Vertex AI model for the current region first.</string>
   <string name="repo_err_vertex_invalid_token_count">Vertex AI returned an invalid token count response.</string>
   <string name="repo_err_codex_catalog_invalid_entry">Codex model catalog contains an invalid model entry</string>
   <string name="repo_err_codex_catalog_invalid_visibility">Codex model catalog entry is missing valid visibility information</string>
