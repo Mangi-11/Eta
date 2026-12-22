@@ -313,6 +313,8 @@
   <string name="tool_search_apps">Search apps</string>
   <string name="tool_launch_app">Launch app</string>
   <string name="tool_open_uri">Open with app</string>
+  <string name="tool_app_functions">AppFunctions</string>
+  <string name="tool_app_functions_description">Discover and call structured Android AppFunctions exposed by installed apps</string>
   <string name="tool_browser_use">Browse web</string>
   <string name="tool_subagent">Run subagent</string>
   <string name="tool_subagent_profile">Manage subagent</string>

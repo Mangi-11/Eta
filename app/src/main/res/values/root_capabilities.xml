@@ -13,6 +13,9 @@
     <string name="capability_root_refresh">Check again</string>
     <string name="capability_root_required">Root access required</string>
     <string name="capability_root_partial">Using standard capabilities; Root enables additional actions</string>
+    <string name="capability_android16_required">Requires Android 16+</string>
+    <string name="capability_root_or_assistant_required">Requires Root or Assistant role</string>
+    <string name="capability_no_app_function_providers">No supported apps installed</string>
     <string name="capability_accessibility_required">Available after enabling accessibility</string>
     <string name="capability_xposed_service">LSPosed framework</string>
     <string name="capability_xposed_connected">Framework service connected</string>

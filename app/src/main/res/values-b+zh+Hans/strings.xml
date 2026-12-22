@@ -301,6 +301,8 @@
   <string name="tool_search_apps">搜索应用</string>
   <string name="tool_launch_app">打开应用</string>
   <string name="tool_open_uri">用应用打开</string>
+  <string name="tool_app_functions">AppFunctions</string>
+  <string name="tool_app_functions_description">发现并调用已安装应用提供的 Android AppFunctions 结构化能力</string>
   <string name="tool_browser_use">浏览网页</string>
   <string name="tool_subagent">运行子智能体</string>
   <string name="tool_subagent_profile">管理子智能体</string>

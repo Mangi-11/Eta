@@ -11,7 +11,15 @@ internal fun toolCardRequirement(id: String): LocalToolRequirement {
     return requireNotNull(AgentToolRequirements.find(toolName)) { "Unknown tool card: $id" }
 }
 
-internal fun visibleOnCurrentDevice(id: String, rootGranted: Boolean, colorOs: Boolean): Boolean {
+internal fun visibleOnCurrentDevice(
+    id: String,
+    rootGranted: Boolean,
+    colorOs: Boolean,
+    capabilities: AgentToolCapabilities? = null,
+): Boolean {
+    if (actualToolName(id) == "app_functions" && capabilities != null) {
+        return capabilities.appFunctionsAvailable
+    }
     val requirement = toolCardRequirement(id)
     return (rootGranted || requirement.rootRequirement != RootRequirement.REQUIRED) &&
         (colorOs || !requirement.colorOs)
@@ -22,9 +30,15 @@ internal fun actualToolName(id: String): String = when (id) {
     else -> id
 }
 
-internal fun projectToolGroups(groups: List<ToolGroupUi>, showAll: Boolean, rootGranted: Boolean, colorOs: Boolean): List<ToolGroupUi> =
+internal fun projectToolGroups(
+    groups: List<ToolGroupUi>,
+    showAll: Boolean,
+    rootGranted: Boolean,
+    colorOs: Boolean,
+    capabilities: AgentToolCapabilities? = null,
+): List<ToolGroupUi> =
     groups.map { group ->
-        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs) })
+        group.copy(tools = group.tools.filter { showAll || visibleOnCurrentDevice(it.id, rootGranted, colorOs, capabilities) })
     }.filter { it.tools.isNotEmpty() }
 
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */
@@ -32,6 +46,7 @@ internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): Ag
     val requirement = toolCardRequirement(id)
     return when (capabilities.unavailableCode(actualToolName(id))) {
         "ROOT_REQUIRED", "DEVICE_UNSUPPORTED" -> AgentToolsAction.OpenEnhancements
+        "NO_APP_FUNCTION_PROVIDERS" -> null
         null -> when {
             id == "web_search" || id == "fetch_url" -> AgentToolsAction.OpenWebToolsSettings
             id == "generate_image" -> AgentToolsAction.OpenImageGenSettings

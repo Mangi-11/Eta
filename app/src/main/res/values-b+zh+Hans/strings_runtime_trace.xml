@@ -20,6 +20,8 @@
     <string name="trace_arg_get_clipboard">读取剪贴板</string>
     <string name="trace_arg_search_apps">搜索应用</string>
     <string name="trace_arg_launch_app">打开应用</string>
+    <string name="trace_arg_app_functions_list">发现 AppFunctions</string>
+    <string name="trace_arg_app_functions_execute">调用 AppFunction</string>
     <string name="trace_arg_present_to_user">呈现到主屏</string>
     <string name="trace_arg_get_current_context">读取时间与位置</string>
     <string name="trace_arg_observe_screen">观察屏幕</string>
@@ -284,6 +286,9 @@
     </plurals>
     <plurals name="trace_res_search_apps_found">
         <item quantity="other">已找到 %1$d 个应用</item>
+    </plurals>
+    <plurals name="trace_res_app_functions_found">
+        <item quantity="other">已发现 %1$d 个 AppFunction</item>
     </plurals>
     <plurals name="trace_res_candidates">
         <item quantity="other">%1$d 个候选</item>

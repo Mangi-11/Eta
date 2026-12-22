@@ -13,6 +13,9 @@
     <string name="capability_root_refresh">重新检测</string>
     <string name="capability_root_required">需要 Root 授权</string>
     <string name="capability_root_partial">当前使用普通能力，Root 可扩展操作范围</string>
+    <string name="capability_android16_required">需要 Android 16 及以上</string>
+    <string name="capability_root_or_assistant_required">需要 Root 或系统助理权限</string>
+    <string name="capability_no_app_function_providers">当前暂无支持的应用</string>
     <string name="capability_accessibility_required">开启无障碍后可用</string>
     <string name="capability_xposed_service">LSPosed 框架</string>
     <string name="capability_xposed_connected">框架服务已连接</string>
