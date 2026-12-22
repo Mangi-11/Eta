@@ -291,7 +291,7 @@ internal class GeminiInteractionsStream(
         val joinedText = texts.joinToString("\n")
         val joinedThought = thoughts.joinToString("\n").takeIf { thoughts.any(String::isNotEmpty) }.orEmpty()
         val blocks = buildList {
-            if (joinedThought.isNotEmpty()) {
+            if (joinedThought.isNotBlank()) {
                 add(AgentAssistantBlock.Thinking(thinking = joinedThought))
             }
             if (joinedText.isNotEmpty()) {

@@ -66,4 +66,18 @@ class AgentChatTimelineEntriesTest {
 
         assertEquals(next.size, next.map { it.key }.distinct().size)
     }
+
+    @Test
+    fun completedBlankThinkingIsExcludedFromTimelineAndWorkSummary() {
+        val messages = listOf(
+            UserMessageUi("user", "问题"),
+            ThinkingMessageUi("think-valid", "分析过程", isStreaming = false),
+            AgentMessageUi("answer", "最终回答"),
+            ThinkingMessageUi("think-blank", " ", isStreaming = false),
+        )
+
+        val entries = messages.toTimelineEntries()
+        assertEquals(3, entries.size)
+        assertEquals(1, messages.workSummary().thinkingCount)
+    }
 }

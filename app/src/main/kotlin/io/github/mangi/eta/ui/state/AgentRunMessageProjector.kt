@@ -403,6 +403,10 @@ internal class AgentRunMessageProjector(
     ): List<AgentChatMessageUi> {
         if (delta.isEmpty()) return messages
 
+        val thinkingId = thinkingMessageId(runId, round, index)
+        val hasExisting = messages.any { it is ThinkingMessageUi && it.id == thinkingId }
+        if (!hasExisting && delta.isBlank()) return messages
+
         val transitioned = transitionVisibleBlock(
             runId = runId,
             round = round,
@@ -410,7 +414,6 @@ internal class AgentRunMessageProjector(
             index = index,
             messages = messages,
         )
-        val thinkingId = thinkingMessageId(runId, round, index)
         val elapsedSeconds = elapsedSeconds(thinkingId)
         var updated = false
         val next = transitioned.map { message ->
@@ -449,6 +452,7 @@ internal class AgentRunMessageProjector(
         ) {
             return finalizeThinkingRound(runId, round, messages)
         }
+        if (content.isBlank()) return messages
 
         val thinkingId = thinkingFallbackMessageId(runId, round)
         return messages.insertBeforeFirstAssistant(
@@ -468,9 +472,9 @@ internal class AgentRunMessageProjector(
         if (messages.none { it is ThinkingMessageUi && it.isStreaming && it.id.startsWith("$runId-thinking-") }) {
             return messages
         }
-        return messages.map { message ->
+        return messages.mapNotNull { message ->
             if (message is ThinkingMessageUi && message.isStreaming && message.id.startsWith("$runId-thinking-")) {
-                message.finished()
+                message.finished().takeIf { it.content.isNotBlank() }
             } else {
                 message
             }
@@ -499,9 +503,9 @@ internal class AgentRunMessageProjector(
         if (messages.none { it is ThinkingMessageUi && it.isStreaming && isThinkingMessageForRound(it.id, runId, round) }) {
             return messages
         }
-        return messages.map { message ->
+        return messages.mapNotNull { message ->
             if (message is ThinkingMessageUi && message.isStreaming && isThinkingMessageForRound(message.id, runId, round)) {
-                message.finished()
+                message.finished().takeIf { it.content.isNotBlank() }
             } else {
                 message
             }
@@ -518,8 +522,10 @@ internal class AgentRunMessageProjector(
     ): List<AgentChatMessageUi> {
         val thinkingId = thinkingMessageId(runId, round, index)
         var changed = false
-        val next = messages.map { message ->
+        var matched = false
+        val next = messages.mapNotNull { message ->
             if (message is ThinkingMessageUi && message.id == thinkingId) {
+                matched = true
                 val updated = if (message.isStreaming) {
                     message.finished(replacementContent, elapsedMs)
                 } else {
@@ -534,11 +540,19 @@ internal class AgentRunMessageProjector(
                         message
                     }
                 }
-                if (updated !== message) changed = true
-                updated
+                if (updated.content.isBlank()) {
+                    changed = true
+                    null
+                } else {
+                    if (updated !== message) changed = true
+                    updated
+                }
             } else {
                 message
             }
+        }
+        if (!matched) {
+            thinkingStartedAt.remove(thinkingId)
         }
         return if (changed) next else messages
     }
@@ -817,27 +831,33 @@ internal class AgentRunMessageProjector(
         } else {
             null
         }
-        return messages.map { message ->
+        var changed = false
+        val next = messages.mapNotNull { message ->
             when {
                 message is AgentMessageUi &&
                     message.isStreaming &&
                     isAssistantMessageForRound(message.id, runId, round) &&
-                    message.id != activeAssistantId ->
+                    message.id != activeAssistantId -> {
+                    changed = true
                     message.copy(
                         content = message.content.trimEnd(),
                         isStreaming = false,
                         renderMarkdown = true,
                     )
+                }
 
                 message is ThinkingMessageUi &&
                     message.isStreaming &&
                     isThinkingMessageForRound(message.id, runId, round) &&
-                    message.id != activeThinkingId ->
-                    message.finished()
+                    message.id != activeThinkingId -> {
+                    changed = true
+                    message.finished().takeIf { it.content.isNotBlank() }
+                }
 
                 else -> message
             }
         }
+        return if (changed) next else messages
     }
 
     private fun List<AgentChatMessageUi>.insertBeforeFirstAssistant(

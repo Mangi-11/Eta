@@ -1020,4 +1020,57 @@ class AgentRunMessageProjectorTest {
         assertEquals(22_000, continuousNext.liveTurnUsage?.usage?.inputTokens)
         assertEquals(4, continuousNext.liveTurnUsage?.usage?.stepCount)
     }
+
+    @Test
+    fun skipsBlankThinkingCreationAndDropsBlankFinalizedThinkingWhilePreservingInternalWhitespace() {
+        val projector = AgentRunMessageProjector { 1_000L }
+        val streamingAnswer = projector.appendTextDelta("run", 1, 0, "正在回答", emptyList())
+        val settledAnswer = projector.finalizeTextBlock("run", 1, 0, null, streamingAnswer)
+
+        // 完整的纯空白思考生命周期（Start → Delta(" \n") → End）不创建思考块、不触发列表变更，且正确清理计时状态。
+        var now = 1_000L
+        val timedProjector = AgentRunMessageProjector { now }
+        val started = timedProjector.applyEvent(
+            "run",
+            AgentEvent.AssistantBlockStart(1, AgentEvent.AssistantBlockKind.THINKING, 2, startedAtEpochMs = 1_000L),
+            settledAnswer,
+        )
+        assertSame(settledAnswer, started)
+        val blankDelta = timedProjector.applyEvent(
+            "run",
+            AgentEvent.AssistantBlockDelta(1, AgentEvent.AssistantBlockKind.THINKING, 2, deltaChars = 2, delta = " \n"),
+            started,
+        )
+        assertSame(settledAnswer, blankDelta)
+        val endedBlank = timedProjector.applyEvent(
+            "run",
+            AgentEvent.AssistantBlockEnd(1, AgentEvent.AssistantBlockKind.THINKING, 2, contentChars = 2),
+            blankDelta,
+        )
+        assertSame(settledAnswer, endedBlank)
+        now = 9_000L
+        // 若后续同索引新建块，起始时间已清理，不会沿用早先空白块的旧时间戳。
+        val fresh = timedProjector.appendReasoningDelta("run", 1, 2, "真实思考", settledAnswer)
+        assertEquals(0, fresh.filterIsInstance<ThinkingMessageUi>().single().elapsedSeconds)
+
+        val afterLeadingBlank = projector.appendReasoningDelta("run", 1, 1, " \n", streamingAnswer)
+        assertSame(streamingAnswer, afterLeadingBlank)
+        assertTrue((afterLeadingBlank.single() as AgentMessageUi).isStreaming)
+
+        // 兜底补录纯空白思考时不生成空壳思考块。
+        val afterBlankFallback = projector.ensureCompletedThinking("run", 1, "   ", streamingAnswer)
+        assertSame(streamingAnswer, afterBlankFallback)
+
+        // 一旦建块，内部空格与换行原样保留。
+        var messages = projector.appendReasoningDelta("run", 1, 1, "第一行", streamingAnswer)
+        messages = projector.appendReasoningDelta("run", 1, 1, " ", messages)
+        messages = projector.appendReasoningDelta("run", 1, 1, "\n", messages)
+        messages = projector.appendReasoningDelta("run", 1, 1, "第二行", messages)
+        val thinking = messages.filterIsInstance<ThinkingMessageUi>().single()
+        assertEquals("第一行 \n第二行", thinking.content)
+
+        // 若终态权威内容被替换为空白，则移除该思考块而非保留空壳。
+        val cleared = projector.finalizeThinkingBlock("run", 1, 1, "   ", messages)
+        assertTrue(cleared.filterIsInstance<ThinkingMessageUi>().isEmpty())
+    }
 }

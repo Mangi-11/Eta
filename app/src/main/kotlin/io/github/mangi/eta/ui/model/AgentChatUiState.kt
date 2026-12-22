@@ -173,7 +173,11 @@ data class ThinkingMessageUi(
     val isStreaming: Boolean,
     val elapsedSeconds: Int? = null,
     val collapsed: Boolean = false,
-) : AgentChatMessageUi
+) : AgentChatMessageUi {
+    /** 仅在流式进行中或存在非空白内容时视为可见思考，统一过滤空壳历史记录。 */
+    val isVisible: Boolean
+        get() = isStreaming || content.isNotBlank()
+}
 
 /**
  * 首页的 Run trace 入口卡片：展示 Agent 当前可调用的能力分组。

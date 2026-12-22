@@ -37,12 +37,27 @@ internal object OpenAiResponsesStream {
         val streamedReasoning = StringBuilder()
         val toolCalls = linkedMapOf<String, StreamingFunctionCall>()
         val hostedTools = linkedMapOf<String, Boolean>()
+        val itemOutputIndexes = mutableMapOf<String, Int>()
         val contentBlocks = mutableListOf<StreamingContentBlock>()
         var activeVisibleBlock: StreamingContentBlock? = null
         var nextBlockIndex = 0
         var terminal: JSONObject? = null
         var terminalType: String? = null
         var sawEvent = false
+
+        fun JSONObject.resolveContentIdentity(family: String): ResponsesContentIdentity {
+            val itemId = optString("item_id")
+            val outputIndex = intValue("output_index") ?: itemOutputIndexes[itemId] ?: -1
+            return ResponsesContentIdentity(
+                family = family,
+                itemId = itemId,
+                outputIndex = outputIndex,
+                partIndex = when (family) {
+                    RESPONSE_REASONING_SUMMARY_FAMILY -> intValue("summary_index", "content_index") ?: 0
+                    else -> intValue("content_index") ?: 0
+                },
+            )
+        }
 
         fun finishContentBlock(
             block: StreamingContentBlock,
@@ -51,14 +66,21 @@ internal object OpenAiResponsesStream {
             force: Boolean = false,
         ) {
             if (block.ended && !force) return
+            val mergedSources = if (sources.isNotEmpty()) sources else block.sources
+            val contentChanged = content != block.content.toString()
+            if (contentChanged) {
+                block.content.clear()
+                block.content.append(content)
+            }
+            block.sources = mergedSources
             onEvent(
                 ProviderEvent.BlockEnd(
                     kind = block.kind,
                     index = block.contentIndex,
                     blockId = block.identity.itemId.ifBlank { null },
                     content = content,
-                    replaceContent = force && content != block.content.toString(),
-                    sources = sources,
+                    replaceContent = force && contentChanged,
+                    sources = mergedSources,
                 ),
             )
             block.ended = true
@@ -76,7 +98,7 @@ internal object OpenAiResponsesStream {
             delta: String,
         ) {
             if (delta.isEmpty()) return
-            val identity = event.contentIdentity(family)
+            val identity = event.resolveContentIdentity(family)
             var block = activeVisibleBlock
                 ?.takeIf { it.kind == kind && it.identity.matches(identity) }
             if (block == null) {
@@ -102,7 +124,7 @@ internal object OpenAiResponsesStream {
         }
 
         fun finishContentEvent(event: JSONObject, family: String, authoritativeKey: String) {
-            val identity = event.contentIdentity(family)
+            val identity = event.resolveContentIdentity(family)
             val block = activeVisibleBlock
                 ?.takeIf { it.identity.matches(identity) }
                 ?: contentBlocks.lastOrNull { !it.ended && it.identity.matches(identity) }
@@ -116,6 +138,75 @@ internal object OpenAiResponsesStream {
                 }
             }
             finishContentBlock(block)
+        }
+
+        fun reconcileContentPart(part: FinalContentPart, claimedBlockIndexes: MutableSet<Int>) {
+            val primaryMatches = contentBlocks.filter { block ->
+                block.kind == part.kind && block.identity.matches(part.identity)
+            }
+            // 优先按协议主标识（item_id）精确对账；仅在无命中时回退到同一 response.output[] 的
+            // 唯一协议槽位（output_index + family + part_index）认领本轮尚未对账的流式块。
+            val matchingBlocks = primaryMatches.ifEmpty {
+                contentBlocks.filter { block ->
+                    block.contentIndex !in claimedBlockIndexes &&
+                        block.kind == part.kind &&
+                        block.identity.matchesSlot(part.identity)
+                }
+            }
+            if (matchingBlocks.size == 1) {
+                val block = matchingBlocks.single()
+                claimedBlockIndexes += block.contentIndex
+                if (block.identity.outputIndex < 0 && part.identity.outputIndex >= 0) {
+                    block.identity = block.identity.copy(outputIndex = part.identity.outputIndex)
+                }
+                val sourcesUpToDate = part.sources.isEmpty() || part.sources == block.sources
+                if (block.ended && part.content == block.content.toString() && sourcesUpToDate) return
+                if (!block.ended && part.rawContent.startsWith(block.content.toString())) {
+                    val suffix = part.rawContent.substring(block.content.length)
+                    if (suffix.isNotEmpty()) {
+                        block.content.append(suffix)
+                        onEvent(ProviderEvent.BlockDelta(block.kind, block.contentIndex, suffix))
+                    }
+                }
+                finishContentBlock(block, content = part.content, sources = part.sources, force = true)
+                return
+            }
+
+            if (matchingBlocks.isNotEmpty()) {
+                matchingBlocks.forEach { claimedBlockIndexes += it.contentIndex }
+                matchingBlocks.filter { !it.ended }.forEach(::finishContentBlock)
+                if (part.sources.isNotEmpty() && part.sources != matchingBlocks.last().sources) {
+                    finishContentBlock(
+                        matchingBlocks.last(),
+                        content = matchingBlocks.last().content.toString(),
+                        sources = part.sources,
+                        force = true,
+                    )
+                }
+                return
+            }
+
+            if (part.kind == AssistantBlockKind.THINKING && part.content.isBlank()) return
+
+            finishActiveVisibleBlock()
+            val block = StreamingContentBlock(
+                kind = part.kind,
+                contentIndex = nextBlockIndex++,
+                identity = part.identity,
+            ).also(contentBlocks::add)
+            claimedBlockIndexes += block.contentIndex
+            onEvent(
+                ProviderEvent.BlockStart(
+                    kind = part.kind,
+                    index = block.contentIndex,
+                    blockId = part.identity.itemId.ifBlank { null },
+                ),
+            )
+            if (part.content.isNotEmpty()) {
+                block.content.append(part.content)
+                onEvent(ProviderEvent.BlockDelta(part.kind, block.contentIndex, part.content))
+            }
+            finishContentBlock(block, content = part.content, sources = part.sources)
         }
 
         fun finishOutputItem(itemId: String, outputIndex: Int) {
@@ -188,7 +279,12 @@ internal object OpenAiResponsesStream {
 
                 "response.output_item.added" -> {
                     val item = event.optJSONObject("item") ?: JSONObject()
-                    val itemId = item.optString("id").ifBlank { "item_${event.optInt("output_index", 0)}" }
+                    val rawItemId = item.optString("id")
+                    val outputIndex = event.intValue("output_index") ?: -1
+                    if (rawItemId.isNotBlank() && outputIndex >= 0) {
+                        itemOutputIndexes[rawItemId] = outputIndex
+                    }
+                    val itemId = rawItemId.ifBlank { "item_${event.optInt("output_index", 0)}" }
                     val itemType = item.optString("type")
                     when (itemType) {
                         "function_call" -> {
@@ -239,10 +335,20 @@ internal object OpenAiResponsesStream {
                 }
                 "response.output_item.done" -> {
                     val item = event.optJSONObject("item") ?: JSONObject()
-                    val itemId = item.optString("id").ifBlank { "item_${event.optInt("output_index", 0)}" }
-                    val outputIndex = event.optInt("output_index", -1)
-                    finishOutputItem(itemId, outputIndex)
+                    val rawItemId = item.optString("id")
+                    val outputIndex = event.intValue("output_index") ?: -1
+                    if (rawItemId.isNotBlank() && outputIndex >= 0) {
+                        itemOutputIndexes[rawItemId] = outputIndex
+                    }
+                    val itemId = rawItemId.ifBlank { "item_${event.optInt("output_index", 0)}" }
                     val itemType = item.optString("type")
+                    if (itemType == "message" || itemType == "reasoning") {
+                        val claimed = mutableSetOf<Int>()
+                        extractOutputItem(item, outputIndex).contentParts.forEach { part ->
+                            reconcileContentPart(part, claimed)
+                        }
+                    }
+                    finishOutputItem(itemId, outputIndex)
                     when (itemType) {
                         "function_call" -> toolCalls[itemId]?.let { call ->
                             call.callId = item.optString("call_id").ifBlank { call.callId }
@@ -315,53 +421,8 @@ internal object OpenAiResponsesStream {
             extractFinalOutput(output)
         }
 
-        fun reconcileFinalPart(part: FinalContentPart) {
-            val matchingBlocks = contentBlocks.filter { block ->
-                block.kind == part.kind && block.identity.matches(part.identity)
-            }
-            if (matchingBlocks.size == 1) {
-                val block = matchingBlocks.single()
-                if (block.ended && part.content == block.content.toString() && part.sources.isEmpty()) return
-                if (!block.ended && part.rawContent.startsWith(block.content.toString())) {
-                    val suffix = part.rawContent.substring(block.content.length)
-                    if (suffix.isNotEmpty()) {
-                        block.content.append(suffix)
-                        onEvent(ProviderEvent.BlockDelta(block.kind, block.contentIndex, suffix))
-                    }
-                }
-                finishContentBlock(block, content = part.content, sources = part.sources, force = true)
-                return
-            }
-
-            if (matchingBlocks.isNotEmpty()) {
-                matchingBlocks.filter { !it.ended }.forEach(::finishContentBlock)
-                if (part.sources.isNotEmpty()) {
-                    finishContentBlock(matchingBlocks.last(), content = matchingBlocks.last().content.toString(), sources = part.sources, force = true)
-                }
-                return
-            }
-
-            finishActiveVisibleBlock()
-            val block = StreamingContentBlock(
-                kind = part.kind,
-                contentIndex = nextBlockIndex++,
-                identity = part.identity,
-            ).also(contentBlocks::add)
-            onEvent(
-                ProviderEvent.BlockStart(
-                    kind = part.kind,
-                    index = block.contentIndex,
-                    blockId = part.identity.itemId.ifBlank { null },
-                ),
-            )
-            if (part.content.isNotEmpty()) {
-                block.content.append(part.content)
-                onEvent(ProviderEvent.BlockDelta(part.kind, block.contentIndex, part.content))
-            }
-            finishContentBlock(block, content = part.content, sources = part.sources)
-        }
-
-        finalResult.contentParts.forEach(::reconcileFinalPart)
+        val completedClaimed = mutableSetOf<Int>()
+        finalResult.contentParts.forEach { part -> reconcileContentPart(part, completedClaimed) }
         finishActiveVisibleBlock()
         contentBlocks.filter { !it.ended }.forEach(::finishContentBlock)
 
@@ -395,7 +456,7 @@ internal object OpenAiResponsesStream {
         parseUsage(finalResponse.optJSONObject("usage"))?.let { onEvent(ProviderEvent.Usage(it)) }
         val finishReason = finishReason(terminalType, finalResponse, finalResult.toolCalls.isNotEmpty())
         val blocks = buildList {
-            if (finalResult.reasoning.isNotEmpty()) {
+            if (finalResult.reasoning.isNotBlank()) {
                 add(AgentAssistantBlock.Thinking(thinking = finalResult.reasoning))
             }
             if (finalResult.text.isNotEmpty()) {
@@ -430,7 +491,7 @@ internal object OpenAiResponsesStream {
     ): FinalOutput = FinalOutput(
         text = text.toString(),
         rawText = text.toString(),
-        reasoning = reasoning.toString(),
+        reasoning = reasoning.toString().takeIf { it.isNotBlank() }.orEmpty(),
         toolCalls = calls.map { call ->
             FinalFunctionCall(
                 itemId = call.itemId,
@@ -449,98 +510,119 @@ internal object OpenAiResponsesStream {
         val contentParts = mutableListOf<FinalContentPart>()
         for (index in 0 until output.length()) {
             val item = output.optJSONObject(index) ?: continue
-            when (item.optString("type")) {
-                "message" -> {
-                    val itemId = item.optString("id")
-                    val content = item.optJSONArray("content") ?: JSONArray()
-                    for (contentIndex in 0 until content.length()) {
-                        val part = content.optJSONObject(contentIndex) ?: continue
-                        if (part.optString("type") != "output_text") continue
-                        val partText = part.optString("text")
-                        text.append(partText)
-                        val localSources = mutableListOf<CitationSource>()
-                        val partAnnotations = part.optJSONArray("annotations") ?: JSONArray()
-                        for (annotationIndex in 0 until partAnnotations.length()) {
-                            val annotation = partAnnotations.optJSONObject(annotationIndex) ?: continue
-                            val citation = annotation.optJSONObject("url_citation") ?: annotation
-                            if (citation.optString("type") == "url_citation" || citation.has("url")) {
-                                localSources += CitationSource(
-                                    url = citation.optString("url"),
-                                    title = citation.optString("title"),
-                                )
-                            }
-                        }
-                        contentParts += FinalContentPart(
-                            kind = AssistantBlockKind.TEXT,
-                            identity = ResponsesContentIdentity(
-                                family = RESPONSE_TEXT_FAMILY,
-                                itemId = itemId,
-                                outputIndex = index,
-                                partIndex = contentIndex,
-                            ),
-                            rawContent = partText,
-                            content = partText,
-                            sources = CitationFormatter.normalize(localSources),
-                        )
-                    }
-                }
-                "reasoning" -> {
-                    val itemId = item.optString("id")
-                    val summary = item.optJSONArray("summary") ?: JSONArray()
-                    for (summaryIndex in 0 until summary.length()) {
-                        val part = summary.optJSONObject(summaryIndex) ?: continue
-                        val partText = part.optString("text")
-                        appendSeparated(reasoning, partText)
-                        contentParts += FinalContentPart(
-                            kind = AssistantBlockKind.THINKING,
-                            identity = ResponsesContentIdentity(
-                                family = RESPONSE_REASONING_SUMMARY_FAMILY,
-                                itemId = itemId,
-                                outputIndex = index,
-                                partIndex = summaryIndex,
-                            ),
-                            rawContent = partText,
-                            content = partText,
-                        )
-                    }
-                    val content = item.optJSONArray("content") ?: JSONArray()
-                    val reasoningParts = (0 until content.length()).mapNotNull { contentIndex ->
-                        val part = content.optJSONObject(contentIndex) ?: return@mapNotNull null
-                        if (part.optString("type") != "reasoning_text") return@mapNotNull null
-                        contentIndex to part.optString("text")
-                    }.ifEmpty {
-                        // 兼容旧接口的单字段形式；已有标准 content 时不再重复追加别名。
-                        item.optString("reasoning_text").takeIf { it.isNotEmpty() }
-                            ?.let { listOf(0 to it) }.orEmpty()
-                    }
-                    reasoningParts.forEach { (contentIndex, reasoningText) ->
-                        appendSeparated(reasoning, reasoningText)
-                        contentParts += FinalContentPart(
-                            kind = AssistantBlockKind.THINKING,
-                            identity = ResponsesContentIdentity(
-                                family = RESPONSE_REASONING_FAMILY,
-                                itemId = itemId,
-                                outputIndex = index,
-                                partIndex = contentIndex,
-                            ),
-                            rawContent = reasoningText,
-                            content = reasoningText,
-                        )
-                    }
-                }
-                "function_call" -> calls += FinalFunctionCall(
-                    itemId = item.optString("id").ifBlank { "item_$index" },
-                    callId = item.optString("call_id").ifBlank { "tool_call_$index" },
-                    name = item.optString("name").ifBlank { "unknown_tool" },
-                    arguments = item.optString("arguments").ifBlank { "{}" },
-                )
-            }
+            val extracted = extractOutputItem(item, index)
+            text.append(extracted.text)
+            appendSeparated(reasoning, extracted.reasoning)
+            extracted.toolCall?.let(calls::add)
+            contentParts += extracted.contentParts
         }
         return FinalOutput(
             text = text.toString(),
             rawText = text.toString(),
             reasoning = reasoning.toString(),
             toolCalls = calls,
+            contentParts = contentParts,
+        )
+    }
+
+    private fun extractOutputItem(item: JSONObject, outputIndex: Int): ExtractedOutputItem {
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
+        val contentParts = mutableListOf<FinalContentPart>()
+        var toolCall: FinalFunctionCall? = null
+        when (item.optString("type")) {
+            "message" -> {
+                val itemId = item.optString("id")
+                val content = item.optJSONArray("content") ?: JSONArray()
+                for (contentIndex in 0 until content.length()) {
+                    val part = content.optJSONObject(contentIndex) ?: continue
+                    if (part.optString("type") != "output_text") continue
+                    val partText = part.optString("text")
+                    text.append(partText)
+                    val localSources = mutableListOf<CitationSource>()
+                    val partAnnotations = part.optJSONArray("annotations") ?: JSONArray()
+                    for (annotationIndex in 0 until partAnnotations.length()) {
+                        val annotation = partAnnotations.optJSONObject(annotationIndex) ?: continue
+                        val citation = annotation.optJSONObject("url_citation") ?: annotation
+                        if (citation.optString("type") == "url_citation" || citation.has("url")) {
+                            localSources += CitationSource(
+                                url = citation.optString("url"),
+                                title = citation.optString("title"),
+                            )
+                        }
+                    }
+                    contentParts += FinalContentPart(
+                        kind = AssistantBlockKind.TEXT,
+                        identity = ResponsesContentIdentity(
+                            family = RESPONSE_TEXT_FAMILY,
+                            itemId = itemId,
+                            outputIndex = outputIndex,
+                            partIndex = contentIndex,
+                        ),
+                        rawContent = partText,
+                        content = partText,
+                        sources = CitationFormatter.normalize(localSources),
+                    )
+                }
+            }
+            "reasoning" -> {
+                val itemId = item.optString("id")
+                val summary = item.optJSONArray("summary") ?: JSONArray()
+                for (summaryIndex in 0 until summary.length()) {
+                    val part = summary.optJSONObject(summaryIndex) ?: continue
+                    val partText = part.optString("text")
+                    appendSeparated(reasoning, partText)
+                    contentParts += FinalContentPart(
+                        kind = AssistantBlockKind.THINKING,
+                        identity = ResponsesContentIdentity(
+                            family = RESPONSE_REASONING_SUMMARY_FAMILY,
+                            itemId = itemId,
+                            outputIndex = outputIndex,
+                            partIndex = summaryIndex,
+                        ),
+                        rawContent = partText,
+                        content = partText,
+                    )
+                }
+                val content = item.optJSONArray("content") ?: JSONArray()
+                val reasoningParts = (0 until content.length()).mapNotNull { contentIndex ->
+                    val part = content.optJSONObject(contentIndex) ?: return@mapNotNull null
+                    if (part.optString("type") != "reasoning_text") return@mapNotNull null
+                    contentIndex to part.optString("text")
+                }.ifEmpty {
+                    // 兼容旧接口的单字段形式；已有标准 content 时不再重复追加别名。
+                    item.optString("reasoning_text").takeIf { it.isNotEmpty() }
+                        ?.let { listOf(0 to it) }.orEmpty()
+                }
+                reasoningParts.forEach { (contentIndex, reasoningText) ->
+                    appendSeparated(reasoning, reasoningText)
+                    contentParts += FinalContentPart(
+                        kind = AssistantBlockKind.THINKING,
+                        identity = ResponsesContentIdentity(
+                            family = RESPONSE_REASONING_FAMILY,
+                            itemId = itemId,
+                            outputIndex = outputIndex,
+                            partIndex = contentIndex,
+                        ),
+                        rawContent = reasoningText,
+                        content = reasoningText,
+                    )
+                }
+            }
+            "function_call" -> {
+                val fallbackIndex = outputIndex.coerceAtLeast(0)
+                toolCall = FinalFunctionCall(
+                    itemId = item.optString("id").ifBlank { "item_$fallbackIndex" },
+                    callId = item.optString("call_id").ifBlank { "tool_call_$fallbackIndex" },
+                    name = item.optString("name").ifBlank { "unknown_tool" },
+                    arguments = item.optString("arguments").ifBlank { "{}" },
+                )
+            }
+        }
+        return ExtractedOutputItem(
+            text = text.toString(),
+            reasoning = reasoning.toString(),
+            toolCall = toolCall,
             contentParts = contentParts,
         )
     }
@@ -617,17 +699,6 @@ internal object OpenAiResponsesStream {
         return null
     }
 
-    private fun JSONObject.contentIdentity(family: String): ResponsesContentIdentity =
-        ResponsesContentIdentity(
-            family = family,
-            itemId = optString("item_id"),
-            outputIndex = intValue("output_index") ?: -1,
-            partIndex = when (family) {
-                RESPONSE_REASONING_SUMMARY_FAMILY -> intValue("summary_index", "content_index") ?: 0
-                else -> intValue("content_index") ?: 0
-            },
-        )
-
     private fun JSONObject.hostedToolId(fallbackPrefix: String): String =
         optString("item_id")
             .ifBlank { optString("id") }
@@ -674,8 +745,9 @@ internal object OpenAiResponsesStream {
     private data class StreamingContentBlock(
         val kind: AssistantBlockKind,
         val contentIndex: Int,
-        val identity: ResponsesContentIdentity,
+        var identity: ResponsesContentIdentity,
         val content: StringBuilder = StringBuilder(),
+        var sources: List<CitationSource> = emptyList(),
         var ended: Boolean = false,
     )
 
@@ -691,6 +763,13 @@ internal object OpenAiResponsesStream {
             if (outputIndex >= 0 && other.outputIndex >= 0) return outputIndex == other.outputIndex
             return true
         }
+
+        fun matchesSlot(other: ResponsesContentIdentity): Boolean =
+            family == other.family &&
+                partIndex == other.partIndex &&
+                outputIndex >= 0 &&
+                other.outputIndex >= 0 &&
+                outputIndex == other.outputIndex
 
         fun matchesItem(otherItemId: String, otherOutputIndex: Int): Boolean =
             when {
@@ -720,6 +799,13 @@ internal object OpenAiResponsesStream {
             argumentsJson = arguments.ifBlank { "{}" },
         )
     }
+
+    private data class ExtractedOutputItem(
+        val text: String,
+        val reasoning: String,
+        val toolCall: FinalFunctionCall?,
+        val contentParts: List<FinalContentPart>,
+    )
 
     private data class FinalOutput(
         val text: String,

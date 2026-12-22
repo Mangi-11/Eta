@@ -82,7 +82,7 @@ internal sealed interface AgentMessage {
             blocks = blocks.mapNotNull { block ->
                 when (block) {
                     is AgentAssistantBlock.Thinking ->
-                        if (block.redacted || block.thinking.isEmpty()) {
+                        if (block.redacted || block.thinking.isBlank()) {
                             null
                         } else {
                             block.copy(signature = null, redacted = false)

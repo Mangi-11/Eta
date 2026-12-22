@@ -608,6 +608,241 @@ class OpenAiResponsesProviderTest {
         openAiEndpointMode = OpenAiEndpointMode.RESPONSES,
     )
 
+    @Test
+    fun reconcilesCompletedReasoningByProtocolSlotWhenGatewayRewritesItemId() {
+        val reasoningText = "先分析用户意图，再决定调用工具。"
+        val terminalOutput = JSONArray()
+            .put(reasoningItem("item_d355a956", reasoningText))
+            .put(
+                JSONObject()
+                    .put("id", "fc_1")
+                    .put("type", "function_call")
+                    .put("call_id", "call_1")
+                    .put("name", "device_info")
+                    .put("arguments", "{}"),
+            )
+        val body = buildString {
+            append(
+                event(
+                    "response.output_item.added",
+                    JSONObject()
+                        .put("output_index", 0)
+                        .put("item", JSONObject().put("id", "item_492d2568").put("type", "reasoning")),
+                ),
+            )
+            // 故意省略 delta 上的 output_index，验证会沿用 output_item.added 绑定的槽位。
+            append(
+                event(
+                    "response.reasoning_summary_text.delta",
+                    JSONObject()
+                        .put("item_id", "item_492d2568")
+                        .put("summary_index", 0)
+                        .put("delta", reasoningText),
+                ),
+            )
+            append(
+                event(
+                    "response.output_item.done",
+                    JSONObject()
+                        .put("output_index", 0)
+                        .put("item", reasoningItem("item_492d2568", reasoningText)),
+                ),
+            )
+            append(
+                event(
+                    "response.output_item.added",
+                    JSONObject()
+                        .put("output_index", 1)
+                        .put(
+                            "item",
+                            JSONObject()
+                                .put("id", "fc_1")
+                                .put("type", "function_call")
+                                .put("call_id", "call_1")
+                                .put("name", "device_info")
+                                .put("arguments", "{}"),
+                        ),
+                ),
+            )
+            append(
+                event(
+                    "response.output_item.done",
+                    JSONObject()
+                        .put("output_index", 1)
+                        .put(
+                            "item",
+                            JSONObject()
+                                .put("id", "fc_1")
+                                .put("type", "function_call")
+                                .put("call_id", "call_1")
+                                .put("name", "device_info")
+                                .put("arguments", "{}"),
+                        ),
+                ),
+            )
+            append(
+                event(
+                    "response.completed",
+                    JSONObject().put(
+                        "response",
+                        JSONObject().put("status", "completed").put("output", terminalOutput),
+                    ),
+                ),
+            )
+        }
+
+        withSseServer(body) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            val result = OpenAiResponsesProvider.complete(
+                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("查询"))),
+                AgentRunController(),
+                events::add,
+            )
+
+            assertEquals(
+                listOf(
+                    "start:THINKING:0",
+                    "delta:THINKING:0:$reasoningText",
+                    "end:THINKING:0",
+                    "start:TOOL_CALL:1",
+                    "end:TOOL_CALL:1",
+                ),
+                events.mapNotNull(::timelineLabel),
+            )
+            assertEquals(reasoningText, result.assistantMessage.reasoningContent)
+            assertEquals("call_1", result.assistantMessage.toolCalls.single().id)
+        }
+    }
+
+    @Test
+    fun outputItemDoneSettlesAnnotationsOnceAndCompletedDoesNotDuplicateBlockEnd() {
+        val annotatedMessage = JSONObject()
+            .put("id", "msg_cite")
+            .put("type", "message")
+            .put(
+                "content",
+                JSONArray().put(
+                    JSONObject()
+                        .put("type", "output_text")
+                        .put("text", "带引用回答")
+                        .put(
+                            "annotations",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("type", "url_citation")
+                                    .put("url", "https://example.com/ref")
+                                    .put("title", "参考"),
+                            ),
+                        ),
+                ),
+            )
+        val body = buildString {
+            append(
+                event(
+                    "response.output_item.added",
+                    JSONObject().put("output_index", 0).put("item", JSONObject().put("id", "msg_cite").put("type", "message")),
+                ),
+            )
+            append(responseTextEvent("response.output_text.delta", "msg_cite", 0, "delta", "带引用回答"))
+            append(
+                event(
+                    "response.output_item.done",
+                    JSONObject().put("output_index", 0).put("item", annotatedMessage),
+                ),
+            )
+            append(
+                event(
+                    "response.completed",
+                    JSONObject().put(
+                        "response",
+                        JSONObject().put("status", "completed").put("output", JSONArray().put(annotatedMessage)),
+                    ),
+                ),
+            )
+        }
+
+        withSseServer(body) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            OpenAiResponsesProvider.complete(
+                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("查询"))),
+                AgentRunController(),
+                events::add,
+            )
+            val ends = events.filterIsInstance<ProviderEvent.BlockEnd>().filter { it.kind == AssistantBlockKind.TEXT }
+            assertEquals(1, ends.size)
+            assertEquals(listOf("https://example.com/ref"), ends.single().sources.map { it.url })
+            assertFalse(ends.single().replaceContent)
+        }
+    }
+
+    @Test
+    fun skipsBlankCompletedThinkingAndPreservesWireLeadingWhitespaceWithoutSpuriousReplacement() {
+        val blankCompletedBody = buildString {
+            append(responseTextEvent("response.output_text.delta", "msg_1", 1, "delta", "回答"))
+            append(
+                event(
+                    "response.completed",
+                    JSONObject().put(
+                        "response",
+                        JSONObject().put("status", "completed").put(
+                            "output",
+                            JSONArray()
+                                .put(reasoningItem("rs_blank_completed", " "))
+                                .put(messageItem("msg_1", "回答")),
+                        ),
+                    ),
+                ),
+            )
+        }
+        withSseServer(blankCompletedBody) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            val result = OpenAiResponsesProvider.complete(
+                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("你好"))),
+                AgentRunController(),
+                events::add,
+            )
+            assertTrue(events.filterIsInstance<ProviderEvent.BlockStart>().none { it.kind == AssistantBlockKind.THINKING })
+            assertTrue(result.assistantMessage.reasoningContent.isEmpty())
+            assertEquals("回答", result.assistantMessage.textContent)
+        }
+
+        val multilineBody = buildString {
+            append(responseTextEvent("response.reasoning_summary_text.delta", "rs_ml", 0, "delta", "\n"))
+            append(responseTextEvent("response.reasoning_summary_text.delta", "rs_ml", 0, "delta", "第一行"))
+            append(responseTextEvent("response.reasoning_summary_text.delta", "rs_ml", 0, "delta", "\n"))
+            append(responseTextEvent("response.reasoning_summary_text.delta", "rs_ml", 0, "delta", "第二行"))
+            append(responseTextEvent("response.reasoning_summary_text.done", "rs_ml", 0, "text", "\n第一行\n第二行"))
+            append(
+                event(
+                    "response.completed",
+                    JSONObject().put(
+                        "response",
+                        JSONObject().put("status", "completed")
+                            .put("output", JSONArray().put(reasoningItem("rs_ml", "\n第一行\n第二行"))),
+                    ),
+                ),
+            )
+        }
+        withSseServer(multilineBody) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            val result = OpenAiResponsesProvider.complete(
+                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("你好"))),
+                AgentRunController(),
+                events::add,
+            )
+            val ends = events.filterIsInstance<ProviderEvent.BlockEnd>().filter { it.kind == AssistantBlockKind.THINKING }
+            assertEquals(1, ends.size)
+            assertFalse(ends.single().replaceContent)
+            assertEquals(
+                listOf("\n", "第一行", "\n", "第二行"),
+                events.filterIsInstance<ProviderEvent.BlockDelta>()
+                    .filter { it.kind == AssistantBlockKind.THINKING }
+                    .map { it.delta },
+            )
+            assertEquals("\n第一行\n第二行", result.assistantMessage.reasoningContent)
+        }
+    }
+
     private fun event(type: String, fields: JSONObject): String {
         val event = JSONObject(fields.toString()).put("type", type)
         return "event: $type\ndata: $event\n\n"

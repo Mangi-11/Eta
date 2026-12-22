@@ -237,7 +237,7 @@ internal class VertexGenerateContentStream(
         val joinedText = textBlocks.joinToString("\n") { it.content.toString() }
         val joinedThought = thoughtChunks.joinToString("\n").takeIf { thoughtChunks.any(String::isNotEmpty) }.orEmpty()
         val blocks = buildList {
-            if (joinedThought.isNotEmpty()) {
+            if (joinedThought.isNotBlank()) {
                 add(AgentAssistantBlock.Thinking(thinking = joinedThought))
             }
             if (joinedText.isNotEmpty()) {
