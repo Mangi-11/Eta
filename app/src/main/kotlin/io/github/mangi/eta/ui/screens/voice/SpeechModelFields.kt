@@ -104,7 +104,14 @@ internal fun SpeechTtsModelRow(store: SpeechSettingsStore) {
     val custom = editingCustom || presetIndex < 0 || hasCustomExtra
     val storedPrimary = when (settings.tts) {
         TtsProvider.QWEN -> settings.qwenTts.model
-        TtsProvider.DOUBAO -> settings.doubaoTts.resourceId
+        TtsProvider.DOUBAO -> {
+            val raw = settings.doubaoTts.resourceId
+            if (raw.trim().equals(SpeechModelCatalog.DOUBAO_TTS_3_LEGACY_RESOURCE_ID, ignoreCase = true)) {
+                SpeechModelCatalog.DOUBAO_TTS_3_MODEL_ID
+            } else {
+                raw
+            }
+        }
         TtsProvider.GEMINI -> settings.geminiTts.model
         TtsProvider.MINIMAX -> settings.minimaxTts.model
         TtsProvider.MIMO -> settings.mimoTts.model

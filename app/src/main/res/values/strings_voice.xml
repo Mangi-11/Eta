@@ -109,8 +109,21 @@
     <string name="voice_i18n_doubao_asr_connection_ended_early">Doubao recognition connection closed unexpectedly</string>
     <string name="voice_i18n_doubao_tts_invalid_frame">Doubao speech synthesis returned an invalid protocol frame</string>
     <string name="voice_i18n_doubao_tts_failed_code">Doubao speech synthesis failed (%1$d)</string>
+    <string name="voice_i18n_doubao_tts_failed_code_str">Doubao speech synthesis failed (%1$s)</string>
     <string name="voice_i18n_doubao_tts_stream_failed">Doubao speech synthesis failed. Check the voice and service configuration.</string>
     <string name="voice_i18n_doubao_tts_connection_ended_early">Doubao speech synthesis connection closed unexpectedly</string>
+    <string name="voice_i18n_doubao_tts_invalid_api_key">Invalid Doubao API Key. Check your credentials.</string>
+    <string name="voice_i18n_doubao_tts_voice_access_denied">This account does not have access to the selected Doubao voice (voice_access_denied)</string>
+    <string name="voice_i18n_doubao_tts_model_access_denied">This account does not have access to the selected Doubao model (model_access_denied)</string>
+    <string name="voice_i18n_doubao_tts_permission_denied">Doubao permission denied (%1$s)</string>
+    <string name="voice_i18n_doubao_tts_insufficient_credits">Insufficient Doubao speech credits. Check your account balance.</string>
+    <string name="voice_i18n_doubao_tts_voice_not_found">Doubao voice not found. Verify that the Voice ID belongs to Seed TTS 3.0.</string>
+    <string name="voice_i18n_doubao_tts_model_not_found">Doubao model unavailable. Check the Model ID configuration.</string>
+    <string name="voice_i18n_doubao_tts_rate_limited">Doubao speech rate or concurrency limit exceeded. Please try again later.</string>
+    <string name="voice_i18n_doubao_tts_invalid_params_code">Invalid Doubao speech synthesis parameters (%1$s)</string>
+    <string name="voice_i18n_doubao_tts_resource_not_granted">Doubao resource not granted or invalid Resource ID (45000030). Check service activation and model version.</string>
+    <string name="voice_i18n_doubao_tts_voice_permission_denied">Doubao voice or resource permission denied (45000000). Check voice authorization and model version.</string>
+    <string name="voice_i18n_doubao_tts_speaker_mismatch">Doubao speech synthesis failed (55000000). Verify that the voice matches the selected model version.</string>
 
     <!-- DeepSeek ASR & TTS -->
     <string name="voice_i18n_deepseek_asr_size_limit">Recording exceeds DeepSeek recognition 8 MiB limit</string>
@@ -179,12 +192,14 @@
     <string name="speech_doubao_tts_sub_model_hint">Sub-model parameter req_params.model (optional)</string>
     <string name="speech_doubao_asr_model_name_hint">Model name request.model_name (optional, default bigmodel)</string>
     <string name="speech_doubao_connection_advanced_note">Leave Base URL as default for Volcengine China; enable legacy auth only for App ID + Access Token credentials.</string>
+    <string name="speech_doubao_v3_connection_advanced_note">Seed TTS 3.0 only supports new-console API Key auth and defaults to voice.cn-beijing.volces.com.</string>
     <string name="speech_asr_note_openai">Uploads recorded WAV to /audio/transcriptions after recording ends; no live preview or auto-send on pause.</string>
     <string name="speech_openai_asr_connection_note">Enter an API Key and base URL containing /v1 (without /audio/transcriptions). Compatible with OpenAI, Groq, SiliconFlow, and gateways.</string>
     <string name="speech_openai_tts_connection_note">Enter an API Key and base URL containing /v1 (without /audio/speech). Requests 24 kHz PCM16 or 24 kHz WAV.</string>
     <string name="speech_openai_voice_note">Presets cover standard OpenAI voices; for third-party or self-hosted servers, choose Custom voice and enter a supported Voice ID.</string>
     <string name="speech_qwen_voice_note_dynamic">Current model: %1$s. The voice must be supported by this model.</string>
     <string name="speech_doubao_voice_note_dynamic">Current resource: %1$s. Voices must match the selected Doubao model generation.</string>
+    <string name="speech_doubao_v3_voice_note">Current model: %1$s. Only Doubao Seed TTS 3.0 voices are supported.</string>
     <string name="speech_doubao_icl_voice_note">Current resource: %1$s. Enter the cloned speaker ID from your Volcengine console.</string>
 
     <string name="speech_model_qwen_asr_realtime">Qwen3 ASR Flash Realtime</string>
@@ -221,16 +236,24 @@
     <string name="speech_model_summary_instruct">Expressive style control</string>
     <string name="speech_model_summary_quality">Higher audio fidelity</string>
     <string name="speech_model_summary_doubao_2">seed-tts-2.0 · 2.0 voices</string>
-    <string name="speech_model_summary_doubao_3">seed-tts-3.0 · 3.0 multilingual voices</string>
+    <string name="speech_model_summary_doubao_3">doubao-seed-tts-3.0 · 3.0 multilingual voices</string>
     <string name="speech_model_summary_doubao_icl">seed-icl-2.0 · account cloned speaker ID</string>
 
     <string name="speech_voice_multilingual_female">Multilingual, female</string>
     <string name="speech_voice_multilingual_male">Multilingual, male</string>
-    <string name="speech_voice_doubao_v3_vv">Vivi 3.0</string>
-    <string name="speech_voice_doubao_v3_xiaohe">Xiaohe 3.0</string>
     <string name="speech_voice_doubao_v3_tuanzi">Tuanzi 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaohe">Xiaohe 3.0</string>
+    <string name="speech_voice_doubao_v3_yunzhou">Yunzhou 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaotian">Xiaotian 3.0</string>
+    <string name="speech_voice_doubao_v3_wenroushunv">Gentle Lady 3.0</string>
+    <string name="speech_voice_doubao_v3_wenrouxiaoya">Xiaoya 3.0</string>
+    <string name="speech_voice_doubao_v3_zhixingnv">Intellectual 3.0</string>
+    <string name="speech_voice_doubao_v3_youyoujunzi">Gentleman 3.0</string>
+    <string name="speech_voice_doubao_v3_yangguangqingnian">Sunny Youth 3.0</string>
+    <string name="speech_voice_doubao_v3_yichen">Yichen 3.0</string>
+    <string name="speech_voice_doubao_v3_podcast">Late-Night Podcast 3.0</string>
     <string name="speech_voice_doubao_v3_dacey">Dacey 3.0</string>
-    <string name="speech_voice_doubao_v3_alex">Alex 3.0</string>
+    <string name="speech_voice_doubao_v3_jamie">Jamie 3.0</string>
 
     <string name="speech_voice_openai_alloy" translatable="false">Alloy</string>
     <string name="speech_voice_openai_ash" translatable="false">Ash</string>

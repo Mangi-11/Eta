@@ -225,6 +225,24 @@ class SpeechPlaybackTest {
         } finally { controller.stop() }
     }
 
+    @Test fun streamingAuthOrConfigFailureDoesNotFallBackToSegments() {
+        for (code in listOf(SpeechErrorCode.AUTHENTICATION, SpeechErrorCode.CONFIGURATION, SpeechErrorCode.RATE_LIMITED)) {
+            val output = FakeOutput()
+            val segments = java.util.concurrent.atomic.AtomicInteger()
+            val controller = SpeechPlaybackController(context, scope,
+                streamSynthesize = { _, _, _, _ -> throw SpeechFailure(code, "terminal-$code") },
+                synthesize = { _, _, _, audio -> segments.incrementAndGet(); audio(byteArrayOf(1, 2)) },
+                createOutput = { output },
+            )
+            try {
+                speakUntilClosed(controller, output, "第一句。第二句。")
+                assertEquals(0, segments.get())
+                assertEquals("terminal-$code", controller.state.value.error)
+                assertFalse(output.finished)
+            } finally { controller.stop() }
+        }
+    }
+
     @Test fun streamingFailureAfterAudioReportsErrorWithoutRestarting() {
         val output = FakeOutput()
         val segments = java.util.concurrent.atomic.AtomicInteger()

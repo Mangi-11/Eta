@@ -18,6 +18,7 @@ internal class SpeechSocketFrame(val binary: Boolean, val bytes: ByteArray)
 internal class SpeechSocket(
     request: Request,
     private val typed: Boolean = false,
+    private val onErrorResponse: ((status: Int, body: String) -> SpeechFailure?)? = null,
 ) : Closeable {
     private val ready = CompletableDeferred<Unit>()
     val messages = Channel<ByteArray>(32)
@@ -29,8 +30,16 @@ internal class SpeechSocket(
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) =
             receive(webSocket, binary = true, bytes.toByteArray())
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            val failure = response?.let {
-                try { SpeechHttp.checkStatus(it.code); null } catch (error: SpeechFailure) { error }
+            val failure = response?.let { res ->
+                if (res.code in 200..299) {
+                    SpeechFailure(
+                        SpeechErrorCode.PROTOCOL,
+                        AppStrings.get(R.string.voice_i18n_service_unreadable_data, "语音服务返回了无法处理的数据"),
+                    )
+                } else {
+                    onErrorResponse?.invoke(res.code, SpeechHttp.readErrorBodySnippet(res))
+                        ?: try { SpeechHttp.checkStatus(res.code); null } catch (error: SpeechFailure) { error }
+                }
             } ?: t.speechFailure()
             ready.completeExceptionally(failure)
             messages.close(failure)

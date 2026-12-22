@@ -124,8 +124,14 @@ private suspend fun streamQwen(
 
 internal fun doubaoTtsStreamRequest(settings: SpeechSettings, key: String): Request {
     val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
+    if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
+        return doubaoV3StreamRequest(settings, key)
+    }
     return Request.Builder()
-        .url(speechBaseUrl(settings.doubaoTts.baseUrl).replaceFirst("https://", "wss://") + "/api/v3/tts/bidirection")
+        .url(
+            speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3 = false))
+                .replaceFirst("https://", "wss://") + "/api/v3/tts/bidirection",
+        )
         .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
         .build()
 }
@@ -147,8 +153,13 @@ private suspend fun streamDoubao(
     chunks: List<String>,
     onAudio: (ByteArray) -> Unit,
 ) = coroutineScope {
+    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
+    if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
+        streamDoubaoV3(settings, credentials, chunks, onAudio)
+        return@coroutineScope
+    }
     val request = doubaoTtsStreamRequest(settings, credentials.doubaoTts)
-    SpeechSocket(request).use { socket ->
+    SpeechSocket(request, onErrorResponse = ::parseDoubaoV2HttpError).use { socket ->
         socket.awaitReady()
         val sessionId = UUID.randomUUID().toString()
         val user = JSONObject().put("uid", UUID.randomUUID().toString())
@@ -167,14 +178,7 @@ private suspend fun streamDoubao(
             for (bytes in socket.messages) {
                 val frame = DoubaoTtsCodec.decode(bytes)
                 if (frame.errorCode != null) {
-                    throw SpeechFailure(
-                        SpeechErrorCode.SERVER,
-                        AppStrings.get(
-                            R.string.voice_i18n_doubao_tts_failed_code,
-                            "豆包语音合成失败（%1\$d）",
-                            frame.errorCode,
-                        ),
-                    )
+                    throw doubaoV2CodeFailure(frame.errorCode)
                 }
                 when (frame.event) {
                     DoubaoTtsCodec.CONNECTION_STARTED -> socket.binary(DoubaoTtsCodec.encode(

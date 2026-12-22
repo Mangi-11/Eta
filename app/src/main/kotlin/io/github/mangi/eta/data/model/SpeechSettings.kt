@@ -61,16 +61,39 @@ data class MimoAsrConfig(
     val model: String = DEFAULT_MIMO_ASR_MODEL_ID,
 )
 
+internal const val DEFAULT_DOUBAO_SPEECH_BASE_URL = "https://openspeech.bytedance.com"
+internal const val DEFAULT_DOUBAO_TTS_3_BASE_URL = "https://voice.cn-beijing.volces.com"
+
 @Serializable
 data class DoubaoSpeechConfig(
-    val baseUrl: String = "https://openspeech.bytedance.com",
+    val baseUrl: String = DEFAULT_DOUBAO_SPEECH_BASE_URL,
     val legacyAuth: Boolean = false,
     val appId: String = "",
-    /** 请求头 X-Api-Resource-Id；留空时由所选默认预设提供。 */
+    /** 请求头 X-Api-Resource-Id（2.0 / 复刻）或 3.0 模型 ID；留空时由所选默认预设提供。 */
     val resourceId: String = "",
-    /** 可选子模型标识：TTS 对应 req_params.model，ASR 对应 request.model_name。 */
+    /** 可选子模型标识：TTS 2.0 对应 req_params.model，ASR 对应 request.model_name。 */
     val model: String = "",
-)
+) {
+    /**
+     * 按豆包 TTS 协议版本解析实际服务地址：
+     * 未改写或仍为另一协议官方默认域名时自动切到当前协议默认域名，用户自定义网关地址原样保留。
+     */
+    fun resolvedTtsBaseUrl(isV3: Boolean): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        if (isV3) {
+            return if (trimmed.isEmpty() || trimmed.equals(DEFAULT_DOUBAO_SPEECH_BASE_URL, ignoreCase = true)) {
+                DEFAULT_DOUBAO_TTS_3_BASE_URL
+            } else {
+                trimmed
+            }
+        }
+        return if (trimmed.isEmpty() || trimmed.equals(DEFAULT_DOUBAO_TTS_3_BASE_URL, ignoreCase = true)) {
+            DEFAULT_DOUBAO_SPEECH_BASE_URL
+        } else {
+            trimmed
+        }
+    }
+}
 
 /**
  * 兼容旧版以闭集枚举名落盘的模型字段（如 FLASH / TURBO），升级后按开放模型 ID 字符串持久化，

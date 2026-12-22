@@ -75,11 +75,19 @@ internal object SpeechVoiceCatalog {
     )
 
     private val doubaoV3 = listOf(
-        SpeechVoicePreset("multi_female_vv_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_vv, R.string.speech_voice_multilingual_female),
-        SpeechVoicePreset("multi_female_xiaohe_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_xiaohe, R.string.speech_voice_multilingual_female),
         SpeechVoicePreset("multi_female_tuanzi_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_tuanzi, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_xiaohe_taiwan_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_xiaohe, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_male_m191_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_yunzhou, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_male_taocheng_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_xiaotian, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_female_wenroushunv_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_wenroushunv, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_wenrouxiaoya_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_wenrouxiaoya, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_female_zhixingnv_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_zhixingnv, R.string.speech_voice_multilingual_female),
+        SpeechVoicePreset("multi_male_youyoujunzi_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_youyoujunzi, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_male_yangguangqingnian_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_yangguangqingnian, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_male_ruyayichen_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_yichen, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_male_shenyeboke_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_podcast, R.string.speech_voice_multilingual_male),
         SpeechVoicePreset("multi_female_dacey_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_dacey, R.string.speech_voice_multilingual_female),
-        SpeechVoicePreset("multi_male_alex_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_alex, R.string.speech_voice_multilingual_male),
+        SpeechVoicePreset("multi_male_jamie_v3_uranus_bigtts", R.string.speech_voice_doubao_v3_jamie, R.string.speech_voice_multilingual_male),
     )
 
     private val gemini = listOf(
@@ -137,10 +145,28 @@ internal object SpeechVoiceCatalog {
 
     /** 豆包 2.0 与 3.0 同名主力音色的双向映射，切换世代时优先保持相近人设。 */
     private val doubaoV2ToV3 = mapOf(
-        "zh_female_vv_uranus_bigtts" to "multi_female_vv_v3_uranus_bigtts",
-        "zh_female_xiaohe_uranus_bigtts" to "multi_female_xiaohe_v3_uranus_bigtts",
+        "zh_female_xiaohe_uranus_bigtts" to "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+        "zh_male_m191_uranus_bigtts" to "multi_male_m191_v3_uranus_bigtts",
+        "zh_male_taocheng_uranus_bigtts" to "multi_male_taocheng_v3_uranus_bigtts",
+        "zh_male_ruyayichen_uranus_bigtts" to "multi_male_ruyayichen_v3_uranus_bigtts",
+        "zh_male_shenyeboke_uranus_bigtts" to "multi_male_shenyeboke_v3_uranus_bigtts",
     )
     private val doubaoV3ToV2 = doubaoV2ToV3.entries.associate { (v2, v3) -> v3 to v2 }
+
+    /** 兼容早期版本曾内置但官方 3.0 音色表不存在的预置 ID，升级后平滑迁移到有效 3.0 音色。 */
+    private val legacyInvalidDoubaoV3Voices = mapOf(
+        "multi_female_vv_v3_uranus_bigtts" to "multi_female_tuanzi_v3_uranus_bigtts",
+        "multi_female_xiaohe_v3_uranus_bigtts" to "multi_female_xiaohe_taiwan_v3_uranus_bigtts",
+        "multi_male_alex_v3_uranus_bigtts" to "multi_male_jamie_v3_uranus_bigtts",
+    )
+
+    fun normalizeDoubaoVoice(voice: String, voiceGroup: String): String {
+        val trimmed = voice.trim()
+        if (voiceGroup == GROUP_DOUBAO_V3) {
+            return legacyInvalidDoubaoV3Voices[trimmed] ?: trimmed
+        }
+        return trimmed
+    }
 
     fun presetsForGroup(group: String): List<SpeechVoicePreset> = when (group) {
         GROUP_QWEN -> qwen
@@ -165,13 +191,15 @@ internal object SpeechVoiceCatalog {
         nextGroup: String,
     ): String {
         if (previousGroup == nextGroup) return currentVoice
-        val trimmed = currentVoice.trim()
+        val trimmed = normalizeDoubaoVoice(currentVoice, previousGroup)
         val nextPresets = presetsForGroup(nextGroup)
         if (trimmed.isNotEmpty() && nextPresets.any { it.id == trimmed }) {
             return trimmed
         }
         val previousPresets = presetsForGroup(previousGroup)
-        val wasBuiltInOrBlank = trimmed.isEmpty() || previousPresets.any { it.id == trimmed }
+        val wasBuiltInOrBlank = trimmed.isEmpty() ||
+            previousPresets.any { it.id == trimmed } ||
+            (previousGroup == GROUP_DOUBAO_V3 && currentVoice.trim() in legacyInvalidDoubaoV3Voices)
         if (!wasBuiltInOrBlank) {
             return currentVoice
         }

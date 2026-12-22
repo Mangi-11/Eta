@@ -54,31 +54,69 @@ class OpenAiCompatibleSpeechSynthesisTest {
         assertFalse(classic.has("instructions"))
     }
 
-    @Test fun doubaoRequestsUseSelectedResourceIdAndOptionalSubModel() {
-        val v3Settings = SpeechSettings(
+    @Test fun doubaoRequestsRouteV2AndV3ToDistinctProtocols() {
+        val v2Custom = SpeechSettings(
             tts = TtsProvider.DOUBAO,
             doubaoTts = DoubaoSpeechConfig(
-                resourceId = "seed-tts-3.0",
-                model = "seed-tts-3.0-expressive",
+                resourceId = "seed-tts-2.0",
+                model = "seed-tts-2.0-expressive",
             ),
-            doubaoVoice = "multi_female_vv_v3_uranus_bigtts",
+            doubaoVoice = "zh_female_vv_uranus_bigtts",
         )
-        val http = doubaoTtsHttpRequest(v3Settings, " key-3 ", "测试豆包 3.0")
-        assertEquals("seed-tts-3.0", http.header("X-Api-Resource-Id"))
-        assertEquals("key-3", http.header("X-Api-Key"))
-        val httpParams = body(http).getJSONObject("req_params")
-        assertEquals("multi_female_vv_v3_uranus_bigtts", httpParams.getString("speaker"))
-        assertEquals("seed-tts-3.0-expressive", httpParams.getString("model"))
+        val httpV2 = doubaoTtsHttpRequest(v2Custom, " key-2 ", "测试豆包 2.0")
+        assertEquals("https://openspeech.bytedance.com/api/v3/tts/unidirectional", httpV2.url.toString())
+        assertEquals("seed-tts-2.0", httpV2.header("X-Api-Resource-Id"))
+        assertEquals("key-2", httpV2.header("X-Api-Key"))
+        val httpParams = body(httpV2).getJSONObject("req_params")
+        assertEquals("zh_female_vv_uranus_bigtts", httpParams.getString("speaker"))
+        assertEquals("seed-tts-2.0-expressive", httpParams.getString("model"))
 
-        val ws = doubaoTtsStreamRequest(v3Settings, " key-3 ")
-        assertEquals("seed-tts-3.0", ws.header("X-Api-Resource-Id"))
-        val wsParams = doubaoTtsStreamParams(v3Settings, "流式正文")
-        assertEquals("seed-tts-3.0-expressive", wsParams.getString("model"))
+        val wsV2 = doubaoTtsStreamRequest(v2Custom, " key-2 ")
+        assertEquals("https://openspeech.bytedance.com/api/v3/tts/bidirection", wsV2.url.toString())
+        assertEquals("seed-tts-2.0", wsV2.header("X-Api-Resource-Id"))
+        val wsParams = doubaoTtsStreamParams(v2Custom, "流式正文")
+        assertEquals("seed-tts-2.0-expressive", wsParams.getString("model"))
         assertEquals("流式正文", wsParams.getString("text"))
 
         val v2Plain = SpeechSettings(tts = TtsProvider.DOUBAO)
         assertEquals("seed-tts-2.0", doubaoTtsHttpRequest(v2Plain, "key-2", "正文").header("X-Api-Resource-Id"))
         assertFalse(body(doubaoTtsHttpRequest(v2Plain, "key-2", "正文")).getJSONObject("req_params").has("model"))
+
+        val v3Settings = SpeechSettings(
+            tts = TtsProvider.DOUBAO,
+            doubaoTts = DoubaoSpeechConfig(
+                resourceId = "seed-tts-3.0",
+                legacyAuth = true,
+                appId = "ignored-app-id",
+            ),
+            doubaoVoice = "multi_female_tuanzi_v3_uranus_bigtts",
+        )
+        val httpV3 = doubaoTtsHttpRequest(v3Settings, " key-3 ", "测试豆包 3.0")
+        assertEquals(
+            "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming",
+            httpV3.url.toString(),
+        )
+        assertEquals("key-3", httpV3.header("X-Api-Key"))
+        assertNull(httpV3.header("X-Api-Resource-Id"))
+        assertNull(httpV3.header("X-Api-App-Key"))
+        assertNull(httpV3.header("X-Api-Access-Key"))
+        val v3Body = body(httpV3)
+        assertEquals("测试豆包 3.0", v3Body.getString("text"))
+        assertEquals("doubao-seed-tts-3.0", v3Body.getString("model_id"))
+        assertFalse(v3Body.has("language_code"))
+        assertFalse(v3Body.getBoolean("enable_subtitle"))
+        val outputFormat = v3Body.getJSONObject("output_format")
+        assertEquals("pcm", outputFormat.getString("format"))
+        assertEquals(24000, outputFormat.getInt("sample_rate"))
+        assertFalse(outputFormat.has("bit_rate"))
+
+        val wsV3 = doubaoTtsStreamRequest(v3Settings, " key-3 ")
+        assertEquals(
+            "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming-input",
+            wsV3.url.toString(),
+        )
+        assertEquals("key-3", wsV3.header("X-Api-Key"))
+        assertNull(wsV3.header("X-Api-Resource-Id"))
     }
 
     @Test fun qwenAndMimoTtsRespectConfiguredCustomModels() {

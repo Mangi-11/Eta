@@ -91,7 +91,8 @@ internal object SpeechModelCatalog {
     const val QWEN_TTS_INSTRUCT_STREAM_MODEL = "qwen3-tts-instruct-flash-realtime"
 
     const val DEFAULT_DOUBAO_TTS_RESOURCE_ID = "seed-tts-2.0"
-    const val DOUBAO_TTS_3_RESOURCE_ID = "seed-tts-3.0"
+    const val DOUBAO_TTS_3_MODEL_ID = "doubao-seed-tts-3.0"
+    const val DOUBAO_TTS_3_LEGACY_RESOURCE_ID = "seed-tts-3.0"
     const val DOUBAO_TTS_ICL_2_RESOURCE_ID = "seed-icl-2.0"
 
     private val legacyGeminiModelMap = mapOf(
@@ -220,7 +221,7 @@ internal object SpeechModelCatalog {
                 ),
             ),
             TtsModelPreset(
-                id = DOUBAO_TTS_3_RESOURCE_ID,
+                id = DOUBAO_TTS_3_MODEL_ID,
                 provider = TtsProvider.DOUBAO,
                 nameRes = R.string.speech_model_doubao_tts_3,
                 summaryRes = R.string.speech_model_summary_doubao_3,
@@ -228,8 +229,8 @@ internal object SpeechModelCatalog {
                 capabilities = TtsCapabilities(
                     supportsModelSelection = true,
                     supportsSessionStream = true,
-                    usesResourceId = true,
-                    supportsSubModel = true,
+                    usesResourceId = false,
+                    supportsSubModel = false,
                 ),
             ),
             TtsModelPreset(
@@ -432,6 +433,24 @@ internal object SpeechModelCatalog {
         return legacyMiniMaxModelMap[trimmed] ?: trimmed
     }
 
+    /** 兼容旧版落盘的 seed-tts-3.0 标识，统一归一化为官方 3.0 模型 ID。 */
+    fun normalizeDoubaoTtsModelId(value: String): String {
+        val trimmed = value.trim()
+        return when {
+            trimmed.isEmpty() -> DEFAULT_DOUBAO_TTS_RESOURCE_ID
+            trimmed.equals(DOUBAO_TTS_3_LEGACY_RESOURCE_ID, ignoreCase = true) -> DOUBAO_TTS_3_MODEL_ID
+            else -> trimmed
+        }
+    }
+
+    /** 判断豆包播报模型是否走独立 3.0 协议（/api/v3/text-to-speech/{voice_id}/...，无 X-Api-Resource-Id）。 */
+    fun isDoubaoTtsV3(modelId: String): Boolean {
+        val normalized = normalizeDoubaoTtsModelId(modelId)
+        return normalized.equals(DOUBAO_TTS_3_MODEL_ID, ignoreCase = true) ||
+            normalized.startsWith("doubao-seed-tts-3", ignoreCase = true) ||
+            normalized.startsWith("dola-seed-tts-3", ignoreCase = true)
+    }
+
     fun resolveAsr(settings: SpeechSettings): ResolvedAsrModel {
         val capabilities = asrCapabilities(settings.asr)
         val presets = asrPresets(settings.asr)
@@ -504,15 +523,16 @@ internal object SpeechModelCatalog {
                 )
             }
             TtsProvider.DOUBAO -> {
-                val id = settings.doubaoTts.resourceId.trim().ifEmpty { DEFAULT_DOUBAO_TTS_RESOURCE_ID }
+                val id = normalizeDoubaoTtsModelId(settings.doubaoTts.resourceId)
+                val v3 = isDoubaoTtsV3(id)
                 val preset = presets.firstOrNull { it.id == id }
-                val sub = settings.doubaoTts.model.trim().ifEmpty { null }
+                val sub = if (v3) null else settings.doubaoTts.model.trim().ifEmpty { null }
                 val voiceGroup = preset?.voiceGroup ?: inferDoubaoVoiceGroup(id)
                 val caps = preset?.capabilities ?: TtsCapabilities(
                     supportsModelSelection = true,
                     supportsSessionStream = true,
-                    usesResourceId = true,
-                    supportsSubModel = true,
+                    usesResourceId = !v3,
+                    supportsSubModel = !v3,
                 )
                 ResolvedTtsModel(
                     provider = TtsProvider.DOUBAO,
@@ -653,12 +673,21 @@ internal object SpeechModelCatalog {
                     streamModel = streamModelId?.trim() ?: settings.qwenTts.streamModel,
                 ),
             )
-            TtsProvider.DOUBAO -> settings.copy(
-                doubaoTts = settings.doubaoTts.copy(
-                    resourceId = trimmed,
-                    model = subModelId?.trim() ?: settings.doubaoTts.model,
-                ),
-            )
+            TtsProvider.DOUBAO -> {
+                val normalized = if (trimmed.equals(DOUBAO_TTS_3_LEGACY_RESOURCE_ID, ignoreCase = true)) {
+                    DOUBAO_TTS_3_MODEL_ID
+                } else {
+                    trimmed
+                }
+                val nextV3 = isDoubaoTtsV3(normalized)
+                settings.copy(
+                    doubaoTts = settings.doubaoTts.copy(
+                        baseUrl = settings.doubaoTts.resolvedTtsBaseUrl(nextV3),
+                        resourceId = normalized,
+                        model = if (nextV3) "" else (subModelId?.trim() ?: settings.doubaoTts.model),
+                    ),
+                )
+            }
             TtsProvider.GEMINI -> settings.copy(geminiTts = settings.geminiTts.copy(model = trimmed))
             TtsProvider.MINIMAX -> settings.copy(minimaxTts = settings.minimaxTts.copy(model = trimmed))
             TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(model = trimmed))
@@ -678,7 +707,10 @@ internal object SpeechModelCatalog {
     fun voiceFor(settings: SpeechSettings, provider: TtsProvider): String = when (provider) {
         TtsProvider.NONE -> ""
         TtsProvider.QWEN -> settings.qwenVoice
-        TtsProvider.DOUBAO -> settings.doubaoVoice
+        TtsProvider.DOUBAO -> {
+            val group = resolveTts(settings.copy(tts = TtsProvider.DOUBAO)).voiceGroup
+            SpeechVoiceCatalog.normalizeDoubaoVoice(settings.doubaoVoice, group)
+        }
         TtsProvider.GEMINI -> settings.geminiTts.voice
         TtsProvider.MINIMAX -> settings.minimaxTts.voice
         TtsProvider.MIMO -> settings.mimoTts.voice

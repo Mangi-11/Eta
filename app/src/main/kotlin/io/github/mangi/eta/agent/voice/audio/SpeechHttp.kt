@@ -39,7 +39,11 @@ internal object SpeechHttp {
     }
 
     /** 消费响应的整个周期都在取消回调保护内，避免只取消建连却遗留阻塞读。 */
-    suspend fun <T> read(request: Request, consume: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
+    suspend fun <T> read(
+        request: Request,
+        onErrorResponse: ((status: Int, body: String) -> SpeechFailure?)? = null,
+        consume: (Response) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -51,7 +55,11 @@ internal object SpeechHttp {
                 try {
                     val result = response.use {
                         if (!continuation.isActive) return
-                        checkStatus(response.code)
+                        if (response.code !in 200..299) {
+                            val customError = onErrorResponse?.invoke(response.code, readErrorBodySnippet(response))
+                            if (customError != null) throw customError
+                            checkStatus(response.code)
+                        }
                         consume(response)
                     }
                     if (continuation.isActive) continuation.resume(result)
@@ -61,6 +69,11 @@ internal object SpeechHttp {
             }
         })
     }
+
+    /** 仅截取有限长度的错误响应供结构化错误码解析使用，严禁将返回文本原样写入日志或提示。 */
+    internal fun readErrorBodySnippet(response: Response): String = runCatching {
+        response.peekBody(MAX_ERROR_BODY_BYTES).string()
+    }.getOrDefault("")
 
     fun checkStatus(status: Int) {
         if (status in 200..299) return
@@ -81,6 +94,7 @@ internal object SpeechHttp {
     }
 
     const val MAX_JSON_BYTES = 2L * 1024 * 1024
+    const val MAX_ERROR_BODY_BYTES = 8L * 1024
 }
 
 internal fun Request.Builder.doubaoHeaders(config: DoubaoSpeechConfig, key: String, resource: String): Request.Builder {

@@ -89,6 +89,10 @@ private fun voiceNoteText(provider: TtsProvider, modelId: String, voiceGroup: St
         modelId.ifBlank { SpeechModelCatalog.DEFAULT_QWEN_TTS_MODEL },
     )
     TtsProvider.DOUBAO -> when (voiceGroup) {
+        SpeechVoiceCatalog.GROUP_DOUBAO_V3 -> stringResource(
+            R.string.speech_doubao_v3_voice_note,
+            modelId.ifBlank { SpeechModelCatalog.DOUBAO_TTS_3_MODEL_ID },
+        )
         SpeechVoiceCatalog.GROUP_DOUBAO_ICL -> stringResource(
             R.string.speech_doubao_icl_voice_note,
             modelId.ifBlank { SpeechModelCatalog.DOUBAO_TTS_ICL_2_RESOURCE_ID },

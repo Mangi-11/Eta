@@ -109,8 +109,21 @@
     <string name="voice_i18n_doubao_asr_connection_ended_early">豆包识别连接提前结束</string>
     <string name="voice_i18n_doubao_tts_invalid_frame">豆包语音合成返回了无效协议帧</string>
     <string name="voice_i18n_doubao_tts_failed_code">豆包语音合成失败（%1$d）</string>
+    <string name="voice_i18n_doubao_tts_failed_code_str">豆包语音合成失败（%1$s）</string>
     <string name="voice_i18n_doubao_tts_stream_failed">豆包语音合成失败，请检查音色和服务配置</string>
     <string name="voice_i18n_doubao_tts_connection_ended_early">豆包语音合成连接提前结束</string>
+    <string name="voice_i18n_doubao_tts_invalid_api_key">豆包 API Key 无效或格式错误，请检查凭据</string>
+    <string name="voice_i18n_doubao_tts_voice_access_denied">当前账号无权使用该豆包音色（voice_access_denied）</string>
+    <string name="voice_i18n_doubao_tts_model_access_denied">当前账号未开通该豆包模型权限（model_access_denied）</string>
+    <string name="voice_i18n_doubao_tts_permission_denied">当前账号无该豆包服务权限（%1$s）</string>
+    <string name="voice_i18n_doubao_tts_insufficient_credits">豆包语音服务余额不足，请检查账号额度</string>
+    <string name="voice_i18n_doubao_tts_voice_not_found">未找到该豆包音色，请检查音色 ID 是否匹配 3.0</string>
+    <string name="voice_i18n_doubao_tts_model_not_found">当前豆包模型不可用，请检查模型 ID 配置</string>
+    <string name="voice_i18n_doubao_tts_rate_limited">豆包语音服务请求过于频繁或并发已达上限，请稍后重试</string>
+    <string name="voice_i18n_doubao_tts_invalid_params_code">豆包语音合成参数无效（%1$s）</string>
+    <string name="voice_i18n_doubao_tts_resource_not_granted">豆包资源未授权或资源 ID 无效（45000030），请检查服务开通状态与模型版本</string>
+    <string name="voice_i18n_doubao_tts_voice_permission_denied">豆包音色或资源鉴权失败（45000000），请检查音色权限与模型版本</string>
+    <string name="voice_i18n_doubao_tts_speaker_mismatch">豆包语音合成失败（55000000），请检查音色与模型版本是否匹配</string>
 
     <!-- DeepSeek ASR & TTS -->
     <string name="voice_i18n_deepseek_asr_size_limit">录音超过 DeepSeek 识别接口 8 MiB 限制</string>
@@ -179,12 +192,14 @@
     <string name="speech_doubao_tts_sub_model_hint">子模型参数 req_params.model（可选）</string>
     <string name="speech_doubao_asr_model_name_hint">模型名称 request.model_name（可选，默认 bigmodel）</string>
     <string name="speech_doubao_connection_advanced_note">火山引擎中国站保持默认地址即可；仅旧版 App ID＋Access Token 凭据需要开启旧版鉴权。</string>
+    <string name="speech_doubao_v3_connection_advanced_note">语音合成 3.0 仅支持新版控制台 API Key 鉴权，默认接入 voice.cn-beijing.volces.com。</string>
     <string name="speech_asr_note_openai">录音结束后上传 WAV 至 /audio/transcriptions 转写，不提供实时预览或停顿自动发送。</string>
     <string name="speech_openai_asr_connection_note">填写 API Key 与包含 /v1 的基础地址（不附加 /audio/transcriptions），兼容 OpenAI、Groq、硅基流动及中转网关。</string>
     <string name="speech_openai_tts_connection_note">填写 API Key 与包含 /v1 的基础地址（不附加 /audio/speech），服务端须支持 24 kHz PCM16 或 WAV 输出。</string>
     <string name="speech_openai_voice_note">预设为 OpenAI 标准音色；对接第三方或自建服务时请选择「自定义音色」并填写对应音色 ID。</string>
     <string name="speech_qwen_voice_note_dynamic">当前模型：%1$s。音色须支持所选模型。</string>
     <string name="speech_doubao_voice_note_dynamic">当前资源：%1$s。音色须与所选豆包模型版本匹配。</string>
+    <string name="speech_doubao_v3_voice_note">当前模型：%1$s。仅支持豆包语音合成 3.0 音色。</string>
     <string name="speech_doubao_icl_voice_note">当前资源：%1$s。请填写火山引擎控制台中的复刻音色 ID。</string>
 
     <string name="speech_model_qwen_asr_realtime">Qwen3 ASR Flash Realtime</string>
@@ -221,16 +236,24 @@
     <string name="speech_model_summary_instruct">支持自然语言风格控制</string>
     <string name="speech_model_summary_quality">更高音质</string>
     <string name="speech_model_summary_doubao_2">seed-tts-2.0 · 适配 2.0 音色</string>
-    <string name="speech_model_summary_doubao_3">seed-tts-3.0 · 适配 3.0 多语种音色</string>
+    <string name="speech_model_summary_doubao_3">doubao-seed-tts-3.0 · 适配 3.0 多语种音色</string>
     <string name="speech_model_summary_doubao_icl">seed-icl-2.0 · 使用账号复刻音色 ID</string>
 
     <string name="speech_voice_multilingual_female">多语种女声</string>
     <string name="speech_voice_multilingual_male">多语种男声</string>
-    <string name="speech_voice_doubao_v3_vv">Vivi 3.0</string>
-    <string name="speech_voice_doubao_v3_xiaohe">小荷 3.0</string>
     <string name="speech_voice_doubao_v3_tuanzi">团子 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaohe">小何 3.0</string>
+    <string name="speech_voice_doubao_v3_yunzhou">云舟 3.0</string>
+    <string name="speech_voice_doubao_v3_xiaotian">小天 3.0</string>
+    <string name="speech_voice_doubao_v3_wenroushunv">温柔淑女 3.0</string>
+    <string name="speech_voice_doubao_v3_wenrouxiaoya">温柔小雅 3.0</string>
+    <string name="speech_voice_doubao_v3_zhixingnv">知性女声 3.0</string>
+    <string name="speech_voice_doubao_v3_youyoujunzi">悠悠君子 3.0</string>
+    <string name="speech_voice_doubao_v3_yangguangqingnian">阳光青年 3.0</string>
+    <string name="speech_voice_doubao_v3_yichen">儒雅逸辰 3.0</string>
+    <string name="speech_voice_doubao_v3_podcast">深夜播客 3.0</string>
     <string name="speech_voice_doubao_v3_dacey">Dacey 3.0</string>
-    <string name="speech_voice_doubao_v3_alex">Alex 3.0</string>
+    <string name="speech_voice_doubao_v3_jamie">Jamie 3.0</string>
 
     <string name="speech_account_voices_action">从账号获取音色</string>
     <string name="speech_account_voices_summary">拉取当前 API Key 下的复刻、设计与系统音色</string>
