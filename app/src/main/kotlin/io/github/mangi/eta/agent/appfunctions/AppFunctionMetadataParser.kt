@@ -20,6 +20,8 @@ internal object AppFunctionMetadataParser {
     private const val MAX_FUNCTION_ID_LENGTH = 256
     private const val MAX_NORMALIZE_DEPTH = 10
     private const val MAX_DATA_TYPES_PER_PACKAGE = 128
+    private const val APP_FUNCTION_STATE_ENABLED = 1
+    private const val APP_FUNCTION_STATE_DISABLED = 2
 
     fun isValidPackageName(packageName: String): Boolean =
         packageName.length in 3..200 && PACKAGE_NAME_REGEX.matches(packageName)
@@ -103,7 +105,7 @@ internal object AppFunctionMetadataParser {
             .ifEmpty { firstString(staticDoc, "id") }
         if (!isValidFunctionId(functionId)) return null
         val enabledByDefault = firstBoolean(staticDoc, "enabledByDefault") ?: true
-        val runtimeEnabled = runtimeEnabledOverride ?: runtimeDoc?.let { firstBoolean(it, "enabled") }
+        val runtimeEnabled = runtimeEnabledOverride ?: runtimeDoc?.let(::parseRuntimeEnabledState)
         val enabled = runtimeEnabled ?: enabledByDefault
 
         val parameters = mutableListOf<AppFunctionParameterSpec>()
@@ -421,6 +423,20 @@ internal object AppFunctionMetadataParser {
         return when (value) {
             is Boolean -> value
             is JSONArray -> if (value.length() > 0) value.opt(0) as? Boolean else null
+            else -> null
+        }
+    }
+
+    /**
+     * 解析 `AppFunctionRuntimeMetadata.enabled`：
+     * Android 框架按 `AppFunctionManager.APP_FUNCTION_STATE_*` 整数编码（`0`=DEFAULT 沿用 `enabledByDefault`，
+     * `1`=ENABLED，`2`=DISABLED），同时兼容布尔值表示。
+     */
+    private fun parseRuntimeEnabledState(runtimeDoc: JSONObject): Boolean? {
+        firstBoolean(runtimeDoc, "enabled")?.let { return it }
+        return when (firstLong(runtimeDoc, "enabled")?.toInt()) {
+            APP_FUNCTION_STATE_ENABLED -> true
+            APP_FUNCTION_STATE_DISABLED -> false
             else -> null
         }
     }

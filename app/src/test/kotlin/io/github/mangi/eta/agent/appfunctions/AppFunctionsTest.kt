@@ -149,6 +149,70 @@ class AppFunctionsTest {
     """.trimIndent()
 
     @Test
+    fun parsesRuntimeIntegerEnabledStatesFromShellListJson() {
+        val raw = """
+            {
+              "com.example.demo": [
+                {
+                  "AppFunctionStaticMetadata-com.example.demo": {
+                    "functionId": ["com.example.demo.DemoService#optInEnabled"],
+                    "enabledByDefault": [false]
+                  },
+                  "AppFunctionRuntimeMetadata-com.example.demo": {
+                    "AppFunctionRuntimeMetadata-com.example.demo": {
+                      "enabled": [1]
+                    }
+                  }
+                },
+                {
+                  "AppFunctionStaticMetadata-com.example.demo": {
+                    "functionId": ["com.example.demo.DemoService#optInDefault"],
+                    "enabledByDefault": [false]
+                  },
+                  "AppFunctionRuntimeMetadata-com.example.demo": {
+                    "AppFunctionRuntimeMetadata-com.example.demo": {
+                      "enabled": [0]
+                    }
+                  }
+                },
+                {
+                  "AppFunctionStaticMetadata-com.example.demo": {
+                    "functionId": ["com.example.demo.DemoService#defaultDisabledAtRuntime"],
+                    "enabledByDefault": [true]
+                  },
+                  "AppFunctionRuntimeMetadata-com.example.demo": {
+                    "AppFunctionRuntimeMetadata-com.example.demo": {
+                      "enabled": [2]
+                    }
+                  }
+                },
+                {
+                  "AppFunctionStaticMetadata-com.example.demo": {
+                    "functionId": ["com.example.demo.DemoService#defaultFollowsStatic"],
+                    "enabledByDefault": [true]
+                  },
+                  "AppFunctionRuntimeMetadata-com.example.demo": {
+                    "AppFunctionRuntimeMetadata-com.example.demo": {
+                      "enabled": [0]
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val functions = AppFunctionMetadataParser.parseShellListJson(raw)
+            .getOrThrow()
+            .single()
+            .functions
+            .associateBy { it.functionId.substringAfter('#') }
+
+        assertEquals(true, functions["optInEnabled"]?.enabled)
+        assertEquals(false, functions["optInDefault"]?.enabled)
+        assertEquals(false, functions["defaultDisabledAtRuntime"]?.enabled)
+        assertEquals(true, functions["defaultFollowsStatic"]?.enabled)
+    }
+
+    @Test
     fun parsesShellListJsonResolvesSchemasAndRejectsMalformedOutput() {
         val packages = AppFunctionMetadataParser.parseShellListJson(sampleShellListJson) { "DemoApp" }.getOrThrow()
         assertEquals(1, packages.size)
