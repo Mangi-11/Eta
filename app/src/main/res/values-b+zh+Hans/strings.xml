@@ -388,6 +388,7 @@
   <string name="ui_enable_device_direct_tools_e2d595">启用设备直达工具</string>
   <string name="ui_back_to_bottom_32282e">回到底部</string>
   <string name="ui_copy_4edd1d">复制</string>
+  <string name="chat_select_text">选择文本</string>
   <string name="ui_install_087db6">安装</string>
   <string name="ui_this_will_close_the_current_page_and_clear_eta_brows_1cd331">将关闭当前页面并清除 Eta 浏览器的 Cookie 与站点数据。外部浏览器不会受到影响。</string>
   <string name="ui_display_name_ed16be">展示名称</string>

@@ -376,6 +376,7 @@
   <string name="ui_enable_device_direct_tools_e2d595">啟用裝置直達工具</string>
   <string name="ui_back_to_bottom_32282e">回到底部</string>
   <string name="ui_copy_4edd1d">複製</string>
+  <string name="chat_select_text">選取文字</string>
   <string name="ui_install_087db6">安裝</string>
   <string name="ui_this_will_close_the_current_page_and_clear_eta_brows_1cd331">將關閉目前頁面並清除 Eta 瀏覽器的 Cookie 與網站資料。外部瀏覽器不會受到影響。</string>
   <string name="ui_display_name_ed16be">展示名稱</string>
