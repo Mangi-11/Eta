@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice
 
 import android.app.Application
 import android.content.ComponentName
+import android.graphics.Bitmap
 import android.service.voice.VoiceInteractionSession
 import android.text.InputType
 import io.github.mangi.eta.core.AssistantContextFlags
@@ -129,5 +130,58 @@ class EtaAssistantScreenContextTest {
                 nowUptimeMs = 1_000L + EtaAssistantOverlayService.FRESH_ENTRY_COALESCE_WINDOW_MS + 1L,
             ),
         )
+    }
+
+    @Test
+    fun screenContextIsOnlyAttachedOnFirstTurn() {
+        assertTrue(
+            EtaAssistantOverlayService.shouldAttachEntryScreenContext(
+                hasMessages = false,
+                hasHistory = false,
+            ),
+        )
+        assertFalse(
+            EtaAssistantOverlayService.shouldAttachEntryScreenContext(
+                hasMessages = true,
+                hasHistory = false,
+            ),
+        )
+        assertFalse(
+            EtaAssistantOverlayService.shouldAttachEntryScreenContext(
+                hasMessages = false,
+                hasHistory = true,
+            ),
+        )
+        assertFalse(
+            EtaAssistantOverlayService.shouldAttachEntryScreenContext(
+                hasMessages = true,
+                hasHistory = true,
+            ),
+        )
+    }
+
+    @Test
+    fun consumingEntryScreenContextReturnsSnapshotOnceAndReleasesContext() = runBlocking {
+        val capture = EtaAssistantScreenContexts.begin(
+            VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
+            listOf(ComponentName("current.app", "CurrentActivity")),
+        )
+        try {
+            capture.acceptScreenshot(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888))
+
+            val firstTurn = EtaAssistantOverlayService.consumeEntryScreenContext(capture)
+            assertTrue(firstTurn.text.contains("current.app"))
+            assertNotNull(firstTurn.image)
+            assertNull(EtaAssistantScreenContexts.find(capture.id))
+
+            val followUpTurn = EtaAssistantOverlayService.consumeEntryScreenContext(capture)
+            assertEquals(EtaAssistantScreenContext.Snapshot(), followUpTurn)
+            assertEquals(
+                EtaAssistantScreenContext.Snapshot(),
+                EtaAssistantOverlayService.consumeEntryScreenContext(null),
+            )
+        } finally {
+            EtaAssistantScreenContexts.release(capture.id)
+        }
     }
 }
