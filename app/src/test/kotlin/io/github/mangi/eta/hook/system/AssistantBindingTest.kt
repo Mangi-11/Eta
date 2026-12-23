@@ -1,5 +1,6 @@
 package io.github.mangi.eta.hook.system
 
+import io.github.mangi.eta.config.AssistantControlProtocol
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.core.ModuleConfig
 import org.junit.Assert.assertEquals
@@ -151,6 +152,86 @@ class AssistantBindingTest {
                 target = PowerAssistantTarget.ETA,
                 key = ModuleConfig.SECURE_VOICE_INTERACTION_SERVICE,
                 value = "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+    }
+
+    @Test
+    fun `assistant control protocol validates sender uid, order, version, and target`() {
+        assertEquals(PowerAssistantTarget.ETA, AssistantControlProtocol.parseTarget("eta"))
+        assertEquals(PowerAssistantTarget.GEMINI, AssistantControlProtocol.parseTarget("gemini"))
+        assertEquals(PowerAssistantTarget.OEM, AssistantControlProtocol.parseTarget("oem"))
+        assertNull(AssistantControlProtocol.parseTarget("unknown"))
+        assertNull(AssistantControlProtocol.parseTarget(null))
+
+        assertTrue(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = "wrong.action",
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = false,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION + 1,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10001,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = -1,
+                appUid = -1,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = null,
             ),
         )
     }

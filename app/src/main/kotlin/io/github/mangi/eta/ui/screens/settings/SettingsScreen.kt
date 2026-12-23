@@ -27,6 +27,7 @@ import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
+import io.github.mangi.eta.agent.voice.AssistantControlClient
 import io.github.mangi.eta.agent.voice.AssistantRoleHelper
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
@@ -346,6 +347,13 @@ private fun SettingsPageContent(
             ) {
                 powerAssistantTarget = target
                 enhancementHistory.recordCommittedTarget(target)
+                val autoConfigDefault = Prefs.Keys.BOOLEAN_DEFAULTS
+                    .getValue(Prefs.Keys.ASSISTANT_AUTO_CONFIG)
+                AssistantControlClient.syncSelection(
+                    context = context,
+                    target = target,
+                    autoConfig = targetPrefs.getBoolean(Prefs.Keys.ASSISTANT_AUTO_CONFIG, autoConfigDefault),
+                )
             } else {
                 Toast.makeText(
                     context.applicationContext,
@@ -612,6 +620,14 @@ private fun SettingsPageContent(
                         title = stringResource(R.string.ui_automatically_set_default_assistant_f86963),
                         summary = stringResource(R.string.settings_auto_default_assistant_summary),
                         key = Prefs.Keys.ASSISTANT_AUTO_CONFIG,
+                        onCommitted = { autoConfig ->
+                            val currentTarget = prefs?.let(Prefs::powerAssistantTarget) ?: powerAssistantTarget
+                            AssistantControlClient.syncSelection(
+                                context = context,
+                                target = currentTarget,
+                                autoConfig = autoConfig,
+                            )
+                        },
                     )
                 }
             }
@@ -733,6 +749,7 @@ private fun SwitchPref(
     history: EnhancementSettingsHistory = remember(context.applicationContext) {
         EnhancementSettingsHistory(context)
     },
+    onCommitted: ((Boolean) -> Unit)? = null,
 ) {
     val enabled = prefs != null
     val default = Prefs.Keys.BOOLEAN_DEFAULTS[key] ?: true
@@ -758,6 +775,7 @@ private fun SwitchPref(
                 if (key in Prefs.Keys.LOCAL_AGENT_KEYS) {
                     Prefs.reconcileAgentPreferences(EtaApp.serviceInstance)
                 }
+                onCommitted?.invoke(value)
             } else {
                 Toast.makeText(
                     context.applicationContext,

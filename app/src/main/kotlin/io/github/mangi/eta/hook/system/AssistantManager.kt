@@ -10,9 +10,13 @@ import io.github.mangi.eta.core.safeLogType
 
 import android.app.KeyguardManager
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
@@ -20,6 +24,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import io.github.mangi.eta.config.AssistantControlProtocol
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
 import io.github.libxposed.api.XposedModule
@@ -28,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 
 internal object AssistantManager {
+    private const val ACTIVITY_MANAGER_READY_PHASE = 550
     private const val BOOT_COMPLETED_PHASE = 1_000
     private const val SHOW_SOURCE_PUSH_TO_TALK = 1 shl 5
     private const val DEFAULT_SHOW_FLAGS = SHOW_SOURCE_PUSH_TO_TALK
@@ -71,13 +77,18 @@ internal object AssistantManager {
     @Volatile
     private var systemContext: Context? = null
 
+    private val controlReceiverRegistered = AtomicBoolean(false)
+
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != Prefs.Keys.POWER_KEY_ASSISTANT_TARGET &&
             key != Prefs.Keys.ASSISTANT_AUTO_CONFIG
         ) {
             return@OnSharedPreferenceChangeListener
         }
-        val context = systemContext ?: return@OnSharedPreferenceChangeListener
+        if (!Prefs.onRemoteAssistantPreferenceChanged(key)) {
+            return@OnSharedPreferenceChangeListener
+        }
+        val context = resolveSystemContext() ?: return@OnSharedPreferenceChangeListener
         invalidateVerificationCache()
         schedulePreferenceSelection(
             context = context,
@@ -131,14 +142,19 @@ internal object AssistantManager {
                     val result = chain.proceed()
                     val service = chain.getThisObject()
                     captureVoiceInteractionManagerStub(service)
-                    captureSystemContext(service)
+                    captureSystemContext(
+                        serviceInstance = service,
+                        logger = logger,
+                        registerControlReceiver = phase >= ACTIVITY_MANAGER_READY_PHASE,
+                    )
                     if (phase == BOOT_COMPLETED_PHASE) {
-                        val context = HookSupport.getFieldValue(service, "mContext") as? Context
+                        val context = resolveSystemContext(service)
                         if (context == null) {
                             logger.warnThrottled("assistant_boot_missing_context") {
                                 "AssistantManager: boot completed 时无法取得 mContext"
                             }
                         } else {
+                            ensureControlReceiverRegistered(context, logger)
                             schedulePreferenceSelection(
                                 context = context,
                                 logger = logger,
@@ -163,14 +179,17 @@ internal object AssistantManager {
         logger: ModuleLogger,
         handler: Handler,
         forceRefresh: Boolean,
-    ): Boolean = scheduleAssistantConfiguration(
-        context = context,
-        userId = null,
-        logger = logger,
-        handler = handler,
-        isRecovery = forceRefresh,
-        rebuildWhenVerified = true,
-    )
+    ): Boolean {
+        ensureControlReceiverRegistered(context, logger)
+        return scheduleAssistantConfiguration(
+            context = context,
+            userId = null,
+            logger = logger,
+            handler = handler,
+            isRecovery = forceRefresh,
+            rebuildWhenVerified = true,
+        )
+    }
 
     fun showAssistantSession(
         context: Context,
@@ -668,9 +687,7 @@ internal object AssistantManager {
             }
 
             markVerified(userId, binding.target, SystemClock.uptimeMillis())
-            if (settingsChangedAfterRole ||
-                (isRecovery && !settingsChangedBeforeRole && roleChanged)
-            ) {
+            if (settingsChangedAfterRole || roleChanged) {
                 rebuildVoiceInteractionImplementation(
                     logger = logger,
                     userId = userId,
@@ -1052,8 +1069,8 @@ internal object AssistantManager {
             val result = chain.proceed()
             val service = chain.getThisObject()
             captureVoiceInteractionManagerStub(service)
-            captureSystemContext(service)
-            val context = HookSupport.getFieldValue(service, "mContext") as? Context
+            captureSystemContext(service, logger)
+            val context = resolveSystemContext(service)
             if (context != null) {
                 schedulePreferenceSelection(
                     context = context,
@@ -1127,9 +1144,168 @@ internal object AssistantManager {
         voiceInteractionManagerStub = stub
     }
 
-    private fun captureSystemContext(serviceInstance: Any) {
-        val context = HookSupport.getFieldValue(serviceInstance, "mContext") as? Context ?: return
+    private fun captureSystemContext(
+        serviceInstance: Any,
+        logger: ModuleLogger,
+        registerControlReceiver: Boolean = true,
+    ) {
+        val context = resolveSystemContext(serviceInstance) ?: return
         systemContext = context
+        if (registerControlReceiver) {
+            ensureControlReceiverRegistered(context, logger)
+        }
+    }
+
+    private fun resolveSystemContext(serviceInstance: Any? = null): Context? {
+        val fromService = serviceInstance?.let { SystemServerContextResolver.resolve(it) }
+        if (fromService != null) {
+            systemContext = fromService
+            return fromService
+        }
+        systemContext?.let { return it }
+        return SystemServerContextResolver.resolve(null)?.also { resolved ->
+            systemContext = resolved
+        }
+    }
+
+    private fun ensureControlReceiverRegistered(context: Context, logger: ModuleLogger) {
+        if (!controlReceiverRegistered.compareAndSet(false, true)) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                val senderUid = sentFromUid
+                val ordered = isOrderedBroadcast
+                val action = intent.action
+                val protocolVersion = intent.getIntExtra(
+                    AssistantControlProtocol.EXTRA_PROTOCOL_VERSION,
+                    -1,
+                )
+                val target = AssistantControlProtocol.parseTarget(
+                    intent.getStringExtra(AssistantControlProtocol.EXTRA_TARGET),
+                )
+                val autoConfigDefault = Prefs.Keys.BOOLEAN_DEFAULTS
+                    .getValue(Prefs.Keys.ASSISTANT_AUTO_CONFIG)
+                val autoConfig = intent.getBooleanExtra(
+                    AssistantControlProtocol.EXTRA_AUTO_CONFIG,
+                    autoConfigDefault,
+                )
+                val pendingResult = goAsync()
+                val posted = systemHandler.post {
+                    var resultCode = AssistantControlProtocol.RESULT_UNAVAILABLE
+                    try {
+                        resultCode = handleControlSyncRequest(
+                            context = receiverContext,
+                            action = action,
+                            ordered = ordered,
+                            protocolVersion = protocolVersion,
+                            senderUid = senderUid,
+                            target = target,
+                            autoConfig = autoConfig,
+                            logger = logger,
+                        )
+                    } catch (exception: RuntimeException) {
+                        logger.warnThrottled("assistant_control_sync_failed") {
+                            "AssistantManager: 实时助理同步请求失败，type=${exception.safeLogType()}"
+                        }
+                    } finally {
+                        completeControlSyncRequest(pendingResult, resultCode, logger)
+                    }
+                }
+                if (!posted) {
+                    completeControlSyncRequest(
+                        pendingResult,
+                        AssistantControlProtocol.RESULT_UNAVAILABLE,
+                        logger,
+                    )
+                }
+            }
+        }
+        try {
+            context.registerReceiver(
+                receiver,
+                IntentFilter(AssistantControlProtocol.ACTION_SYNC_SELECTION),
+                AssistantControlProtocol.PERMISSION,
+                systemHandler,
+                Context.RECEIVER_EXPORTED,
+            )
+            logger.info("AssistantManager: 已注册实时助理同步接收器")
+        } catch (exception: RuntimeException) {
+            controlReceiverRegistered.set(false)
+            logger.warnThrottled("assistant_control_receiver_register_failed") {
+                "AssistantManager: 注册实时助理同步接收器失败，type=${exception.safeLogType()}"
+            }
+        }
+    }
+
+    private fun handleControlSyncRequest(
+        context: Context,
+        action: String?,
+        ordered: Boolean,
+        protocolVersion: Int,
+        senderUid: Int,
+        target: PowerAssistantTarget?,
+        autoConfig: Boolean,
+        logger: ModuleLogger,
+    ): Int {
+        val appUid = resolveTrustedEtaUid(context) ?: return AssistantControlProtocol.RESULT_REJECTED
+        if (!AssistantControlProtocol.isRequestValid(
+                action = action,
+                ordered = ordered,
+                protocolVersion = protocolVersion,
+                senderUid = senderUid,
+                appUid = appUid,
+                target = target,
+            )
+        ) {
+            return AssistantControlProtocol.RESULT_REJECTED
+        }
+        val resolvedTarget = target ?: return AssistantControlProtocol.RESULT_REJECTED
+        Prefs.applyLiveAssistantSelection(
+            target = resolvedTarget,
+            autoConfig = autoConfig,
+        )
+        invalidateVerificationCache()
+        schedulePreferenceSelection(
+            context = resolveSystemContext() ?: context,
+            logger = logger,
+            isRecovery = false,
+            rebuildWhenVerified = false,
+        )
+        logger.info(
+            "AssistantManager: 已实时同步助理配置 target=${resolvedTarget.persistedValue}, autoConfig=$autoConfig",
+        )
+        return AssistantControlProtocol.RESULT_APPLIED
+    }
+
+    private fun completeControlSyncRequest(
+        pendingResult: BroadcastReceiver.PendingResult,
+        resultCode: Int,
+        logger: ModuleLogger,
+    ) {
+        try {
+            pendingResult.setResultCode(resultCode)
+        } catch (exception: RuntimeException) {
+            logger.warnThrottled("assistant_control_result_failed") {
+                "AssistantManager: 无法返回实时助理同步结果，type=${exception.safeLogType()}"
+            }
+        } finally {
+            try {
+                pendingResult.finish()
+            } catch (_: RuntimeException) {
+                // 广播事务已超时或失效时忽略收尾异常。
+            }
+        }
+    }
+
+    private fun resolveTrustedEtaUid(context: Context): Int? {
+        val directBootFlags = PackageManager.MATCH_DIRECT_BOOT_AWARE or
+            PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        val appInfo = runCatching {
+            context.packageManager.getApplicationInfo(
+                ModuleConfig.ETA_PACKAGE,
+                PackageManager.ApplicationInfoFlags.of(directBootFlags.toLong()),
+            )
+        }.getOrNull() ?: return null
+        return appInfo.uid.takeIf { appInfo.enabled }
     }
 
     private fun beginConfiguration(userId: Int): Boolean = coordinator.tryBegin(userId)

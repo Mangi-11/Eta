@@ -2,6 +2,7 @@ package io.github.mangi.eta.config
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import io.github.libxposed.service.XposedService
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
@@ -87,6 +88,16 @@ internal object Prefs {
     @Volatile
     private var remote: SharedPreferences? = null
 
+    /** system_server 进程内经直连控制广播更新的实时助理配置覆写，用于兜底远端推送失步。 */
+    @Volatile
+    private var livePowerAssistantTarget: PowerAssistantTarget? = null
+
+    @Volatile
+    private var liveAssistantAutoConfig: Boolean? = null
+
+    @Volatile
+    private var lastLiveAssistantSyncUptimeMs: Long = 0L
+
     @Volatile
     private var localAgent: SharedPreferences? = null
 
@@ -110,6 +121,46 @@ internal object Prefs {
     /** Hook 进程调用：缓存框架提供的只读 SharedPreferences。 */
     fun attachRemote(prefs: SharedPreferences?) {
         remote = prefs
+        livePowerAssistantTarget = null
+        liveAssistantAutoConfig = null
+        lastLiveAssistantSyncUptimeMs = 0L
+    }
+
+    /**
+     * system_server 收到经认证的直连同步广播后即时生效，
+     * 避免热更新或框架推送异常导致电源键热路径与默认助理校正继续读到旧快照。
+     */
+    fun applyLiveAssistantSelection(
+        target: PowerAssistantTarget,
+        autoConfig: Boolean,
+        nowUptimeMs: Long = SystemClock.uptimeMillis(),
+    ) {
+        livePowerAssistantTarget = target
+        liveAssistantAutoConfig = autoConfig
+        lastLiveAssistantSyncUptimeMs = nowUptimeMs
+    }
+
+    /**
+     * 当 RemotePreferences 自身仍能正常回调时，在防乱序窗口之外放开对应键的实时覆写，
+     * 保持双通道长期一致，同时避免延迟到达的旧 oneway 推送覆盖较新的直连切换。
+     */
+    fun onRemoteAssistantPreferenceChanged(
+        key: String?,
+        nowUptimeMs: Long = SystemClock.uptimeMillis(),
+    ): Boolean {
+        val lastSync = lastLiveAssistantSyncUptimeMs
+        if (lastSync > 0L && nowUptimeMs - lastSync in 0L until LIVE_ASSISTANT_OVERRIDE_GRACE_MS) {
+            return false
+        }
+        when (key) {
+            Keys.POWER_KEY_ASSISTANT_TARGET -> livePowerAssistantTarget = null
+            Keys.ASSISTANT_AUTO_CONFIG -> liveAssistantAutoConfig = null
+            null -> {
+                livePowerAssistantTarget = null
+                liveAssistantAutoConfig = null
+            }
+        }
+        return true
     }
 
     /** Hook 进程监听框架下发的配置变化；listener 必须由调用方在进程生命周期内强引用。 */
@@ -124,6 +175,9 @@ internal object Prefs {
      * 默认值与设置页展示保持一致。
      */
     fun isEnabled(key: String): Boolean {
+        if (key == Keys.ASSISTANT_AUTO_CONFIG) {
+            liveAssistantAutoConfig?.let { return it }
+        }
         val default = Keys.BOOLEAN_DEFAULTS[key] ?: true
         val preferences = if (key in Keys.LOCAL_AGENT_KEYS) localAgent ?: remote else remote
         return preferences?.getBoolean(key, default) ?: default
@@ -142,7 +196,8 @@ internal object Prefs {
         return ReasoningEffort.fromWireValue(raw) ?: ReasoningEffort.DEFAULT
     }
 
-    fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
+    fun powerAssistantTarget(): PowerAssistantTarget =
+        livePowerAssistantTarget ?: powerAssistantTarget(remote)
 
     fun powerAssistantTarget(preferences: SharedPreferences?): PowerAssistantTarget {
         val persistedValue = runCatching {
@@ -418,6 +473,7 @@ internal object Prefs {
     }
 
     private const val LEGACY_AGENT_THINKING_ENABLED = "agent_thinking_enabled"
+    private const val LIVE_ASSISTANT_OVERRIDE_GRACE_MS = 2_000L
 
     private val LEGACY_TOOL_GROUP_KEYS = listOf(
         Keys.AGENT_TERMINAL_TOOLS,

@@ -53,6 +53,12 @@
 
     <uses-permission android:name="io.github.mangi.eta.permission.CONTROL_ACCESSIBILITY_PROTECTION" />
 
+    <permission
+        android:name="io.github.mangi.eta.permission.CONTROL_ASSISTANT_SELECTION"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="io.github.mangi.eta.permission.CONTROL_ASSISTANT_SELECTION" />
+
     <queries>
         <package android:name="com.google.android.googlequicksearchbox" />
         <intent>
