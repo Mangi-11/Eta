@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.voice.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -11,10 +12,12 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -58,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +76,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.ui.model.AgentChatMessageUi
+import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -181,11 +190,12 @@ private fun AssistantInputBar(
             onInputEdited()
         }
     }
-    val canSubmit = input.text.isNotBlank() && state.phase != EtaVoicePhase.PROCESSING
+    val isProcessing = state.phase == EtaVoicePhase.PROCESSING
+    val canSubmit = input.text.isNotBlank() && !isProcessing
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val windowInfo = LocalWindowInfo.current
-    val inputEnabled = state.phase != EtaVoicePhase.PROCESSING && !speech.active
+    val inputEnabled = !isProcessing && !speech.active
     LaunchedEffect(inputFocusRequestKey, inputEnabled) {
         if (inputFocusRequestKey < 0 || !inputEnabled) return@LaunchedEffect
         // 输入栏挂载且浮窗取得焦点后再连接 IME，避免动画切换时请求落在尚不存在的输入框上。
@@ -207,33 +217,38 @@ private fun AssistantInputBar(
         animationSpec = tween(210, easing = FastOutSlowInEasing),
         label = "assistant_input_highlight",
     )
+    val processingStatus = if (isProcessing) resolveAssistantProcessingStatus(state.messages) else null
     val contentColor = colors.inputPrimary
-    val hintColor = if (speech.holdToTalk) colors.accent else colors.inputTertiary
+    val hintColor = when {
+        speech.holdToTalk -> colors.accent
+        isProcessing -> colors.inputSecondary
+        else -> colors.inputTertiary
+    }
     val glyphKind = when {
         speech.active && !speech.holdToTalk -> AssistantGlyphKind.Stop
-        state.phase == EtaVoicePhase.PROCESSING -> AssistantGlyphKind.Stop
+        isProcessing -> AssistantGlyphKind.Stop
         speech.holdToTalk -> AssistantGlyphKind.Voice
         canSubmit || !recognitionEnabled -> AssistantGlyphKind.Send
         else -> AssistantGlyphKind.Voice
     }
     val trailingDescription = when {
         speech.active -> R.string.voice_finish_speech
-        state.phase == EtaVoicePhase.PROCESSING -> R.string.action_stop
+        isProcessing -> R.string.action_stop
         canSubmit || !recognitionEnabled -> R.string.voice_send
         else -> R.string.voice_tap_to_speak
     }
     val trailingAction = when {
         speech.active -> onFinishSpeech
-        state.phase == EtaVoicePhase.PROCESSING -> onStop
+        isProcessing -> onStop
         canSubmit || !recognitionEnabled -> onSubmit
         else -> { { onMicrophone(false) } }
     }
     val trailingEnabled = speech.phase != EtaSpeechPhase.RECOGNIZING &&
-        (recognitionEnabled || canSubmit || state.phase == EtaVoicePhase.PROCESSING)
+        (recognitionEnabled || canSubmit || isProcessing)
     val trailingContainerColor by animateColorAsState(
         targetValue = when {
             speech.holdToTalk -> colors.accent
-            speech.active || state.phase == EtaVoicePhase.PROCESSING -> colors.inputPrimary
+            speech.active || isProcessing -> colors.inputPrimary
             canSubmit -> colors.accent
             else -> colors.controlSurface
         },
@@ -243,7 +258,7 @@ private fun AssistantInputBar(
     val trailingIconTint by animateColorAsState(
         targetValue = when {
             speech.holdToTalk || canSubmit -> colors.onAccent
-            speech.active || state.phase == EtaVoicePhase.PROCESSING ->
+            speech.active || isProcessing ->
                 if (colors.dark) Color(0xFF17191E) else Color.White
             !trailingEnabled -> colors.inputTertiary.copy(alpha = 0.42f)
             else -> colors.inputPrimary
@@ -251,17 +266,22 @@ private fun AssistantInputBar(
         animationSpec = tween(180, easing = FastOutSlowInEasing),
         label = "assistant_trailing_tint",
     )
+    val placeholderText = when {
+        speech.holdToTalk -> stringResource(R.string.voice_release_to_send)
+        processingStatus != null -> processingStatus
+        else -> stringResource(R.string.voice_input_hint)
+    }
 
     Row(
         modifier = modifier
-            .heightIn(min = 50.dp)
+            .heightIn(min = 52.dp)
             .assistantCapsule(
                 surfaceColor = inputBackground,
                 strokeColor = colors.chipStroke,
                 dark = colors.dark,
                 elevation = AssistantCapsuleElevation.Composer,
                 highlightProgress = highlightProgress,
-                highlightColor = colors.accent.copy(alpha = if (colors.dark) 0.44f else 0.30f),
+                highlightColor = colors.accent.copy(alpha = if (colors.dark) 0.44f else 0.32f),
                 interactive = true,
             )
             .clickable(
@@ -269,15 +289,29 @@ private fun AssistantInputBar(
                 indication = null,
                 onClick = {},
             )
-            .padding(start = 18.dp, end = 6.dp),
+            .padding(start = 18.dp, end = 6.dp)
+            .testTag("eta_assistant_composer"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AnimatedVisibility(
+            visible = isProcessing && !speech.active,
+            enter = fadeIn(tween(180)) + expandHorizontally(tween(200, easing = ComposerModeEasing)),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(160, easing = FastOutSlowInEasing)),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssistantBusySpinner(
+                    color = colors.accent,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(9.dp))
+            }
+        }
         BasicTextField(
             state = input,
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp, top = 9.dp, bottom = 9.dp)
+                .padding(end = 8.dp, top = 10.dp, bottom = 10.dp)
                 .onFocusChanged {
                     if (it.isFocused && !textFocused) onInputFocus()
                     textFocused = it.isFocused
@@ -295,17 +329,28 @@ private fun AssistantInputBar(
             decorator = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (input.text.isEmpty()) {
-                        Text(
-                            text = stringResource(
-                                if (speech.holdToTalk) R.string.voice_release_to_send else R.string.voice_input_hint,
-                            ),
-                            color = hintColor,
-                            fontSize = 15.5.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = if (speech.holdToTalk) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        AnimatedContent(
+                            targetState = placeholderText,
+                            transitionSpec = {
+                                fadeIn(tween(160)) togetherWith fadeOut(tween(100))
+                            },
+                            label = "assistant_input_placeholder",
+                        ) { label ->
+                            Text(
+                                text = label,
+                                color = hintColor,
+                                fontSize = 15.5.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = if (speech.holdToTalk) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (isProcessing) {
+                                    Modifier.testTag("eta_assistant_processing_status")
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
                     }
                     innerTextField()
                 }
@@ -320,12 +365,30 @@ private fun AssistantInputBar(
             holdingSpeech = speech.holdToTalk,
             speechLevel = speechLevel,
             enabled = trailingEnabled,
-            holdToTalkAvailable = recognitionEnabled && !speech.active && !canSubmit && state.phase != EtaVoicePhase.PROCESSING,
+            holdToTalkAvailable = recognitionEnabled && !speech.active && !canSubmit && !isProcessing,
             onClick = trailingAction,
             onHoldStart = { onMicrophone(true) },
             onHoldEnd = onFinishSpeech,
             onHoldCancel = onCancelSpeech,
         )
+    }
+}
+
+@Composable
+private fun resolveAssistantProcessingStatus(messages: List<AgentChatMessageUi>): String {
+    val runningTool = messages.lastOrNull { message ->
+        message is ToolActivityMessageUi && message.status == ToolActivityStatusUi.Running
+    } as? ToolActivityMessageUi
+    if (runningTool != null) {
+        return runningTool.argumentsSummary.ifBlank { toolDisplayName(runningTool.toolName) }
+    }
+    val streamingAnswer = messages.lastOrNull { message ->
+        message is AgentMessageUi && message.isStreaming && message.content.isNotBlank()
+    }
+    return if (streamingAnswer != null) {
+        stringResource(R.string.overlay_generating_answer)
+    } else {
+        stringResource(R.string.work_analyzing)
     }
 }
 

@@ -1,9 +1,9 @@
 package io.github.mangi.eta.agent.voice.ui
 
 import android.app.Application
-import android.graphics.Insets
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -22,15 +22,17 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
-import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.ThinkingMessageUi
+import io.github.mangi.eta.ui.model.UserMessageUi
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +41,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,42 +58,283 @@ import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EtaVoicePanelTouchTest {
     @Test
-    fun handleCanDragDownAfterEmptyEntryReceivesReply() = withPanel { panel ->
-        panel.showReply()
-        val before = panel.handleBounds()
-        panel.dragBy(200f)
-        val after = panel.handleBounds()
-        assertTrue(
-            "收到回复后把手应能向下拖动：before=$before after=$after",
-            after.top > before.top + panel.dp(30f),
+    fun processingWithoutAnswerStaysCompactInComposerWithoutPrematureCardOrDuplicateStatus() = withPanel { panel ->
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕内容"),
+                ThinkingMessageUi(id = "t1", content = "先识别当前界面结构", isStreaming = true),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
         )
-        assertEquals(0, panel.opened)
-        assertEquals(0, panel.closed)
+        panel.advance(40)
+        assertNull("正文产出前不应提前弹出大卡片遮挡屏幕", panel.findByTag("eta_assistant_reply_card"))
+        assertNotNull("等待态应在底部悬浮胶囊内展示进度状态", panel.findByTag("eta_assistant_processing_status"))
+        val analyzingLabel = panel.string(R.string.work_analyzing)
+        val occurrences = panel.collectAllVisibleTexts().count { it == analyzingLabel }
+        assertEquals("等待状态文案只能出现一次，不能重复堆叠", 1, occurrences)
     }
 
     @Test
-    fun handleCanHandoffAfterReplyCompletesWithoutChangingBaseHeight() = withPanel { panel ->
+    fun streamingMarkdownRendersFormattedTextEvenWhenProjectorMarksRenderMarkdownFalse() = withPanel { panel ->
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕内容"),
+                AgentMessageUi(
+                    id = "reply-md",
+                    content = "**状态栏**\n\n- 时间 16:23",
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        panel.advance(40)
+        assertNotNull("首段正文到达后应滑出独立悬浮回复卡片", panel.findByTag("eta_assistant_reply_card"))
+        val renderedTexts = panel.collectAllVisibleTexts()
+        assertTrue("流式回复应解析出正文内容：$renderedTexts", renderedTexts.any { "状态栏" in it })
+        assertTrue("流式回复应解析出列表项：$renderedTexts", renderedTexts.any { "时间 16:23" in it })
+        assertFalse("流式回复不应把原始 Markdown 星号直接暴露给用户：$renderedTexts", renderedTexts.any { "**" in it })
+    }
+
+    @Test
+    fun streamingGrowthGlidesSmoothlyAcrossFramesInsteadOfSnappingInOneJump() = withPanel { panel ->
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕"),
+                AgentMessageUi(
+                    id = "reply-smooth",
+                    content = "当前是系统桌面。\n第一行概要。",
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        panel.advance(40)
+        val initialHeight = panel.cardBounds().height
+
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕"),
+                AgentMessageUi(
+                    id = "reply-smooth",
+                    content = (1..12).joinToString("\n") { "第 $it 行：这是一段连续输出的流式测试文本。" },
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        val heights = mutableListOf<Float>()
+        repeat(45) {
+            panel.advance(1)
+            heights += panel.cardBounds().height
+        }
+        val finalHeight = heights.last()
+        assertTrue("新增多行后悬浮卡片应显著长高：initial=$initialHeight final=$finalHeight", finalHeight > initialHeight + panel.dp(60f))
+        var maxSingleFrameDelta = 0f
+        var prev = initialHeight
+        for (h in heights) {
+            assertTrue("生长过程必须单调不回弹：prev=$prev cur=$h", h >= prev - 1f)
+            maxSingleFrameDelta = maxOf(maxSingleFrameDelta, h - prev)
+            prev = h
+        }
+        val totalGrowth = finalHeight - initialHeight
+        assertTrue(
+            "卡片高度应经由临界阻尼弹簧跨多帧柔滑展开，而非单帧瞬移：maxStep=$maxSingleFrameDelta total=$totalGrowth",
+            maxSingleFrameDelta < totalGrowth * 0.55f,
+        )
+    }
+
+    @Test
+    fun criticallyDampedHeightStepHasZeroOvershootAndPreservesVelocity() {
+        var h = 100f
+        var v = 0f
+        var stepCount = 0
+        for (frame in 1..40) {
+            val step = advanceCriticallyDampedHeight(
+                currentPx = h,
+                velocityPxPerSec = v,
+                targetPx = 220f,
+                elapsedSeconds = 0.016f,
+            )
+            assertTrue("临界阻尼生长不应倒退：prev=$h next=${step.heightPx}", step.heightPx >= h)
+            assertTrue("临界阻尼生长绝不过冲：next=${step.heightPx}", step.heightPx <= 220f)
+            h = step.heightPx
+            v = step.velocityPxPerSec
+            stepCount = frame
+            if (step.settled) break
+        }
+        assertEquals(220f, h, 0.5f)
+        assertTrue("应在合理帧数内平滑收敛：steps=$stepCount", stepCount in 4..30)
+
+        // 中途连续增高时保持速度并依然无过冲
+        val mid = advanceCriticallyDampedHeight(100f, 0f, 160f, 0.016f)
+        val continued = advanceCriticallyDampedHeight(mid.heightPx, mid.velocityPxPerSec, 240f, 0.016f)
+        assertTrue("连续追高应承接速度加速平滑推进", continued.heightPx - mid.heightPx > mid.heightPx - 100f)
+        assertTrue("连续追高依然无过冲", continued.heightPx <= 240f)
+    }
+
+    @Test
+    fun calmStreamPolicyHoldsOpeningFragmentAndCommitsOnParagraphOrSentenceBeats() {
+        // 仅收到头几个零碎字且未超时：暂不开卡，保持底栏等待态。
+        val tiny = decideCalmStreamCommit(
+            committedLength = 0,
+            fullText = "这是一段",
+            isStreaming = true,
+            elapsedSinceLastCommitMs = 80L,
+        )
+        assertEquals(0, tiny.commitLength)
+        assertTrue(tiny.retryDelayMs > 0L)
+
+        // 开篇超过超时上限时即使模型较慢也会显现，不会卡死。
+        val slowInitial = decideCalmStreamCommit(
+            committedLength = 0,
+            fullText = "这是一段开头。",
+            isStreaming = true,
+            elapsedSinceLastCommitMs = CalmStreamPolicy.INITIAL_MAX_WAIT_MS,
+        )
+        assertEquals("这是一段开头。".length, slowInitial.commitLength)
+
+        // 开篇已凑够可读字数且含句末标点：立即提交到句末边界。
+        val openingEssay = "这是一段围绕时间、技术演进与城市生活展开的长篇散文。站在深圳前海的高楼之间，黄昏的光线总是以一种近乎精确的倾斜角度切过玻璃幕墙。" +
+            "风从伶仃洋的方向吹过来"
+        val openingDecision = decideCalmStreamCommit(
+            committedLength = 0,
+            fullText = openingEssay,
+            isStreaming = true,
+            elapsedSinceLastCommitMs = 120L,
+        )
+        assertTrue(
+            "开篇应落到完整句末标点：${openingEssay.substring(0, openingDecision.commitLength)}",
+            openingEssay.substring(0, openingDecision.commitLength).endsWith("。"),
+        )
+
+        // 刚提交后进入静止阅读窗口：400ms 内即使又有新段落也不打断阅读。
+        val fullWithSecondPara = "$openingEssay。\n\n第二段正文已经到达。\n\n第三段"
+        val quietWindow = decideCalmStreamCommit(
+            committedLength = openingDecision.commitLength,
+            fullText = fullWithSecondPara,
+            isStreaming = true,
+            elapsedSinceLastCommitMs = 200L,
+        )
+        assertEquals(openingDecision.commitLength, quietWindow.commitLength)
+        assertTrue(quietWindow.retryDelayMs > 0L)
+
+        // 超过最小静止窗口后：按段落边界一次性推进整段，不截断未写完的半段。
+        val paragraphBeat = decideCalmStreamCommit(
+            committedLength = openingDecision.commitLength,
+            fullText = fullWithSecondPara,
+            isStreaming = true,
+            elapsedSinceLastCommitMs = CalmStreamPolicy.MIN_PARAGRAPH_BEAT_MS,
+        )
+        val committedPrefix = fullWithSecondPara.substring(0, paragraphBeat.commitLength)
+        assertTrue("应推进到第二段末尾空行：$committedPrefix", committedPrefix.endsWith("\n\n"))
+        assertFalse("不应提前切出未成形的第三段片段：$committedPrefix", "第三段" in committedPrefix)
+
+        // 流式结束：无论经过多久立即全量提交。
+        val finished = decideCalmStreamCommit(
+            committedLength = paragraphBeat.commitLength,
+            fullText = fullWithSecondPara,
+            isStreaming = false,
+            elapsedSinceLastCommitMs = 0L,
+        )
+        assertEquals(fullWithSecondPara.length, finished.commitLength)
+        assertEquals(0L, finished.retryDelayMs)
+    }
+
+    @Test
+    fun streamingMarkdownListDoesNotInflatePrematureBlankHeightForUnrevealedItems() = withPanel { panel ->
+        // 首段先落地，让 SmoothTextReveal 进入逐字显现态，再一次性注入多条长列表项。
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕"),
+                AgentMessageUi(
+                    id = "reply-list",
+                    content = "画面内容如下：",
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        panel.advance(25)
+        val singleLineHeight = panel.cardBounds().height
+
+        val manyBullets = buildString {
+            appendLine("画面内容如下：")
+            appendLine()
+            for (i in 1..10) {
+                appendLine("- 第 $i 项：设置、天气、相册、笔记、计算器与文件管理")
+            }
+        }
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "总结屏幕"),
+                AgentMessageUi(
+                    id = "reply-list",
+                    content = manyBullets,
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        // 仅推进 3 帧：此时绝大部分列表项尚未开始显现，不应因未显现圆点与间距一次性撑出大块空白。
+        panel.advance(3)
+        val earlyHeight = panel.cardBounds().height
+        panel.advance(120)
+        val fullHeight = panel.cardBounds().height
+        assertTrue(
+            "全部列表项显现后卡片应显著高于初始单行高度：single=$singleLineHeight full=$fullHeight",
+            fullHeight > singleLineHeight + panel.dp(100f),
+        )
+        assertTrue(
+            "未显现的尾部列表项不应提前在底部撑出大块空白：early=$earlyHeight full=$fullHeight",
+            earlyHeight < fullHeight - panel.dp(60f),
+        )
+    }
+
+    @Test
+    fun handleDragDownBeyondThresholdClosesOverlayAndShortDragRebounds() = withPanel { panel ->
+        panel.showReply()
+        val baseline = panel.handleBounds().top
+        panel.dragBy(40f)
+        assertEquals("未达关闭阈值时卡片应回弹归位", baseline, panel.handleBounds().top, panel.dp(2f))
+        assertEquals(0, panel.closed)
+
+        panel.dragBy(140f)
+        assertEquals("超过关闭阈值松手应关闭浮窗", 1, panel.closed)
+        assertEquals(0, panel.opened)
+    }
+
+    @Test
+    fun handleCanHandoffAfterReplyCompletesWithoutDuplicateFooterOpenButton() = withPanel { panel ->
         panel.showReply(processing = true)
         panel.state.value = panel.state.value.copy(phase = EtaVoicePhase.READY)
-        panel.advance()
+        panel.advance(40)
+        assertNull("顶部把手已支持上拉接管，不应在右下角重复放置全屏按钮", panel.findByTag("eta_assistant_open_conversation"))
         panel.dragBy(-80f)
         assertEquals(1, panel.opened)
         assertEquals(0, panel.closed)
     }
 
     @Test
-    fun cancelledHandleDragDoesNotHandoff() = withPanel { panel ->
+    fun cancelledHandleDragDoesNotHandoffOrDismiss() = withPanel { panel ->
         panel.showReply()
         panel.dragBy(-80f, cancel = true)
+        panel.dragBy(140f, cancel = true)
         assertEquals(0, panel.opened)
         assertEquals(0, panel.closed)
     }
 
     @Test
     fun streamingReplyGrowsMonotonicallyWithoutPostCompletionBounceOrDrop() = withPanel { panel ->
-        for (lineCount in listOf(4, 10, 18)) {
+        var previousTop = Float.POSITIVE_INFINITY
+        for (lineCount in listOf(2, 6, 12, 24)) {
             panel.state.value = EtaVoiceUiState(
                 messages = listOf(
+                    UserMessageUi(id = "u1", content = "测试"),
                     AgentMessageUi(
                         id = "reply",
                         content = (1..lineCount).joinToString("\n") { "Eta 流式回复第 $it 行" },
@@ -99,32 +344,91 @@ class EtaVoicePanelTouchTest {
                 ),
                 phase = EtaVoicePhase.PROCESSING,
             )
-            panel.advance(12)
+            panel.advance(30)
+            val currentTop = panel.handleBounds().top
+            assertTrue(
+                "流式文本增行时卡片顶部应单调上移或锁顶，不应回落：prev=$previousTop cur=$currentTop",
+                currentTop <= previousTop + 1f,
+            )
+            previousTop = currentTop
         }
-        panel.advance(60)
         val topBeforeComplete = panel.handleBounds().top
         panel.state.value = EtaVoiceUiState(
             messages = listOf(
+                UserMessageUi(id = "u1", content = "测试"),
                 AgentMessageUi(
                     id = "reply",
-                    content = (1..18).joinToString("\n") { "Eta 流式回复第 $it 行" },
+                    content = (1..24).joinToString("\n") { "Eta 流式回复第 $it 行" },
                     renderMarkdown = false,
                     isStreaming = false,
                 ),
             ),
             phase = EtaVoicePhase.READY,
         )
-        var minTopAfterComplete = topBeforeComplete
-        var maxTopAfterComplete = topBeforeComplete
+        var prevTopAfterComplete = topBeforeComplete
         repeat(90) {
             panel.advance(1)
             val top = panel.handleBounds().top
-            minTopAfterComplete = minOf(minTopAfterComplete, top)
-            maxTopAfterComplete = maxOf(maxTopAfterComplete, top)
+            assertTrue(
+                "流式结束后继续显现收口时面板顶部应单调不回落：prev=$prevTopAfterComplete cur=$top",
+                top <= prevTopAfterComplete + 1f,
+            )
+            prevTopAfterComplete = top
         }
+        val settledTop = panel.handleBounds().top
+        repeat(30) {
+            panel.advance(1)
+            assertEquals("显现排空并切换静态态后面板位置应完全静止无跳变", settledTop, panel.handleBounds().top, 1f)
+        }
+    }
+
+    @Test
+    fun longStreamingReplyKeepsTopViewportFixedWithoutAutoScrollingAway() = withPanel { panel ->
+        val openingLine = "开篇第一段锚点文本：用于确认长文流式输出期间视口保持在顶部不自动滚走。"
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "写一篇长文"),
+                AgentMessageUi(
+                    id = "reply-fixed-scroll",
+                    content = (1..24).joinToString("\n\n") { index ->
+                        if (index == 1) openingLine else "第 $index 段正文内容，持续撑超卡片最大高度以验证不自动向下抢滚。"
+                    },
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        panel.advance(60)
+        val anchorBeforeMore = requireNotNull(panel.findTextNodeContaining("开篇第一段锚点文本")).boundsInRoot
+        val cardBounds = panel.cardBounds()
         assertTrue(
-            "流式结束后不应再大幅向上弹起或向下回落：before=$topBeforeComplete min=$minTopAfterComplete max=$maxTopAfterComplete",
-            maxTopAfterComplete <= topBeforeComplete + 1f,
+            "开篇首段应在卡片顶部可见区域内：anchor=$anchorBeforeMore card=$cardBounds",
+            anchorBeforeMore.top >= cardBounds.top && anchorBeforeMore.top < cardBounds.top + panel.dp(120f),
+        )
+
+        // 继续追加大量新段落：不应自动把开篇首段滚出视口。
+        panel.state.value = EtaVoiceUiState(
+            messages = listOf(
+                UserMessageUi(id = "u1", content = "写一篇长文"),
+                AgentMessageUi(
+                    id = "reply-fixed-scroll",
+                    content = (1..55).joinToString("\n\n") { index ->
+                        if (index == 1) openingLine else "第 $index 段正文内容，持续撑超卡片最大高度以验证不自动向下抢滚。"
+                    },
+                    isStreaming = true,
+                    renderMarkdown = false,
+                ),
+            ),
+            phase = EtaVoicePhase.PROCESSING,
+        )
+        panel.advance(60)
+        val anchorAfterMore = requireNotNull(panel.findTextNodeContaining("开篇第一段锚点文本")).boundsInRoot
+        assertEquals(
+            "继续输出超长内容时开篇首段位置应固定不动，交由用户自行滚动",
+            anchorBeforeMore.top,
+            anchorAfterMore.top,
+            panel.dp(2f),
         )
     }
 
@@ -188,13 +492,12 @@ class EtaVoicePanelTouchTest {
             panel.gainWindowFocus()
             panel.advanceUntil { panel.entrances == 1 }
             panel.advance(1)
+            assertEquals(0, panel.contentReveals)
             panel.focusTextInput()
-            panel.advance(3)
+            panel.advanceUntil { panel.contentReveals == 1 }
+            panel.advance(8)
             assertTrue(panel.textInputFocused())
-            val shows = panel.keyboardShows
-            panel.advance()
-            assertEquals(1, panel.contentReveals)
-            assertEquals(shows, panel.keyboardShows)
+            assertEquals(0, panel.keyboardShows)
         }
 
     @Test
@@ -211,14 +514,14 @@ class EtaVoicePanelTouchTest {
         }
 
     @Test
-    fun replyBackgroundCoversNavigationAreaWhileInputAvoidsIt() {
+    fun floatingCardAndComposerKeepMarginsGapAndAvoidNavigationBar() {
         for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
             withPanel(appearance = AppearanceSettings(themeMode = theme)) { panel ->
                 panel.showReply()
                 for (navigationBottom in listOf(48, 144)) {
                     panel.setBottomInsets(navigationBottom = navigationBottom)
                     panel.advance(3)
-                    panel.assertNavigationBackgroundCovered(navigationBottom)
+                    panel.assertFloatingLayoutGeometry(navigationBottom)
                 }
             }
         }
@@ -248,7 +551,8 @@ class EtaVoicePanelTouchTest {
     @Test
     fun dismissingDuringEntranceDoesNotRequestKeyboardLater() =
         withPanel(recognitionEnabled = false, initialFrames = 1) { panel ->
-            panel.advance(20)
+            panel.advance(10)
+            assertEquals(0, panel.entrances)
             panel.close()
             panel.advance()
             assertEquals(0, panel.entrances)
@@ -273,15 +577,16 @@ class EtaVoicePanelTouchTest {
     }
 
     @Test
-    fun sheetTopEdgeCoversLeftAndRightHorizontalSpanWithoutDiagonalClip() = withPanel { panel ->
-        panel.showReply()
-        panel.assertSheetTopSpanUnclipped()
-    }
+    fun floatingCardTopSpanUnclippedAndNoHardOuterShadowCut() =
+        withPanel(appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)) { panel ->
+            panel.showReply()
+            panel.assertCardTopSpanUnclipped()
+            panel.assertTopCornerShadowNoRectangularCut()
+        }
 
     @Test
-    fun handleDragTracksPointerWithoutJitterAcrossFrames() = withPanel { panel ->
+    fun handleDragTracksPointerDownwardWithoutJitterAcrossFrames() = withPanel { panel ->
         panel.showReply()
-        panel.dragBy(240f)
         val startBounds = panel.handleBounds()
         val startX = startBounds.center.x
         val startY = startBounds.center.y
@@ -296,13 +601,13 @@ class EtaVoicePanelTouchTest {
             send(MotionEvent.ACTION_DOWN, startY)
             advanceOneFrame()
             var currentY = startY
-            repeat(12) {
-                currentY -= panel.dp(12f)
+            repeat(6) {
+                currentY += panel.dp(10f)
                 send(MotionEvent.ACTION_MOVE, currentY)
                 advanceOneFrame()
                 topsDuringMove += panel.handleBounds().top
             }
-            repeat(5) {
+            repeat(4) {
                 send(MotionEvent.ACTION_MOVE, currentY)
                 advanceOneFrame()
                 topsDuringHold += panel.handleBounds().top
@@ -313,11 +618,11 @@ class EtaVoicePanelTouchTest {
             topRightAfterRelease = panel.handleBounds().top
         }
 
-        assertTrue("上拉过程顶部把手应显著上移", topsDuringMove.last() < startBounds.top - panel.dp(80f))
+        assertTrue("下拉过程顶部把手应平滑下移", topsDuringMove.last() > startBounds.top + panel.dp(30f))
         for (i in 1 until topsDuringMove.size) {
             assertTrue(
-                "上拉逐帧不应反向回跳：frame=${i - 1}->${i} prev=${topsDuringMove[i - 1]} cur=${topsDuringMove[i]}",
-                topsDuringMove[i] <= topsDuringMove[i - 1] + 0.5f,
+                "下拉逐帧不应反向回跳：frame=${i - 1}->$i prev=${topsDuringMove[i - 1]} cur=${topsDuringMove[i]}",
+                topsDuringMove[i] >= topsDuringMove[i - 1] - 0.5f,
             )
         }
         val holdBaseline = topsDuringHold.first()
@@ -325,56 +630,10 @@ class EtaVoicePanelTouchTest {
             assertEquals("手指停驻期间顶部把手应保持静止不振荡", holdBaseline, holdTop, 0.5f)
         }
         assertTrue(
-            "松手第一帧不应闪回拖动前高度：before=$topBeforeRelease after=$topRightAfterRelease",
+            "松手第一帧不应闪回拖动前位置：before=$topBeforeRelease after=$topRightAfterRelease",
             kotlin.math.abs(topRightAfterRelease - topBeforeRelease) <= panel.dp(14f),
         )
     }
-
-    @Test
-    fun listDragExpandsSheetSmoothlyWithoutJitter() = withPanel { panel ->
-        panel.showReply()
-        panel.dragBy(240f)
-        val startBounds = panel.handleBounds()
-        val listCenterX = startBounds.center.x
-        val listStartY = startBounds.bottom + panel.dp(80f)
-        val tops = mutableListOf<Float>()
-
-        panel.runFrameSteppedTouch(
-            startX = listCenterX,
-        ) { send, advanceOneFrame ->
-            send(MotionEvent.ACTION_DOWN, listStartY)
-            advanceOneFrame()
-            var currentY = listStartY
-            repeat(10) {
-                currentY -= panel.dp(12f)
-                send(MotionEvent.ACTION_MOVE, currentY)
-                advanceOneFrame()
-                tops += panel.handleBounds().top
-            }
-            repeat(4) {
-                send(MotionEvent.ACTION_MOVE, currentY)
-                advanceOneFrame()
-                tops += panel.handleBounds().top
-            }
-            send(MotionEvent.ACTION_UP, currentY)
-            advanceOneFrame()
-        }
-
-        assertTrue("从列表区上拉应平滑展开面板", tops.last() < startBounds.top - panel.dp(60f))
-        for (i in 1 until tops.size) {
-            assertTrue(
-                "列表区上拉过程面板顶部不应抖动回跳：prev=${tops[i - 1]} cur=${tops[i]}",
-                tops[i] <= tops[i - 1] + 0.5f,
-            )
-        }
-    }
-
-    @Test
-    fun sheetTopShadowDoesNotLeakOutsideRoundedCorners() =
-        withPanel(appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)) { panel ->
-            panel.showReply()
-            panel.assertTopCornerShadowNoRectangularCut()
-        }
 
     private fun withPanel(
         recognitionEnabled: Boolean = true,
@@ -390,11 +649,12 @@ class EtaVoicePanelTouchTest {
         } finally {
             panel.close()
             controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
         }
     }
 
     private class Panel(
-        val activity: ComponentActivity,
+        private val activity: ComponentActivity,
         recognitionEnabled: Boolean,
         appearance: AppearanceSettings,
         private val onGainWindowFocus: () -> Unit,
@@ -457,7 +717,7 @@ class EtaVoicePanelTouchTest {
                             onKeyboard = { keyboardSwitches++ },
                             inputFocusRequestKey = inputFocusRequestKey.value,
                             canOpenConversation = state.value.phase == EtaVoicePhase.READY &&
-                                state.value.messages.isNotEmpty(),
+                                state.value.messages.any { it is AgentMessageUi && it.content.isNotBlank() },
                             handoffRunning = false,
                             exitRequested = false,
                             onInputEdited = {},
@@ -482,10 +742,12 @@ class EtaVoicePanelTouchTest {
         fun showReply(processing: Boolean = false) {
             state.value = EtaVoiceUiState(
                 messages = listOf(
+                    UserMessageUi(id = "u1", content = "测试问题"),
                     AgentMessageUi(
                         id = "reply",
                         content = (1..70).joinToString("\n") { "Eta 测试回复 $it" },
                         renderMarkdown = false,
+                        isStreaming = processing,
                     ),
                 ),
                 phase = if (processing) EtaVoicePhase.PROCESSING else EtaVoicePhase.READY,
@@ -494,7 +756,6 @@ class EtaVoicePanelTouchTest {
         }
 
         fun advance(frames: Int = 180) {
-            // 手动驱动重组帧和布局，使无真实显示器的触摸测试不依赖后台线程时序。
             repeat(frames) {
                 Snapshot.sendApplyNotifications()
                 shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -513,6 +774,12 @@ class EtaVoicePanelTouchTest {
 
         fun dp(value: Float): Float = value * root().density.density
 
+        fun string(resId: Int): String = activity.getString(resId)
+
+        fun viewWidth(): Int = root().view.width
+
+        fun viewHeight(): Int = root().view.height
+
         fun gainWindowFocus() = onGainWindowFocus()
 
         fun hasTextInput(): Boolean = findTextInput(root().semanticsOwner.unmergedRootSemanticsNode) != null
@@ -525,46 +792,85 @@ class EtaVoicePanelTouchTest {
             assertTrue(node.config[SemanticsActions.RequestFocus].action?.invoke() == true)
         }
 
-        fun textInputBottom(): Float = requireNotNull(findTextInput(root().semanticsOwner.unmergedRootSemanticsNode))
-            .boundsInRoot.bottom
+        fun textInputBounds(): Rect = requireNotNull(findTextInput(root().semanticsOwner.unmergedRootSemanticsNode))
+            .boundsInRoot
 
-        fun setImeBottom(bottom: Int) {
-            root().view.dispatchApplyWindowInsets(WindowInsets.Builder()
-                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, bottom))
-                .setVisible(WindowInsets.Type.ime(), bottom > 0)
-                .build())
+        fun textInputBottom(): Float = textInputBounds().bottom
+
+        fun cardBounds(): Rect = requireNotNull(findByTag("eta_assistant_reply_card")) { "未找到回复卡片" }
+            .boundsInRoot
+
+        fun composerBounds(): Rect = requireNotNull(findByTag("eta_assistant_composer")) { "未找到底部输入胶囊" }
+            .boundsInRoot
+
+        fun collectAllVisibleTexts(): List<String> {
+            val out = mutableListOf<String>()
+            fun walk(node: SemanticsNode) {
+                node.config.getOrNull(SemanticsProperties.Text)?.forEach { out += it.text }
+                node.children.forEach(::walk)
+            }
+            walk(root().semanticsOwner.unmergedRootSemanticsNode)
+            return out
         }
 
-        fun setBottomInsets(navigationBottom: Int, imeBottom: Int = 0, navigationRight: Int = 0, cutoutLeft: Int = 0) {
-            root().view.dispatchApplyWindowInsets(WindowInsets.Builder()
-                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, navigationRight, navigationBottom))
-                .setVisible(WindowInsets.Type.navigationBars(), true)
-                .setInsets(WindowInsets.Type.displayCutout(), Insets.of(cutoutLeft, 0, 0, 0))
-                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, imeBottom))
-                .setVisible(WindowInsets.Type.ime(), imeBottom > 0)
-                .build())
+        fun findTextNodeContaining(snippet: String): SemanticsNode? {
+            fun find(node: SemanticsNode): SemanticsNode? {
+                if (node.config.getOrNull(SemanticsProperties.Text)?.any { snippet in it.text } == true) {
+                    return node
+                }
+                return node.children.firstNotNullOfOrNull(::find)
+            }
+            return find(root().semanticsOwner.unmergedRootSemanticsNode)
         }
 
-        fun assertHorizontalInsetsRespected(left: Int, right: Int) {
-            val bounds = requireNotNull(findTextInput(root().semanticsOwner.unmergedRootSemanticsNode)).boundsInRoot
-            assertTrue("输入框必须避开左侧挖孔", bounds.left >= left)
-            assertTrue("输入框必须避开侧边导航栏", bounds.right <= root().view.width - right)
-        }
-
-        fun assertNavigationBackgroundCovered(navigationBottom: Int) {
+        fun assertFloatingLayoutGeometry(navigationBottom: Int) {
             val view = root().view
-            assertTrue("输入框必须避开导航区域", textInputBottom() < view.height - navigationBottom)
+            val card = cardBounds()
+            val composer = composerBounds()
+            assertTrue("悬浮卡片左侧应保留呼吸边距：left=${card.left}", card.left >= dp(14f))
+            assertTrue("悬浮卡片右侧应保留呼吸边距：right=${card.right} width=${view.width}", card.right <= view.width - dp(14f))
+            assertEquals("悬浮卡片与底部输入胶囊左右边缘应对齐", card.left, composer.left, dp(2f))
+            assertEquals("悬浮卡片与底部输入胶囊左右边缘应对齐", card.right, composer.right, dp(2f))
+            assertTrue(
+                "悬浮卡片与底部输入胶囊之间应保持独立呼吸间距：cardBottom=${card.bottom} composerTop=${composer.top}",
+                composer.top - card.bottom >= dp(8f),
+            )
+            assertTrue("底部输入胶囊必须避开导航区域", composer.bottom < view.height - navigationBottom)
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             try {
                 view.draw(Canvas(bitmap))
-                val inset = dp(4f).toInt()
-                val contentColor = bitmap.getPixel(view.width / 2, view.height - navigationBottom - inset)
-                val navigationColor = bitmap.getPixel(view.width / 2, view.height - inset)
-                assertEquals("回复面板底色必须实际绘制为不透明", 255, contentColor ushr 24)
-                assertEquals("浮窗底色应连续覆盖导航区域，不能露出下层窗口", contentColor, navigationColor)
+                val cardInteriorColor = bitmap.getPixel(card.center.x.toInt(), card.center.y.toInt())
+                assertEquals("悬浮卡片内部必须绘制为不透明表面", 255, cardInteriorColor ushr 24)
             } finally {
                 bitmap.recycle()
             }
+        }
+
+        fun setImeBottom(bottom: Int) {
+            root().view.dispatchApplyWindowInsets(
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, bottom))
+                    .setVisible(WindowInsets.Type.ime(), bottom > 0)
+                    .build(),
+            )
+        }
+
+        fun setBottomInsets(navigationBottom: Int, imeBottom: Int = 0, navigationRight: Int = 0, cutoutLeft: Int = 0) {
+            root().view.dispatchApplyWindowInsets(
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, navigationRight, navigationBottom))
+                    .setVisible(WindowInsets.Type.navigationBars(), true)
+                    .setInsets(WindowInsets.Type.displayCutout(), Insets.of(cutoutLeft, 0, 0, 0))
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, imeBottom))
+                    .setVisible(WindowInsets.Type.ime(), imeBottom > 0)
+                    .build(),
+            )
+        }
+
+        fun assertHorizontalInsetsRespected(left: Int, right: Int) {
+            val bounds = textInputBounds()
+            assertTrue("输入框必须避开左侧挖孔", bounds.left >= left)
+            assertTrue("输入框必须避开侧边导航栏", bounds.right <= root().view.width - right)
         }
 
         fun assertSuggestionCapsulesTopUnclipped() {
@@ -597,17 +903,17 @@ class EtaVoicePanelTouchTest {
             }
         }
 
-        fun assertSheetTopSpanUnclipped() {
+        fun assertCardTopSpanUnclipped() {
             val view = root().view
-            val handle = handleBounds()
+            val card = cardBounds()
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             try {
                 view.draw(Canvas(bitmap))
-                val sampleY = (handle.top + dp(6f)).toInt()
-                val leftPixel = bitmap.getPixel(dp(44f).toInt(), sampleY)
-                val rightPixel = bitmap.getPixel((view.width - dp(44f)).toInt(), sampleY)
-                assertEquals("回复面板左上圆角内侧应完全覆盖底色", 255, leftPixel ushr 24)
-                assertEquals("回复面板右上圆角内侧应完全覆盖底色", 255, rightPixel ushr 24)
+                val sampleY = (card.top + dp(6f)).toInt()
+                val leftPixel = bitmap.getPixel((card.left + dp(34f)).toInt(), sampleY)
+                val rightPixel = bitmap.getPixel((card.right - dp(34f)).toInt(), sampleY)
+                assertTrue("回复卡片左上圆角内侧应饱满绘制：alpha=${leftPixel ushr 24}", (leftPixel ushr 24) >= 245)
+                assertTrue("回复卡片右上圆角内侧应饱满绘制：alpha=${rightPixel ushr 24}", (rightPixel ushr 24) >= 245)
             } finally {
                 bitmap.recycle()
             }
@@ -615,14 +921,14 @@ class EtaVoicePanelTouchTest {
 
         fun assertTopCornerShadowNoRectangularCut() {
             val view = root().view
-            val handle = handleBounds()
+            val card = cardBounds()
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             try {
                 view.draw(Canvas(bitmap))
-                val yAbove = (handle.top + dp(6f)).toInt()
-                val yBelow = (handle.top + dp(10f)).toInt()
-                val leftX = dp(2f).toInt()
-                val rightX = (view.width - dp(2f)).toInt()
+                val yAbove = (card.top + dp(4f)).toInt()
+                val yBelow = (card.top + dp(8f)).toInt()
+                val leftX = (card.left + dp(2f)).toInt()
+                val rightX = (card.right - dp(2f)).toInt()
                 val leftAboveAlpha = bitmap.getPixel(leftX, yAbove) ushr 24
                 val leftBelowAlpha = bitmap.getPixel(leftX, yBelow) ushr 24
                 val rightAboveAlpha = bitmap.getPixel(rightX, yAbove) ushr 24
@@ -638,6 +944,20 @@ class EtaVoicePanelTouchTest {
             } finally {
                 bitmap.recycle()
             }
+        }
+
+        fun findByTag(tag: String): SemanticsNode? {
+            fun find(node: SemanticsNode): SemanticsNode? {
+                if (node.config.getOrNull(SemanticsProperties.TestTag) == tag) return node
+                for (child in node.children) find(child)?.let { return it }
+                return null
+            }
+            return find(root().semanticsOwner.unmergedRootSemanticsNode)
+        }
+
+        fun clickByTag(tag: String) {
+            val node = requireNotNull(findByTag(tag)) { "未找到节点：$tag" }
+            assertTrue(node.config[SemanticsActions.OnClick].action?.invoke() == true)
         }
 
         private fun findByText(text: String): SemanticsNode? {
@@ -690,13 +1010,13 @@ class EtaVoicePanelTouchTest {
             return node.children.firstNotNullOfOrNull(::findTextInput)
         }
 
-        fun handleBounds(): Rect = findHandle(root().semanticsOwner.unmergedRootSemanticsNode)?.boundsInRoot
-            ?: error("未找到顶部把手")
+        fun handleBounds(): Rect = requireNotNull(findByTag("eta_assistant_drag_handle")) { "未找到顶部把手" }
+            .boundsInRoot
 
         fun dragBy(distanceDp: Float, cancel: Boolean = false) {
             val view = root().view
             val bounds = handleBounds()
-            val node = findHandle(root().semanticsOwner.unmergedRootSemanticsNode)!!
+            val node = findByTag("eta_assistant_drag_handle")!!
             assertTrue(
                 "把手应已完成布局：bounds=$bounds size=${node.size} " +
                     "position=${node.positionInRoot} view=${view.width}x${view.height}",
@@ -746,12 +1066,6 @@ class EtaVoicePanelTouchTest {
             if (view is ViewGroup) for (index in 0 until view.childCount) {
                 findRoot(view.getChildAt(index))?.let { return it }
             }
-            return null
-        }
-
-        private fun findHandle(node: SemanticsNode): SemanticsNode? {
-            if (node.config.getOrNull(SemanticsProperties.TestTag) == "eta_assistant_drag_handle") return node
-            for (child in node.children) findHandle(child)?.let { return it }
             return null
         }
     }

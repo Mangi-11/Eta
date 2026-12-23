@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.voice.ui
 
-import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -21,22 +20,22 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawOutline
@@ -54,21 +53,17 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
-import kotlin.math.ceil
-import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.layout.BottomSheetDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.runtime.getValue
 
 @Immutable
 internal data class EtaVoicePanelColors(
@@ -77,6 +72,8 @@ internal data class EtaVoicePanelColors(
     val onAccent: Color,
     val error: Color,
     val content: Color,
+    val cardBorder: Color,
+    val userBubble: Color,
     val input: Color,
     val focusedInput: Color,
     val chipBackground: Color,
@@ -85,66 +82,69 @@ internal data class EtaVoicePanelColors(
     val inputSecondary: Color,
     val inputTertiary: Color,
     val tertiary: Color,
-    val panelSpecular: Color,
     val chipStroke: Color,
     val idleScrim: Color,
-    val sheetScrim: Color,
+    val cardScrim: Color,
     val voiceBottomCushion: Color,
     val textBottomCushion: Color,
 )
 
 @Composable
 internal fun rememberEtaVoicePanelColors(): EtaVoicePanelColors {
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val accent = MiuixTheme.colorScheme.primary
-    val destructive = MiuixTheme.colorScheme.error
-    return remember(dark, accent, destructive) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    val dragHandle = BottomSheetDefaults.dragHandleColor()
+    val userBubble = when {
+        dark -> scheme.surfaceContainerHigh
+        scheme.surfaceContainer == scheme.surface -> Color(0xFFF3F4F6)
+        else -> scheme.surfaceContainer
+    }
+    return remember(dark, scheme, dragHandle, userBubble) {
         if (dark) {
             EtaVoicePanelColors(
                 dark = true,
-                accent = accent,
+                accent = scheme.primary,
                 onAccent = Color.White,
-                error = destructive,
-                // 回复面板底色保持完全不透明，确保向下连续覆盖导航栏区域时不透出桌面残影。
-                content = Color(0xFF17191E),
-                input = Color(0xF023262E),
-                focusedInput = Color(0xFA2B2F39),
-                chipBackground = Color(0xEB22252D),
-                controlSurface = Color(0x1CFFFFFF),
-                inputPrimary = Color(0xF2FFFFFF),
-                inputSecondary = Color(0xB8FFFFFF),
-                inputTertiary = Color(0x5CFFFFFF),
-                tertiary = Color(0x36FFFFFF),
-                panelSpecular = Color(0x29FFFFFF),
-                chipStroke = Color(0x1EFFFFFF),
-                idleScrim = Color(0x18000000),
-                sheetScrim = Color(0x59000000),
+                error = scheme.error,
+                content = scheme.surfaceContainer,
+                cardBorder = Color.White.copy(alpha = 0.09f),
+                userBubble = userBubble,
+                input = scheme.surfaceContainer,
+                focusedInput = scheme.surfaceContainerHigh,
+                chipBackground = scheme.surfaceContainer,
+                controlSurface = scheme.surfaceContainerHigh,
+                inputPrimary = scheme.onSurface,
+                inputSecondary = scheme.onSurfaceVariantSummary,
+                inputTertiary = scheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                tertiary = dragHandle,
+                chipStroke = Color.White.copy(alpha = 0.10f),
+                idleScrim = Color(0x16000000),
+                cardScrim = Color(0x38000000),
                 voiceBottomCushion = Color(0xBA060810),
-                textBottomCushion = Color(0x880D1017),
+                textBottomCushion = Color(0x640D1017),
             )
         } else {
             EtaVoicePanelColors(
                 dark = false,
-                accent = accent,
+                accent = scheme.primary,
                 onAccent = Color.White,
-                error = destructive,
-                content = Color(0xFFF7F8FA),
-                // 柔和瓷白略带通透感，配合逆裁剪阴影在深色壁纸上不过曝、浅色背景上层次分明。
-                input = Color(0xF2FAFAFC),
-                focusedInput = Color(0xFCFFFFFF),
-                chipBackground = Color(0xEEFAFAFC),
-                controlSurface = Color(0x0F11141A),
-                inputPrimary = Color(0xEB11141A),
-                inputSecondary = Color(0xA611141A),
-                inputTertiary = Color(0x5411141A),
-                tertiary = Color(0x2411141A),
-                panelSpecular = Color(0xEBFFFFFF),
-                chipStroke = Color(0x12000000),
-                idleScrim = Color(0x0A000000),
-                sheetScrim = Color(0x30000000),
-                // 语音态底部以渐进暗调柔化桌面 Dock 高饱和图标，让底部流光与悬浮胶囊干净浮现。
+                error = scheme.error,
+                content = scheme.surface,
+                cardBorder = Color.Black.copy(alpha = 0.055f),
+                userBubble = userBubble,
+                input = scheme.surface,
+                focusedInput = scheme.surface,
+                chipBackground = scheme.surface,
+                controlSurface = scheme.surfaceContainerHigh,
+                inputPrimary = scheme.onSurface,
+                inputSecondary = scheme.onSurfaceVariantSummary,
+                inputTertiary = scheme.onSurfaceVariantSummary.copy(alpha = 0.68f),
+                tertiary = dragHandle,
+                chipStroke = Color.Black.copy(alpha = 0.06f),
+                idleScrim = Color(0x08000000),
+                cardScrim = Color(0x24000000),
                 voiceBottomCushion = Color(0x98080B14),
-                textBottomCushion = Color(0x7CF3F5F9),
+                textBottomCushion = Color(0x16000000),
             )
         }
     }
@@ -291,127 +291,50 @@ private class AssistantOverlayIndicationNode(
     }
 }
 
-/**
- * 顶部采用连续曲率超椭圆、底部保持直角的半屏面板轮廓，使面板底边能完整贴合屏幕与导航区。
- */
-@Immutable
-internal data class AssistantSheetShape(
-    val topRadius: Dp,
-    val cornerWeight: Float = 2.6f,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        if (size.width <= 0f || size.height <= 0f) {
-            return Outline.Rectangle(Rect.Zero)
-        }
-        val radiusPx = (topRadius.value * density.density)
-            .coerceIn(0f, minOf(size.width * 0.5f, size.height))
-        if (radiusPx <= 0.5f) {
-            return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
-        }
-        return Outline.Generic(buildAssistantSheetPath(size, radiusPx, cornerWeight))
-    }
-}
-
-private data class SheetCornerKey(val radiusPx: Int, val weightBits: Int)
-
-private val topSheetCornerSamples = LruCache<SheetCornerKey, FloatArray>(8)
-
-internal fun buildAssistantSheetPath(
-    size: Size,
-    radiusPx: Float,
-    cornerWeight: Float = 2.6f,
-): Path {
-    val r = radiusPx.coerceIn(0f, minOf(size.width * 0.5f, size.height))
-    val path = Path()
-    if (r <= 0.5f) {
-        path.addRect(Rect(0f, 0f, size.width, size.height))
-        return path
-    }
-    path.moveTo(0f, size.height)
-    path.lineTo(0f, r)
-    appendTopSheetRim(path, size.width, r, cornerWeight)
-    path.lineTo(size.width, size.height)
-    path.close()
-    return path
-}
-
-internal fun buildAssistantRimPath(
-    size: Size,
-    radiusPx: Float,
-    cornerWeight: Float = 2.6f,
-): Path {
-    val r = radiusPx.coerceIn(0f, minOf(size.width * 0.5f, size.height))
-    val path = Path()
-    if (r <= 0.5f) {
-        path.moveTo(0f, 0f)
-        path.lineTo(size.width, 0f)
-        return path
-    }
-    path.moveTo(0f, r)
-    appendTopSheetRim(path, size.width, r, cornerWeight)
-    return path
-}
-
-private fun appendTopSheetRim(
-    path: Path,
-    width: Float,
-    r: Float,
-    cornerWeight: Float,
-) {
-    val key = SheetCornerKey((r * 10f).toInt(), cornerWeight.toRawBits())
-    val points = topSheetCornerSamples[key] ?: sampleQuarterLpCorner(r, cornerWeight).also {
-        topSheetCornerSamples.put(key, it)
-    }
-    val count = points.size / 2
-    // 左上连续圆角：i 递增时 (r - y, r - x) 从 (0, r) 顺时针过渡到 (r, 0)。
-    for (i in 0 until count) {
-        val x = points[i * 2]
-        val y = points[i * 2 + 1]
-        path.lineTo(r - y, r - x)
-    }
-    path.lineTo(width - r, 0f)
-    // 右上连续圆角：i 递增时 (width - r + x, r - y) 从 (width - r, 0) 顺时针过渡到 (width, r)。
-    for (i in 0 until count) {
-        val x = points[i * 2]
-        val y = points[i * 2 + 1]
-        path.lineTo(width - r + x, r - y)
-    }
-}
-
-private fun sampleQuarterLpCorner(radiusPx: Float, cornerWeight: Float): FloatArray {
-    val weight = cornerWeight.coerceAtLeast(2f).toDouble()
-    val diagonal = 0.5.pow(1.0 / weight)
-    val segments = ceil(sqrt(radiusPx * (weight - 1.0) * diagonal / (4.0 * 0.05)))
-        .toInt()
-        .coerceIn(4, 48)
-    val halfCorner = DoubleArray(segments + 1) { index ->
-        (1.0 - (diagonal * index / segments).pow(weight)).pow(1.0 / weight)
-    }
-    val total = segments * 2 + 1
-    val coords = FloatArray(total * 2)
-    for (index in 0..segments * 2) {
-        val firstHalf = index <= segments
-        val halfIndex = if (firstHalf) index else segments * 2 - index
-        val a = diagonal * halfIndex / segments
-        val b = halfCorner[halfIndex]
-        coords[index * 2] = (radiusPx * if (firstHalf) a else b).toFloat()
-        coords[index * 2 + 1] = (radiusPx * if (firstHalf) b else a).toFloat()
-    }
-    return coords
-}
-
 internal enum class AssistantCapsuleElevation {
     Composer,
     Chip,
-    InlineControl,
 }
 
 /**
- * 语音助手悬浮胶囊表面：硬件加速画布上启用投影，软件画布或窗口切换期回退为同轮廓纯色填充与细描边。
+ * 独立悬浮回复卡片表面：四角大圆角、纯色 Miuix 表面、原生硬件 RenderNode 落影与 0.5dp 细描边。
+ *
+ * 采用 `graphicsLayer { shadowElevation }` 而非按尺寸重算离屏模糊的 DropShadowPainter，
+ * 使流式输出期间 120Hz 连续长高零离屏纹理分配与缓存抖动，软件画布回退时由细描边维持清晰边界。
+ */
+@Composable
+internal fun Modifier.assistantFloatingCard(
+    surfaceColor: Color,
+    borderColor: Color,
+    dark: Boolean,
+    cornerRadius: Dp = 28.dp,
+): Modifier {
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val elevation = if (dark) 12.dp else 14.dp
+    val ambientColor = Color.Black.copy(alpha = if (dark) 0.42f else 0.14f)
+    val spotColor = Color.Black.copy(alpha = if (dark) 0.50f else 0.18f)
+    return this
+        .graphicsLayer {
+            shadowElevation = elevation.toPx()
+            this.shape = shape
+            clip = true
+            ambientShadowColor = ambientColor
+            spotShadowColor = spotColor
+        }
+        .drawBehind {
+            drawRect(surfaceColor)
+        }
+        .drawWithContent {
+            drawContent()
+            if (borderColor.alpha > 0f) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline, borderColor, style = Stroke(width = 0.5.dp.toPx()))
+            }
+        }
+}
+
+/**
+ * 语音助手胶囊表面：悬浮态在硬件画布上绘制克制柔和的落影与细描边，保持纯色层级。
  */
 @Composable
 internal fun Modifier.assistantCapsule(
@@ -427,16 +350,17 @@ internal fun Modifier.assistantCapsule(
 ): Modifier {
     val shadow = when (elevation) {
         AssistantCapsuleElevation.Composer -> Shadow(
-            radius = if (dark) 12.dp else 20.dp,
+            radius = if (dark) 14.dp else 20.dp,
             color = Color.Black,
-            alpha = if (dark) 0.36f else 0.13f,
+            offset = DpOffset(0.dp, 4.dp),
+            alpha = if (dark) 0.34f else 0.11f,
         )
         AssistantCapsuleElevation.Chip -> Shadow(
-            radius = if (dark) 8.dp else 14.dp,
+            radius = if (dark) 8.dp else 12.dp,
             color = Color.Black,
-            alpha = if (dark) 0.28f else 0.10f,
+            offset = DpOffset(0.dp, 2.dp),
+            alpha = if (dark) 0.24f else 0.08f,
         )
-        AssistantCapsuleElevation.InlineControl -> null
     }
     val feedback = if (interactive && interactionSource != null) {
         Modifier.assistantButtonFeedback(dark, interactionSource, enabled = true)
@@ -445,7 +369,7 @@ internal fun Modifier.assistantCapsule(
     }
     val shadowContext = LocalGraphicsContext.current.shadowContext
     val shadowPainter = remember(shadowContext, shadow) {
-        shadow?.let { shadowContext.createDropShadowPainter(CircleShape, it) }
+        shadowContext.createDropShadowPainter(CircleShape, shadow)
     }
     return this
         .then(if (pressMotion == null) Modifier else Modifier.graphicsLayer {
@@ -453,24 +377,71 @@ internal fun Modifier.assistantCapsule(
             scaleY = pressMotion.scale.value
         })
         .drawBehind {
-            if (shadowPainter != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+            if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
                 with(shadowPainter) { draw(size) }
             }
             val outline = CircleShape.createOutline(size, layoutDirection, this)
             drawOutline(outline, surfaceColor)
             if (strokeColor.alpha > 0f) {
-                drawOutline(outline, strokeColor, style = Stroke(width = 0.75.dp.toPx()))
+                drawOutline(outline, strokeColor, style = Stroke(width = 0.5.dp.toPx()))
             }
             if (highlightProgress > 0.01f && highlightColor != Color.Unspecified) {
                 drawOutline(
                     outline = outline,
                     color = highlightColor.copy(alpha = highlightColor.alpha * highlightProgress),
-                    style = Stroke(width = 1.15.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx()),
                 )
             }
         }
         .clip(CircleShape)
         .then(feedback)
+}
+
+/**
+ * 克制的单色循环进度环，供底栏处理态使用，避免多余炫彩渐变。
+ *
+ * 静态圆环与弧线只在独立 RenderNode 绘制一次，帧间仅在 `graphicsLayer` 上旋转 `rotationZ`，
+ * 避免长思考等待期间每帧牵连重绘父级底栏胶囊与输入框。
+ */
+@Composable
+internal fun AssistantBusySpinner(
+    color: Color,
+    modifier: Modifier = Modifier.size(15.dp),
+) {
+    val transition = rememberInfiniteTransition(label = "assistant_busy_spinner")
+    val angle = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 920, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "assistant_busy_spinner_angle",
+    )
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            rotationZ = angle.value
+        },
+    ) {
+        val strokePx = 1.8.dp.toPx()
+        val inset = strokePx * 0.5f
+        val diameter = size.minDimension - strokePx
+        drawCircle(
+            color = color.copy(alpha = 0.16f),
+            radius = diameter * 0.5f,
+            center = Offset(size.width * 0.5f, size.height * 0.5f),
+            style = Stroke(width = strokePx),
+        )
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 220f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(diameter, diameter),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+        )
+    }
 }
 
 internal enum class AssistantGlyphKind {
