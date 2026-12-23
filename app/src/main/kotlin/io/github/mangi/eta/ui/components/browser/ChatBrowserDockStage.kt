@@ -1,16 +1,13 @@
 package io.github.mangi.eta.ui.components.browser
 
+import io.github.mangi.eta.ui.components.rememberSteppedPhase
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -624,25 +621,12 @@ private fun BrowserStatusDot(
     modifier: Modifier = Modifier,
 ) {
     val color = if (active) StatusRunning else StatusSuccess
-    val haloProgress = if (active) {
-        val infinite = rememberInfiniteTransition(label = "browser_status_dot")
-        val progress by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1_350, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "browser_status_halo",
-        )
-        progress
-    } else {
-        0f
-    }
+    val halo = if (active) rememberSteppedPhase(1_350) else null
 
     Canvas(modifier = modifier.size(12.dp)) {
         val coreR = 3.dp.toPx()
-        if (active) {
+        val haloProgress = halo?.value?.let(FastOutSlowInEasing::transform)
+        if (haloProgress != null) {
             val ringR = coreR + haloProgress * 3.dp.toPx()
             drawCircle(
                 color = color.copy(alpha = (1f - haloProgress) * 0.42f),

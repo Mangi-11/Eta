@@ -26,10 +26,12 @@ import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.data.model.DEFAULT_APPEARANCE_DENSITY_SCALE
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.ui.components.DemandSceneBackdrop
+import io.github.mangi.eta.ui.components.LocalSteppedAnimationClock
 import io.github.mangi.eta.ui.components.TopLayerHost
 import io.github.mangi.eta.ui.components.TopLayerState
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
+import io.github.mangi.eta.ui.components.rememberSteppedAnimationClock
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -100,6 +102,7 @@ fun AgentAppTheme(
                 LocalResolvedDarkMode provides isDark,
                 LocalPlatformDensity provides baseDensity,
                 LocalDensity provides appDensity,
+                LocalSteppedAnimationClock provides rememberSteppedAnimationClock(),
             ) {
                 if (provideGlassHost) {
                     val surfaceColor = themedColors.surface
