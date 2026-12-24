@@ -95,7 +95,7 @@ class AgentPersonalResultFormatterTest {
     @Test
     fun personalSearchWithPaginationAndPartialScopePreservesIndicators() {
         val result = summarize("search_messages", """{"items":[{},{}],"has_more":true,"partial":true}""")
-        assertEquals("找到 2 条短信 · 还有更多 · 采集范围有限", result)
+        assertEquals("找到 2 条短信 · 采集范围有限", result)
     }
 
     @Test

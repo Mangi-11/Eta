@@ -219,12 +219,12 @@ class AgentTraceFormatterTest {
         val result = AgentModelClient.ToolResult(
             """{"ok":true,"count":99,"items":[{"content":"private-record"},{"value":"private-value"}],"has_more":true,"partial":true}""",
         )
-        assertEquals("找到 2 条短信 · 还有更多 · 采集范围有限", formatter.summarizeResult("search_messages", result))
+        assertEquals("找到 2 条短信 · 采集范围有限", formatter.summarizeResult("search_messages", result))
 
         val generic = AgentModelClient.ToolResult(
             """{"ok":true,"items":[{"content":"one"},{"content":"two"}],"has_more":true,"partial":true}""",
         )
-        assertEquals("找到 2 条结果 · 还有更多 · 采集范围有限", formatter.summarizeResult("custom_search", generic))
+        assertEquals("找到 2 条结果 · 采集范围有限", formatter.summarizeResult("custom_search", generic))
     }
 
     @Test

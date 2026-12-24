@@ -321,7 +321,6 @@
         <item quantity="one">%1$d image</item>
         <item quantity="other">%1$d images</item>
     </plurals>
-    <string name="trace_res_has_more">More available</string>
     <string name="trace_res_partial_scope">Limited scope</string>
     <string name="trace_res_truncated">Truncated</string>
     <string name="trace_res_launch_unconfirmed">Launch requested; unconfirmed</string>

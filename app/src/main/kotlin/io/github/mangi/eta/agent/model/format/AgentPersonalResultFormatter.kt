@@ -82,9 +82,6 @@ internal object AgentPersonalResultFormatter {
                 count,
             )
             val suffix = buildList {
-                if (json.optBoolean("has_more") || json.optBoolean("truncated")) {
-                    add(AppStrings.get(R.string.trace_res_has_more, "还有更多"))
-                }
                 if (json.optBoolean("partial") || json.optBoolean("scan_limited")) {
                     add(AppStrings.get(R.string.trace_res_partial_scope, "采集范围有限"))
                 }

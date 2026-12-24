@@ -78,54 +78,39 @@ internal object AgentPhoneResultFormatter {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return AppStrings.get(R.string.trace_phone_calendars_empty, "未找到可用日历")
-        val base = AppStrings.quantity(
+        return AppStrings.quantity(
             R.plurals.trace_phone_calendars_found,
             count,
             "找到 %1\$d 个可用日历",
             "找到 %1\$d 个可用日历",
             count,
         )
-        return if (json.opt("has_more") == true) {
-            "$base · ${AppStrings.get(R.string.trace_res_has_more, "还有更多")}"
-        } else {
-            base
-        }
     }
 
     private fun alarmCount(json: JSONObject): String? {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return AppStrings.get(R.string.trace_phone_alarms_empty, "暂无闹钟")
-        val base = AppStrings.quantity(
+        return AppStrings.quantity(
             R.plurals.trace_phone_alarms_found,
             count,
             "找到 %1\$d 个闹钟",
             "找到 %1\$d 个闹钟",
             count,
         )
-        return if (json.opt("has_more") == true) {
-            "$base · ${AppStrings.get(R.string.trace_res_has_more, "还有更多")}"
-        } else {
-            base
-        }
     }
 
     private fun timerCount(json: JSONObject): String? {
         val items = json.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return AppStrings.get(R.string.trace_phone_timers_empty, "暂无活跃计时器")
-        val base = AppStrings.quantity(
+        return AppStrings.quantity(
             R.plurals.trace_phone_timers_found,
             count,
             "找到 %1\$d 个计时器",
             "找到 %1\$d 个计时器",
             count,
         )
-        return if (json.opt("has_more") == true) {
-            "$base · ${AppStrings.get(R.string.trace_res_has_more, "还有更多")}"
-        } else {
-            base
-        }
     }
 
     private fun alarmTime(json: JSONObject?): String? {

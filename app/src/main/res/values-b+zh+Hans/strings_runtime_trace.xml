@@ -302,7 +302,6 @@
     <plurals name="trace_res_image_count">
         <item quantity="other">%1$d 张图片</item>
     </plurals>
-    <string name="trace_res_has_more">还有更多</string>
     <string name="trace_res_partial_scope">采集范围有限</string>
     <string name="trace_res_truncated">已截断</string>
     <string name="trace_res_launch_unconfirmed">已请求打开，待确认</string>

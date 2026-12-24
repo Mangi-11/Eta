@@ -32,7 +32,6 @@ internal object AgentFileResultFormatter {
                     count,
                 ),
                 json,
-                AppStrings.get(R.string.trace_res_has_more, "还有更多"),
             )
         }
         "glob_files", "grep_files" -> json.optJSONArray("matches")?.let { matches ->
@@ -63,7 +62,7 @@ internal object AgentFileResultFormatter {
                     label
                 }
             } else {
-                withScope(label, json, AppStrings.get(R.string.trace_res_has_more, "还有更多"))
+                withScope(label, json)
             }
         }
         else -> null
@@ -101,7 +100,7 @@ internal object AgentFileResultFormatter {
         } else {
             AppStrings.get(R.string.trace_file_read, "已读取 %1\$s", formatted)
         }
-        return withScope(label, json, AppStrings.get(R.string.trace_res_has_more, "还有更多"))
+        return withScope(label, json)
     }
 
     private fun summarizeStat(json: JSONObject): String? {
@@ -117,15 +116,12 @@ internal object AgentFileResultFormatter {
         }
     }
 
-    private fun withScope(label: String, json: JSONObject, continuation: String): String =
-        buildList {
-            add(label)
-            val hasMore = json.opt("truncated") == true || json.opt("has_more") == true
-            if (hasMore) add(continuation)
-            if (json.opt("partial") == true) {
-                add(AppStrings.get(R.string.trace_file_scan_limited, "扫描范围有限"))
-            }
-        }.joinToString(" · ")
+    private fun withScope(label: String, json: JSONObject): String =
+        if (json.opt("partial") == true) {
+            "$label · ${AppStrings.get(R.string.trace_file_scan_limited, "扫描范围有限")}"
+        } else {
+            label
+        }
 
     private fun JSONObject.nonNegativeLong(key: String): Long? =
         (opt(key) as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }

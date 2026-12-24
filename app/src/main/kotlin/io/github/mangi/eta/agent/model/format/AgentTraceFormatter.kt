@@ -767,9 +767,6 @@ internal class AgentTraceFormatter {
                 }
                 isEmpty() -> add(AppStrings.get(R.string.trace_res_done, "完成"))
             }
-            if (json.optBoolean("truncated") || json.optBoolean("has_more")) {
-                add(AppStrings.get(R.string.trace_res_has_more, "还有更多"))
-            }
             if (json.optBoolean("partial") || json.optBoolean("scan_limited")) {
                 add(AppStrings.get(R.string.trace_res_partial_scope, "采集范围有限"))
             }
