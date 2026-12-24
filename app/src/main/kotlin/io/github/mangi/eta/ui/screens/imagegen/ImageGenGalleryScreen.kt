@@ -1,13 +1,13 @@
 package io.github.mangi.eta.ui.screens.imagegen
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,31 +21,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
@@ -57,28 +57,29 @@ import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import io.github.mangi.eta.ui.layout.MaxPageContentWidth
 import io.github.mangi.eta.ui.layout.adaptiveGridColumnCount
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Image
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
-private val GalleryGridMinColumnWidth = 180.dp
+private val GalleryGridMinColumnWidth = 172.dp
+private val GalleryTileCornerRadius = 12.dp
+private val GalleryGridSpacing = 6.dp
 
 @Composable
 internal fun ImageGenGalleryScreen(
@@ -87,13 +88,18 @@ internal fun ImageGenGalleryScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val previewer = LocalChatImagePreviewer.current
     var records by remember { mutableStateOf<List<GeneratedImageRecord>>(emptyList()) }
     var totalBytes by remember { mutableStateOf(0L) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<GeneratedImageRecord?>(null) }
     var retainedDelete by remember { mutableStateOf<GeneratedImageRecord?>(null) }
+    var menuRecord by remember { mutableStateOf<GeneratedImageRecord?>(null) }
+    var retainedMenuRecord by remember { mutableStateOf<GeneratedImageRecord?>(null) }
+    var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     if (pendingDelete != null) retainedDelete = pendingDelete
+    if (menuRecord != null) retainedMenuRecord = menuRecord
 
     fun reload() {
         scope.launch {
@@ -108,6 +114,43 @@ internal fun ImageGenGalleryScreen(
     LaunchedEffect(Unit) { reload() }
 
     val imagePaths = remember(records) { records.map { it.filePath } }
+
+    val saveSingle: (GeneratedImageRecord) -> Unit = { rec ->
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                GeneratedImageStore.saveToSystemGallery(context, rec.filePath)
+            }
+            if (result.isSuccess) {
+                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.ui_misc_image_saved_gallery),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.ui_misc_save_failed_retry),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    val shareSingle: (GeneratedImageRecord) -> Unit = { rec ->
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                GeneratedImageStore.shareImage(context, rec.filePath)
+            }
+            if (result.isFailure) {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.ui_misc_share_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     val deleteSingle: (GeneratedImageRecord) -> Unit = { rec ->
         scope.launch {
@@ -152,8 +195,10 @@ internal fun ImageGenGalleryScreen(
         )
         // 列数变化时重建坐标表并在当帧布局期重新采集可见项，删除或清空后剔除越界旧索引。
         val itemBounds = remember(columns) { mutableStateMapOf<Int, Rect>() }
+        val itemBitmaps = remember { HashMap<Int, ImageBitmap>() }
         LaunchedEffect(records.size, itemBounds) {
             itemBounds.keys.removeAll { it >= records.size }
+            itemBitmaps.keys.removeAll { it >= records.size }
         }
         val openAt: (Int) -> Unit = { idx ->
             previewer?.open(
@@ -161,7 +206,8 @@ internal fun ImageGenGalleryScreen(
                 initialIndex = idx,
                 groupKey = "image_gen_gallery",
                 sourceBoundsProvider = { page -> itemBounds[page] },
-                sourceCornerRadius = 14.dp,
+                placeholderBitmapProvider = { page -> itemBitmaps[page] },
+                sourceCornerRadius = GalleryTileCornerRadius,
             )
         }
         val rows = remember(records, columns) { records.chunked(columns) }
@@ -180,6 +226,46 @@ internal fun ImageGenGalleryScreen(
             },
             overlay = {
                 val backdrop = currentGlassOverlayBackdrop()
+                val activeMenu = menuRecord ?: retainedMenuRecord
+                val activeAnchor = menuAnchor
+                if (activeAnchor != null) {
+                    TopLayer {
+                        GlassDropdownPopup(
+                            show = menuRecord != null,
+                            onDismissRequest = { menuRecord = null },
+                            anchorBounds = activeAnchor,
+                            backdrop = backdrop,
+                        ) {
+                            GlassPopupItem(
+                                text = stringResource(R.string.action_save),
+                                icon = rememberSymbolVector(MiuixIcons.Symbol.Download),
+                                onClick = {
+                                    val target = activeMenu
+                                    menuRecord = null
+                                    if (target != null) saveSingle(target)
+                                },
+                            )
+                            GlassPopupItem(
+                                text = stringResource(R.string.ui_misc_share),
+                                icon = rememberSymbolVector(MiuixIcons.Symbol.Share),
+                                onClick = {
+                                    val target = activeMenu
+                                    menuRecord = null
+                                    if (target != null) shareSingle(target)
+                                },
+                            )
+                            GlassPopupItem(
+                                text = stringResource(R.string.action_delete),
+                                icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
+                                onClick = {
+                                    val target = activeMenu
+                                    menuRecord = null
+                                    if (target != null) pendingDelete = target
+                                },
+                            )
+                        }
+                    }
+                }
                 GlassDialog(
                     show = confirmClearAll,
                     title = stringResource(R.string.imagegen_gallery_clear_title),
@@ -239,7 +325,7 @@ internal fun ImageGenGalleryScreen(
                         ),
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
                 items(rows.size, key = { idx -> rows[idx].joinToString("|") { it.id } }) { rowIdx ->
@@ -247,8 +333,8 @@ internal fun ImageGenGalleryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 12.dp, vertical = GalleryGridSpacing / 2),
+                        horizontalArrangement = Arrangement.spacedBy(GalleryGridSpacing),
                     ) {
                         rowItems.forEachIndexed { colIdx, item ->
                             val globalIdx = rowIdx * columns + colIdx
@@ -257,8 +343,13 @@ internal fun ImageGenGalleryScreen(
                                 index = globalIdx,
                                 modifier = Modifier.weight(1f),
                                 onBoundsChanged = { itemBounds[globalIdx] = it },
+                                onBitmapReady = { itemBitmaps[globalIdx] = it },
                                 onClick = { openAt(globalIdx) },
-                                onDelete = { pendingDelete = item },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuAnchor = itemBounds[globalIdx]
+                                    menuRecord = item
+                                },
                             )
                         }
                         repeat(columns - rowItems.size) {
@@ -271,88 +362,43 @@ internal fun ImageGenGalleryScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryImageTile(
     record: GeneratedImageRecord,
     index: Int,
     modifier: Modifier = Modifier,
     onBoundsChanged: (Rect) -> Unit,
+    onBitmapReady: (ImageBitmap) -> Unit,
     onClick: () -> Unit,
-    onDelete: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val previewer = LocalChatImagePreviewer.current
     val bitmap = rememberChatImageBitmap(record.filePath, maxDimensionPx = 560)
-    val dateLabel = remember(record.createdAt) {
-        SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))
-    }
-    val cardBg = MiuixTheme.colorScheme.surfaceContainerHigh
-    val titleColor = MiuixTheme.colorScheme.onSurface
-    val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    if (bitmap != null) onBitmapReady(bitmap)
 
-    Column(
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg),
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(GalleryTileCornerRadius))
+            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) onBoundsChanged(coords.boundsInWindow())
+            }
+            .graphicsLayer {
+                alpha = if (previewer?.isPresenting("image_gen_gallery", index) == true) 0f else 1f
+            }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) onBoundsChanged(coords.boundsInWindow())
-                }
-                .graphicsLayer {
-                    alpha = if (previewer?.isPresenting("image_gen_gallery", index) == true) 0f else 1f
-                }
-                .clickable(onClick = onClick),
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = record.prompt.ifBlank { stringResource(R.string.imagegen_generated_image_desc) },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(onClick = onDelete),
-                contentAlignment = Alignment.Center,
-            ) {
-                val deleteImageDesc = stringResource(R.string.imagegen_gallery_delete_image_desc)
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
-                    contentDescription = deleteImageDesc,
-                    tint = Color.White,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = record.prompt.ifBlank { stringResource(R.string.imagegen_gallery_no_prompt) },
-                fontSize = 12.sp,
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = listOfNotNull(
-                    record.model.takeIf { it.isNotBlank() },
-                    dateLabel,
-                ).joinToString(" · "),
-                fontSize = 10.sp,
-                color = summaryColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = record.prompt.ifBlank { stringResource(R.string.imagegen_generated_image_desc) },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

@@ -144,9 +144,10 @@
     <string name="imagegen_gallery_empty_title">No generated images yet</string>
     <string name="imagegen_gallery_empty_summary">Enable AI image generation and ask Eta to draw in chat to automatically save images here.</string>
     <plurals name="imagegen_gallery_header_summary">
-        <item quantity="one">%1$d image · %2$s used (tap to view, save, or share)</item>
-        <item quantity="other">%1$d images · %2$s used (tap to view, save, or share)</item>
+        <item quantity="one">%1$d image · %2$s</item>
+        <item quantity="other">%1$d images · %2$s</item>
     </plurals>
+    <string name="imagegen_disabled_footer">When enabled, Eta can generate and edit images right in chat.</string>
     <string name="imagegen_generated_image_desc">AI-generated image</string>
     <string name="imagegen_gallery_delete_image_desc">Delete image</string>
     <string name="imagegen_gallery_no_prompt">No prompt recorded</string>

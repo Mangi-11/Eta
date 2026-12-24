@@ -141,8 +141,9 @@
     <string name="imagegen_gallery_empty_title">还没有生成的图片</string>
     <string name="imagegen_gallery_empty_summary">开启 AI 生图后，在聊天里让 Eta 画图即可自动保存到这里</string>
     <plurals name="imagegen_gallery_header_summary">
-        <item quantity="other">共 %1$d 张 · 占用 %2$s（点击大图可保存或分享）</item>
+        <item quantity="other">%1$d 张 · %2$s</item>
     </plurals>
+    <string name="imagegen_disabled_footer">开启后，可在对话中让 Eta 生成和编辑图片。</string>
     <string name="imagegen_generated_image_desc">AI 生成的图片</string>
     <string name="imagegen_gallery_delete_image_desc">删除图片</string>
     <string name="imagegen_gallery_no_prompt">未记录提示词</string>

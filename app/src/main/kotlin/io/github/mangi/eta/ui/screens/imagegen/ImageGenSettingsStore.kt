@@ -28,6 +28,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,6 +62,8 @@ internal class ImageGenSettingsStore(
 
     private var activeTestController: AgentRunController? = null
     private var activeTestJob: Job? = null
+    private var autoSaveJob: Job? = null
+    private var hasPendingAutoSave = false
 
     init {
         reload()
@@ -98,16 +102,61 @@ internal class ImageGenSettingsStore(
         }
     }
 
-    fun edit(next: ImageGenSettings) {
+    fun edit(next: ImageGenSettings, saveImmediately: Boolean = false) {
         settings = next
         statusMessage = null
         errorMessage = null
+        scheduleAutoSave(immediate = saveImmediately)
     }
 
-    fun editCredentials(next: ImageGenCredentials) {
+    fun editCredentials(next: ImageGenCredentials, saveImmediately: Boolean = false) {
         credentials = next
         statusMessage = null
         errorMessage = null
+        scheduleAutoSave(immediate = saveImmediately)
+    }
+
+    private fun scheduleAutoSave(immediate: Boolean) {
+        hasPendingAutoSave = true
+        autoSaveJob?.cancel()
+        if (immediate) {
+            autoSaveJob = scope.launch {
+                persistDraft(silent = true)
+            }
+        } else {
+            autoSaveJob = scope.launch {
+                delay(AUTO_SAVE_DEBOUNCE_MS)
+                persistDraft(silent = true)
+            }
+        }
+    }
+
+    fun flushPendingSave() {
+        if (!hasPendingAutoSave) return
+        autoSaveJob?.cancel()
+        autoSaveJob = null
+        val draftSettings = settings
+        val draftCredentials = credentials
+        hasPendingAutoSave = false
+        // 页面销毁时 composable scope 已取消，使用独立作用域完成最后一次落盘避免丢配置。
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
+                    context = context.applicationContext,
+                    settingsOverride = draftSettings,
+                    credentialsOverride = draftCredentials,
+                )
+                val normalized = draftSettings.copy(defaultResolution = resolved.effectiveDefaultResolution)
+                if (draftSettings.enabled) {
+                    if (resolved.apiKey.isBlank() || resolved.model.isBlank()) return@launch
+                    if (ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl) != null) return@launch
+                }
+                ImageGenSettingsRepository.saveCredentials(context.applicationContext, draftCredentials)
+                ImageGenSettingsRepository.save(normalized)
+            } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+            }
+        }
     }
 
     fun cancelActiveTest() {
@@ -150,38 +199,54 @@ internal class ImageGenSettingsStore(
 
     fun save() {
         if (saving) return
+        autoSaveJob?.cancel()
+        scope.launch {
+            persistDraft(silent = false)
+        }
+    }
+
+    private suspend fun persistDraft(silent: Boolean) {
         val draftSettings = settings
         val draftCredentials = credentials
-        scope.launch {
-            saving = true
+        hasPendingAutoSave = false
+        saving = true
+        if (!silent) {
             statusMessage = null
             errorMessage = null
-            try {
-                val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
-                    context = context,
-                    settingsOverride = draftSettings,
-                    credentialsOverride = draftCredentials,
-                )
-                val normalizedSettings = draftSettings.copy(
-                    defaultResolution = resolved.effectiveDefaultResolution,
-                )
-                if (draftSettings.enabled) {
-                    if (resolved.apiKey.isBlank()) {
+        }
+        try {
+            val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
+                context = context,
+                settingsOverride = draftSettings,
+                credentialsOverride = draftCredentials,
+            )
+            val normalizedSettings = draftSettings.copy(
+                defaultResolution = resolved.effectiveDefaultResolution,
+            )
+            if (draftSettings.enabled) {
+                if (resolved.apiKey.isBlank()) {
+                    if (!silent) {
                         errorMessage = context.getString(R.string.imagegen_error_enable_requires_api_key)
-                        return@launch
                     }
-                    if (resolved.model.isBlank()) {
-                        errorMessage = context.getString(R.string.imagegen_error_model_id_empty)
-                        return@launch
-                    }
-                    ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl)?.let { err ->
-                        errorMessage = err
-                        return@launch
-                    }
+                    return
                 }
-                ImageGenSettingsRepository.saveCredentials(context, draftCredentials)
-                ImageGenSettingsRepository.save(normalizedSettings)
+                if (resolved.model.isBlank()) {
+                    if (!silent) {
+                        errorMessage = context.getString(R.string.imagegen_error_model_id_empty)
+                    }
+                    return
+                }
+                ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl)?.let { err ->
+                    if (!silent) errorMessage = err
+                    return
+                }
+            }
+            ImageGenSettingsRepository.saveCredentials(context, draftCredentials)
+            ImageGenSettingsRepository.save(normalizedSettings)
+            if (settings == draftSettings) {
                 settings = normalizedSettings
+            }
+            if (!silent) {
                 statusMessage = context.getString(
                     if (normalizedSettings.enabled) {
                         R.string.imagegen_status_saved_enabled
@@ -189,11 +254,14 @@ internal class ImageGenSettingsStore(
                         R.string.imagegen_status_saved
                     },
                 )
-            } catch (throwable: Throwable) {
-                errorMessage = throwable.message ?: context.getString(R.string.imagegen_error_save_failed)
-            } finally {
-                saving = false
             }
+        } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
+            if (!silent) {
+                errorMessage = throwable.message ?: context.getString(R.string.imagegen_error_save_failed)
+            }
+        } finally {
+            saving = false
         }
     }
 
@@ -292,6 +360,8 @@ internal fun ImageGenBackend.shortName(): String = stringResource(
         ImageGenBackend.SILICONFLOW -> R.string.imagegen_backend_short_siliconflow
     },
 )
+
+private const val AUTO_SAVE_DEBOUNCE_MS = 450L
 
 internal fun formatImageStorageSize(bytes: Long): String = when {
     bytes <= 0L -> "0 B"

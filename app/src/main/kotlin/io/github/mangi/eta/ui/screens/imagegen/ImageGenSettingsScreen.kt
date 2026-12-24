@@ -17,10 +17,12 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,25 +39,26 @@ import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
 import io.github.mangi.eta.data.model.ImageGenBackend
 import io.github.mangi.eta.data.model.ImageGenModelPresets
+import io.github.mangi.eta.data.model.ImageGenResolution
 import io.github.mangi.eta.data.model.ImageGenSettings
 import io.github.mangi.eta.data.model.SpeechRegion
+import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SecureTextField
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.StatusWarning
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -66,8 +69,6 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 @Composable
 internal fun ImageGenSettingsScreen(
@@ -83,7 +84,10 @@ internal fun ImageGenSettingsScreen(
         store.refreshGalleryStats()
     }
     DisposableEffect(store) {
-        onDispose { store.cancelActiveTest() }
+        onDispose {
+            store.cancelActiveTest()
+            store.flushPendingSave()
+        }
     }
 
     val settings = store.settings
@@ -135,16 +139,18 @@ internal fun ImageGenSettingsScreen(
                     ImageGenBackend.QWEN -> c.copy(qwenApiKey = "")
                     ImageGenBackend.SILICONFLOW -> c.copy(siliconFlowApiKey = "")
                 },
+                saveImmediately = true,
             )
         }
-        when (backend) {
-            ImageGenBackend.GEMINI -> store.edit(settings.copy(gemini = settings.gemini.copy(linkedProviderId = id)))
-            ImageGenBackend.OPENAI_COMPATIBLE -> store.edit(settings.copy(openAi = settings.openAi.copy(linkedProviderId = id)))
-            ImageGenBackend.XAI -> store.edit(settings.copy(xai = settings.xai.copy(linkedProviderId = id)))
-            ImageGenBackend.DOUBAO -> store.edit(settings.copy(doubao = settings.doubao.copy(linkedProviderId = id)))
-            ImageGenBackend.QWEN -> store.edit(settings.copy(qwen = settings.qwen.copy(linkedProviderId = id)))
-            ImageGenBackend.SILICONFLOW -> store.edit(settings.copy(siliconFlow = settings.siliconFlow.copy(linkedProviderId = id)))
+        val nextSettings = when (backend) {
+            ImageGenBackend.GEMINI -> settings.copy(gemini = settings.gemini.copy(linkedProviderId = id))
+            ImageGenBackend.OPENAI_COMPATIBLE -> settings.copy(openAi = settings.openAi.copy(linkedProviderId = id))
+            ImageGenBackend.XAI -> settings.copy(xai = settings.xai.copy(linkedProviderId = id))
+            ImageGenBackend.DOUBAO -> settings.copy(doubao = settings.doubao.copy(linkedProviderId = id))
+            ImageGenBackend.QWEN -> settings.copy(qwen = settings.qwen.copy(linkedProviderId = id))
+            ImageGenBackend.SILICONFLOW -> settings.copy(siliconFlow = settings.siliconFlow.copy(linkedProviderId = id))
         }
+        store.edit(nextSettings, saveImmediately = true)
     }
 
     val currentModel = when (backend) {
@@ -168,17 +174,15 @@ internal fun ImageGenSettingsScreen(
     val resolutionOptionLabels = if (capability.resolutionIsQualityTier) {
         supportedResolutions.map { res ->
             when (res) {
-                io.github.mangi.eta.data.model.ImageGenResolution.R_1K ->
-                    stringResource(R.string.imagegen_quality_standard_auto)
-                else ->
-                    stringResource(R.string.imagegen_quality_high)
+                ImageGenResolution.R_1K -> stringResource(R.string.imagegen_quality_standard_auto)
+                else -> stringResource(R.string.imagegen_quality_high)
             }
         }
     } else {
         supportedResolutions.map { stringResource(it.displayLabelRes) }
     }
 
-    val onModelChange: (String) -> Unit = { value ->
+    val onModelChange: (String, Boolean) -> Unit = { value, immediate ->
         val nextCap = ImageGenModelCapability.resolve(backend, value, effectiveBaseUrlForCapability)
         val clampedRes = nextCap.clampResolution(settings.defaultResolution)
         val updated = when (backend) {
@@ -189,7 +193,7 @@ internal fun ImageGenSettingsScreen(
             ImageGenBackend.QWEN -> settings.copy(qwen = settings.qwen.copy(model = value))
             ImageGenBackend.SILICONFLOW -> settings.copy(siliconFlow = settings.siliconFlow.copy(model = value))
         }.copy(defaultResolution = clampedRes)
-        store.edit(updated)
+        store.edit(updated, saveImmediately = immediate)
     }
 
     val onApiKeyChange: (String) -> Unit = { value ->
@@ -206,19 +210,35 @@ internal fun ImageGenSettingsScreen(
         )
     }
 
-    val modelField = key(backend) { rememberDraftTextFieldState(currentModel, onModelChange) }
+    val modelField = key(backend) { rememberDraftTextFieldState(currentModel) { onModelChange(it, false) } }
     val apiKeyField = key(backend) { rememberDraftTextFieldState(currentApiKey, onApiKeyChange) }
 
     val presetLabels = presets.map { preset ->
-        val label = preset.labelRes?.let { stringResource(it) } ?: preset.rawLabel
-        "$label (${preset.id})"
+        preset.labelRes?.let { stringResource(it) } ?: preset.rawLabel
     } + stringResource(R.string.imagegen_preset_custom_model)
-    val selectedPresetIndex = remember(presets, currentModel) {
+    var customModelSelected by remember(backend) {
+        mutableStateOf(presets.none { it.id == currentModel.trim() })
+    }
+    LaunchedEffect(currentModel, presets) {
+        if (presets.any { it.id == currentModel.trim() }) {
+            customModelSelected = false
+        }
+    }
+    val selectedPresetIndex = if (customModelSelected) {
+        presets.size
+    } else {
         presets.indexOfFirst { it.id == currentModel.trim() }.let { if (it >= 0) it else presets.size }
     }
     val onSelectPreset: (Int) -> Unit = { idx ->
-        presets.getOrNull(idx)?.let { onModelChange(it.id) }
+        val preset = presets.getOrNull(idx)
+        if (preset != null) {
+            customModelSelected = false
+            onModelChange(preset.id, true)
+        } else {
+            customModelSelected = true
+        }
     }
+    val showConnectionCard = !usingLinkedProvider || customModelSelected || selectedPresetIndex == presets.size
 
     val gallerySummary = if (store.galleryCount > 0) {
         pluralStringResource(
@@ -251,336 +271,347 @@ internal fun ImageGenSettingsScreen(
         }
 
         item(key = "enable_card") {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(top = 6.dp, bottom = 12.dp),
-            ) {
-                SwitchPreference(
-                    title = stringResource(R.string.imagegen_enable_title),
-                    checked = settings.enabled,
-                    onCheckedChange = { store.edit(settings.copy(enabled = it)) },
-                )
-            }
-        }
-
-        item(key = "backend_section") {
-            SmallTitle(text = stringResource(R.string.imagegen_section_service))
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_provider_channel),
-                    items = backendList.map { it.displayName() },
-                    selectedIndex = backendList.indexOf(backend).coerceAtLeast(0),
-                    onSelectedIndexChange = { idx ->
-                        val nextBackend = backendList[idx]
-                        val nextModel = when (nextBackend) {
-                            ImageGenBackend.GEMINI -> settings.gemini.model
-                            ImageGenBackend.OPENAI_COMPATIBLE -> settings.openAi.model
-                            ImageGenBackend.XAI -> settings.xai.model
-                            ImageGenBackend.DOUBAO -> settings.doubao.model
-                            ImageGenBackend.QWEN -> settings.qwen.model
-                            ImageGenBackend.SILICONFLOW -> settings.siliconFlow.model
-                        }
-                        val nextCap = ImageGenModelCapability.resolve(nextBackend, nextModel)
-                        store.edit(
-                            settings.copy(
-                                backend = nextBackend,
-                                defaultResolution = nextCap.clampResolution(settings.defaultResolution),
-                            ),
-                        )
-                    },
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_credential_source),
-                    items = linkChoiceLabels,
-                    selectedIndex = selectedLinkIndex,
-                    onSelectedIndexChange = onSelectLink,
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_model_presets),
-                    items = presetLabels,
-                    selectedIndex = selectedPresetIndex,
-                    onSelectedIndexChange = onSelectPreset,
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
-            }
-            if (usingLinkedProvider) {
-                Text(
-                    text = stringResource(R.string.imagegen_linked_provider_footer, resolvedLink.name),
-                    fontSize = 12.sp,
-                    color = StatusSuccess,
-                    modifier = Modifier
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 12.dp),
-                )
-            }
-            capability.deprecationNotice?.let { notice ->
-                Text(
-                    text = notice,
-                    fontSize = 12.sp,
-                    color = StatusWarning,
-                    modifier = Modifier
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 12.dp),
-                )
-            }
-        }
-
-        item(key = "connection_section") {
-            SmallTitle(text = stringResource(R.string.imagegen_section_connection))
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                Column(
+            Column {
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 6.dp, bottom = if (settings.enabled) 12.dp else 8.dp),
                 ) {
-                    TextField(
-                        state = modelField,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        label = stringResource(
-                            if (backend == ImageGenBackend.DOUBAO) {
-                                R.string.imagegen_field_model_or_endpoint_id
-                            } else {
-                                R.string.imagegen_field_model_id
-                            },
-                        ),
+                    SwitchPreference(
+                        title = stringResource(R.string.imagegen_enable_title),
+                        checked = settings.enabled,
+                        onCheckedChange = { enabled ->
+                            store.edit(settings.copy(enabled = enabled), saveImmediately = true)
+                        },
                     )
+                }
+                if (!settings.enabled) {
+                    FooterHint(
+                        text = stringResource(R.string.imagegen_disabled_footer),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
 
-                    if (!usingLinkedProvider) {
-                        when (backend) {
-                            ImageGenBackend.GEMINI -> {
-                                val endpointModes = listOf(GeminiEndpointMode.AI_STUDIO, GeminiEndpointMode.VERTEX_AI)
-                                val endpointLabels = listOf(
-                                    stringResource(R.string.imagegen_gemini_endpoint_ai_studio),
-                                    stringResource(R.string.imagegen_gemini_endpoint_vertex),
-                                )
-                                GlassDropdownPreference(
-                                    title = stringResource(R.string.imagegen_gemini_platform),
-                                    items = endpointLabels,
-                                    selectedIndex = endpointModes.indexOf(
-                                        GeminiEndpointMode.normalize(settings.gemini.endpointMode),
-                                    ).coerceAtLeast(0),
-                                    onSelectedIndexChange = { idx ->
-                                        store.edit(settings.copy(gemini = settings.gemini.copy(endpointMode = endpointModes[idx])))
+        if (settings.enabled) {
+            item(key = "backend_section") {
+                SmallTitle(text = stringResource(R.string.imagegen_section_service))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = if (usingLinkedProvider || capability.deprecationNotice != null) 8.dp else 12.dp),
+                ) {
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_provider_channel),
+                        items = backendList.map { it.shortName() },
+                        selectedIndex = backendList.indexOf(backend).coerceAtLeast(0),
+                        onSelectedIndexChange = { idx ->
+                            val nextBackend = backendList[idx]
+                            val nextModel = when (nextBackend) {
+                                ImageGenBackend.GEMINI -> settings.gemini.model
+                                ImageGenBackend.OPENAI_COMPATIBLE -> settings.openAi.model
+                                ImageGenBackend.XAI -> settings.xai.model
+                                ImageGenBackend.DOUBAO -> settings.doubao.model
+                                ImageGenBackend.QWEN -> settings.qwen.model
+                                ImageGenBackend.SILICONFLOW -> settings.siliconFlow.model
+                            }
+                            val nextCap = ImageGenModelCapability.resolve(nextBackend, nextModel)
+                            store.edit(
+                                settings.copy(
+                                    backend = nextBackend,
+                                    defaultResolution = nextCap.clampResolution(settings.defaultResolution),
+                                ),
+                                saveImmediately = true,
+                            )
+                        },
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_credential_source),
+                        items = linkChoiceLabels,
+                        selectedIndex = selectedLinkIndex,
+                        onSelectedIndexChange = onSelectLink,
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_model_presets),
+                        items = presetLabels,
+                        selectedIndex = selectedPresetIndex,
+                        onSelectedIndexChange = onSelectPreset,
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                }
+                if (usingLinkedProvider) {
+                    FooterHint(
+                        text = stringResource(R.string.imagegen_linked_provider_footer, resolvedLink.name),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                capability.deprecationNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        fontSize = 12.sp,
+                        color = StatusWarning,
+                        modifier = Modifier
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 12.dp),
+                    )
+                }
+            }
+
+            if (showConnectionCard) {
+                item(key = "connection_section") {
+                    SmallTitle(text = stringResource(R.string.imagegen_section_connection))
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            TextField(
+                                state = modelField,
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                label = stringResource(
+                                    if (backend == ImageGenBackend.DOUBAO) {
+                                        R.string.imagegen_field_model_or_endpoint_id
+                                    } else {
+                                        R.string.imagegen_field_model_id
                                     },
-                                    backdrop = currentGlassOverlayBackdrop(),
-                                )
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.gemini.baseUrl) {
-                                        store.edit(settings.copy(gemini = settings.gemini.copy(baseUrl = it)))
-                                    },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_base_url_optional),
-                                )
-                                if (GeminiEndpointMode.normalize(settings.gemini.endpointMode) == GeminiEndpointMode.VERTEX_AI) {
-                                    TextField(
-                                        state = rememberDraftTextFieldState(settings.gemini.vertexProject) {
-                                            store.edit(settings.copy(gemini = settings.gemini.copy(vertexProject = it)))
-                                        },
-                                        lineLimits = TextFieldLineLimits.SingleLine,
-                                        label = stringResource(R.string.imagegen_field_vertex_project),
-                                    )
-                                    TextField(
-                                        state = rememberDraftTextFieldState(settings.gemini.vertexLocation) {
-                                            store.edit(settings.copy(gemini = settings.gemini.copy(vertexLocation = it)))
-                                        },
-                                        lineLimits = TextFieldLineLimits.SingleLine,
-                                        label = stringResource(R.string.imagegen_field_vertex_location_default),
-                                    )
+                                ),
+                            )
+
+                            if (!usingLinkedProvider) {
+                                when (backend) {
+                                    ImageGenBackend.GEMINI -> {
+                                        val endpointModes = listOf(GeminiEndpointMode.AI_STUDIO, GeminiEndpointMode.VERTEX_AI)
+                                        val endpointLabels = listOf(
+                                            stringResource(R.string.imagegen_gemini_endpoint_ai_studio),
+                                            stringResource(R.string.imagegen_gemini_endpoint_vertex),
+                                        )
+                                        GlassDropdownPreference(
+                                            title = stringResource(R.string.imagegen_gemini_platform),
+                                            items = endpointLabels,
+                                            selectedIndex = endpointModes.indexOf(
+                                                GeminiEndpointMode.normalize(settings.gemini.endpointMode),
+                                            ).coerceAtLeast(0),
+                                            onSelectedIndexChange = { idx ->
+                                                store.edit(
+                                                    settings.copy(gemini = settings.gemini.copy(endpointMode = endpointModes[idx])),
+                                                    saveImmediately = true,
+                                                )
+                                            },
+                                            backdrop = currentGlassOverlayBackdrop(),
+                                        )
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.gemini.baseUrl) {
+                                                store.edit(settings.copy(gemini = settings.gemini.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_base_url_optional),
+                                        )
+                                        if (GeminiEndpointMode.normalize(settings.gemini.endpointMode) == GeminiEndpointMode.VERTEX_AI) {
+                                            TextField(
+                                                state = rememberDraftTextFieldState(settings.gemini.vertexProject) {
+                                                    store.edit(settings.copy(gemini = settings.gemini.copy(vertexProject = it)))
+                                                },
+                                                lineLimits = TextFieldLineLimits.SingleLine,
+                                                label = stringResource(R.string.imagegen_field_vertex_project),
+                                            )
+                                            TextField(
+                                                state = rememberDraftTextFieldState(settings.gemini.vertexLocation) {
+                                                    store.edit(settings.copy(gemini = settings.gemini.copy(vertexLocation = it)))
+                                                },
+                                                lineLimits = TextFieldLineLimits.SingleLine,
+                                                label = stringResource(R.string.imagegen_field_vertex_location_default),
+                                            )
+                                        }
+                                    }
+
+                                    ImageGenBackend.OPENAI_COMPATIBLE -> {
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.openAi.baseUrl) {
+                                                store.edit(settings.copy(openAi = settings.openAi.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_openai_base_url),
+                                        )
+                                    }
+
+                                    ImageGenBackend.XAI -> {
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.xai.baseUrl) {
+                                                store.edit(settings.copy(xai = settings.xai.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_xai_base_url),
+                                        )
+                                    }
+
+                                    ImageGenBackend.DOUBAO -> {
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.doubao.baseUrl) {
+                                                store.edit(settings.copy(doubao = settings.doubao.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_doubao_base_url),
+                                        )
+                                    }
+
+                                    ImageGenBackend.QWEN -> {
+                                        val regions = listOf(SpeechRegion.BEIJING, SpeechRegion.SINGAPORE)
+                                        val regionLabels = listOf(
+                                            stringResource(R.string.imagegen_qwen_region_beijing),
+                                            stringResource(R.string.imagegen_qwen_region_singapore),
+                                        )
+                                        GlassDropdownPreference(
+                                            title = stringResource(R.string.imagegen_qwen_region),
+                                            items = regionLabels,
+                                            selectedIndex = regions.indexOf(settings.qwen.region).coerceAtLeast(0),
+                                            onSelectedIndexChange = { idx ->
+                                                store.edit(
+                                                    settings.copy(qwen = settings.qwen.copy(region = regions[idx])),
+                                                    saveImmediately = true,
+                                                )
+                                            },
+                                            backdrop = currentGlassOverlayBackdrop(),
+                                        )
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.qwen.baseUrl) {
+                                                store.edit(settings.copy(qwen = settings.qwen.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_qwen_base_url),
+                                        )
+                                    }
+
+                                    ImageGenBackend.SILICONFLOW -> {
+                                        TextField(
+                                            state = rememberDraftTextFieldState(settings.siliconFlow.baseUrl) {
+                                                store.edit(settings.copy(siliconFlow = settings.siliconFlow.copy(baseUrl = it)))
+                                            },
+                                            lineLimits = TextFieldLineLimits.SingleLine,
+                                            label = stringResource(R.string.imagegen_field_siliconflow_base_url),
+                                        )
+                                    }
                                 }
-                            }
 
-                            ImageGenBackend.OPENAI_COMPATIBLE -> {
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.openAi.baseUrl) {
-                                        store.edit(settings.copy(openAi = settings.openAi.copy(baseUrl = it)))
+                                SecureTextField(
+                                    state = apiKeyField,
+                                    label = stringResource(R.string.imagegen_field_api_key),
+                                    visible = apiKeyVisible,
+                                    trailingIcon = {
+                                        IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                                            Icon(
+                                                painter = rememberSymbolPainter(
+                                                    if (apiKeyVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
+                                                ),
+                                                contentDescription = stringResource(R.string.imagegen_toggle_api_key_visibility),
+                                            )
+                                        }
                                     },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_openai_base_url),
-                                )
-                            }
-
-                            ImageGenBackend.XAI -> {
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.xai.baseUrl) {
-                                        store.edit(settings.copy(xai = settings.xai.copy(baseUrl = it)))
-                                    },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_xai_base_url),
-                                )
-                            }
-
-                            ImageGenBackend.DOUBAO -> {
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.doubao.baseUrl) {
-                                        store.edit(settings.copy(doubao = settings.doubao.copy(baseUrl = it)))
-                                    },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_doubao_base_url),
-                                )
-                            }
-
-                            ImageGenBackend.QWEN -> {
-                                val regions = listOf(SpeechRegion.BEIJING, SpeechRegion.SINGAPORE)
-                                val regionLabels = listOf(
-                                    stringResource(R.string.imagegen_qwen_region_beijing),
-                                    stringResource(R.string.imagegen_qwen_region_singapore),
-                                )
-                                GlassDropdownPreference(
-                                    title = stringResource(R.string.imagegen_qwen_region),
-                                    items = regionLabels,
-                                    selectedIndex = regions.indexOf(settings.qwen.region).coerceAtLeast(0),
-                                    onSelectedIndexChange = { idx ->
-                                        store.edit(settings.copy(qwen = settings.qwen.copy(region = regions[idx])))
-                                    },
-                                    backdrop = currentGlassOverlayBackdrop(),
-                                )
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.qwen.baseUrl) {
-                                        store.edit(settings.copy(qwen = settings.qwen.copy(baseUrl = it)))
-                                    },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_qwen_base_url),
-                                )
-                            }
-
-                            ImageGenBackend.SILICONFLOW -> {
-                                TextField(
-                                    state = rememberDraftTextFieldState(settings.siliconFlow.baseUrl) {
-                                        store.edit(settings.copy(siliconFlow = settings.siliconFlow.copy(baseUrl = it)))
-                                    },
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    label = stringResource(R.string.imagegen_field_siliconflow_base_url),
                                 )
                             }
                         }
+                    }
+                }
+            }
 
-                        SecureTextField(
-                            state = apiKeyField,
-                            label = stringResource(R.string.imagegen_field_api_key),
-                            visible = apiKeyVisible,
-                            trailingIcon = {
-                                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
-                                    Icon(
-                                        painter = rememberSymbolPainter(
-                                            if (apiKeyVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
-                                        ),
-                                        contentDescription = stringResource(R.string.imagegen_toggle_api_key_visibility),
-                                    )
-                                }
+            item(key = "defaults_section") {
+                SmallTitle(text = stringResource(R.string.imagegen_section_defaults))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_default_aspect_ratio),
+                        items = ratioList.map { stringResource(it.displayLabelRes) },
+                        selectedIndex = ratioList.indexOf(settings.defaultAspectRatio).coerceAtLeast(0),
+                        onSelectedIndexChange = { idx ->
+                            store.edit(settings.copy(defaultAspectRatio = ratioList[idx]), saveImmediately = true)
+                        },
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                    if (supportedResolutions.size > 1) {
+                        GlassDropdownPreference(
+                            title = stringResource(
+                                if (capability.resolutionIsQualityTier) {
+                                    R.string.imagegen_default_quality_tier
+                                } else {
+                                    R.string.imagegen_default_resolution
+                                },
+                            ),
+                            items = resolutionOptionLabels,
+                            selectedIndex = supportedResolutions.indexOf(effectiveResolution).coerceAtLeast(0),
+                            onSelectedIndexChange = { idx ->
+                                store.edit(settings.copy(defaultResolution = supportedResolutions[idx]), saveImmediately = true)
+                            },
+                            backdrop = currentGlassOverlayBackdrop(),
+                        )
+                    }
+                    if (backend == ImageGenBackend.DOUBAO) {
+                        SwitchPreference(
+                            title = stringResource(R.string.imagegen_doubao_watermark_title),
+                            summary = stringResource(R.string.imagegen_doubao_watermark_summary),
+                            checked = settings.doubao.watermark,
+                            onCheckedChange = {
+                                store.edit(settings.copy(doubao = settings.doubao.copy(watermark = it)), saveImmediately = true)
+                            },
+                        )
+                    }
+                    if (backend == ImageGenBackend.QWEN) {
+                        SwitchPreference(
+                            title = stringResource(R.string.imagegen_qwen_prompt_extend_title),
+                            summary = stringResource(R.string.imagegen_qwen_prompt_extend_summary),
+                            checked = settings.qwen.promptExtend,
+                            onCheckedChange = {
+                                store.edit(settings.copy(qwen = settings.qwen.copy(promptExtend = it)), saveImmediately = true)
+                            },
+                        )
+                        SwitchPreference(
+                            title = stringResource(R.string.imagegen_qwen_watermark_title),
+                            checked = settings.qwen.watermark,
+                            onCheckedChange = {
+                                store.edit(settings.copy(qwen = settings.qwen.copy(watermark = it)), saveImmediately = true)
                             },
                         )
                     }
                 }
             }
-        }
 
-        item(key = "defaults_section") {
-            SmallTitle(text = stringResource(R.string.imagegen_section_defaults))
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_default_aspect_ratio),
-                    items = ratioList.map { stringResource(it.displayLabelRes) },
-                    selectedIndex = ratioList.indexOf(settings.defaultAspectRatio).coerceAtLeast(0),
-                    onSelectedIndexChange = { idx ->
-                        store.edit(settings.copy(defaultAspectRatio = ratioList[idx]))
-                    },
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
-                if (supportedResolutions.size > 1) {
-                    GlassDropdownPreference(
+            item(key = "test_section") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp),
+                ) {
+                    BasicComponent(
                         title = stringResource(
-                            if (capability.resolutionIsQualityTier) {
-                                R.string.imagegen_default_quality_tier
-                            } else {
-                                R.string.imagegen_default_resolution
-                            },
+                            if (store.testing) R.string.imagegen_action_testing else R.string.imagegen_action_test,
                         ),
-                        items = resolutionOptionLabels,
-                        selectedIndex = supportedResolutions.indexOf(effectiveResolution).coerceAtLeast(0),
-                        onSelectedIndexChange = { idx ->
-                            store.edit(settings.copy(defaultResolution = supportedResolutions[idx]))
-                        },
-                        backdrop = currentGlassOverlayBackdrop(),
-                    )
-                }
-                if (backend == ImageGenBackend.DOUBAO) {
-                    SwitchPreference(
-                        title = stringResource(R.string.imagegen_doubao_watermark_title),
-                        summary = stringResource(R.string.imagegen_doubao_watermark_summary),
-                        checked = settings.doubao.watermark,
-                        onCheckedChange = {
-                            store.edit(settings.copy(doubao = settings.doubao.copy(watermark = it)))
+                        enabled = !store.testing,
+                        onClick = store::testGenerate,
+                        endActions = {
+                            if (store.testing) {
+                                InfiniteProgressIndicator(modifier = Modifier.size(18.dp))
+                            }
                         },
                     )
                 }
-                if (backend == ImageGenBackend.QWEN) {
-                    SwitchPreference(
-                        title = stringResource(R.string.imagegen_qwen_prompt_extend_title),
-                        summary = stringResource(R.string.imagegen_qwen_prompt_extend_summary),
-                        checked = settings.qwen.promptExtend,
-                        onCheckedChange = {
-                            store.edit(settings.copy(qwen = settings.qwen.copy(promptExtend = it)))
-                        },
-                    )
-                    SwitchPreference(
-                        title = stringResource(R.string.imagegen_qwen_watermark_title),
-                        checked = settings.qwen.watermark,
-                        onCheckedChange = {
-                            store.edit(settings.copy(qwen = settings.qwen.copy(watermark = it)))
-                        },
-                    )
-                }
-            }
-        }
-
-        item(key = "feedback_and_actions") {
-            ImageGenFeedbackBlock(
-                store = store,
-                onPreviewTestImage = { path -> previewer?.open(listOf(path)) },
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TextButton(
-                    text = stringResource(
-                        if (store.testing) R.string.imagegen_action_testing else R.string.imagegen_action_test,
-                    ),
-                    onClick = store::testGenerate,
-                    enabled = !store.testing && !store.saving,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    text = stringResource(
-                        if (store.saving) R.string.imagegen_action_saving else R.string.imagegen_action_save_config,
-                    ),
-                    onClick = store::save,
-                    enabled = !store.saving && !store.testing,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    modifier = Modifier.weight(1f),
+                ImageGenFeedbackBlock(
+                    store = store,
+                    onPreviewTestImage = { path -> previewer?.open(listOf(path)) },
                 )
             }
         }
@@ -616,7 +647,8 @@ private fun ImageGenFeedbackBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!error.isNullOrBlank()) {
@@ -624,7 +656,7 @@ private fun ImageGenFeedbackBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(StatusError.copy(alpha = 0.12f))
+                    .background(StatusError.copy(alpha = 0.10f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(text = error, fontSize = 13.sp, color = StatusError)
@@ -635,7 +667,7 @@ private fun ImageGenFeedbackBlock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(StatusSuccess.copy(alpha = 0.12f))
+                    .background(StatusSuccess.copy(alpha = 0.10f))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(text = status, fontSize = 13.sp, color = StatusSuccess)
@@ -643,13 +675,11 @@ private fun ImageGenFeedbackBlock(
         }
         if (previewRecord != null) {
             val bitmap = rememberChatImageBitmap(previewRecord.filePath, maxDimensionPx = 800)
-            val previewCardBg = MiuixTheme.colorScheme.surfaceContainerHigh
-            val previewTitleColor = MiuixTheme.colorScheme.onSurface
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(previewCardBg)
+                    .background(MiuixTheme.colorScheme.surfaceContainerHigh)
                     .clickable { onPreviewTestImage(previewRecord.filePath) }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -657,7 +687,7 @@ private fun ImageGenFeedbackBlock(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MiuixTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center,
@@ -677,12 +707,12 @@ private fun ImageGenFeedbackBlock(
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = stringResource(R.string.imagegen_test_preview_title),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        color = previewTitleColor,
+                        color = MiuixTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = "${previewRecord.model} · ${previewRecord.width}×${previewRecord.height}",
