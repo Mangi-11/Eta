@@ -52,7 +52,8 @@ internal class RootDmpQueryTransport internal constructor(
 
     private fun confirmEmpty(query: DmpQuery): DmpQueryResult {
         if (query.projection.any { COUNT_EXPRESSION.containsMatchIn(SQL_STRING.replace(it.expression, "")) }) {
-            return failure("DMP_OUTPUT_INVALID")
+            // 聚合查询在 SQLite 中总会返回行；No result found. 意味着 Provider 返回了 null cursor（如调用方被白名单拒绝）。
+            return failure("DMP_NO_CURSOR")
         }
         val calendar = query.resource in CALENDAR_RESOURCES
         // CLI 无法区分 null cursor 和零行；日历展开还可能把 SQL 异常吞成 null。

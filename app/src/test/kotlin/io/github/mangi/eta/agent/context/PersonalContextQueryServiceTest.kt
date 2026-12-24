@@ -312,6 +312,12 @@ class PersonalContextQueryServiceTest {
         assertFalse(failure.toString().contains("PRIVATE_PROVIDER_BODY"))
         assertFalse(failure.has("items"))
         assertFalse(failure.has("count"))
+        val noCursor = service(DmpQueryTransport { DmpQueryResult.Failure("DMP_NO_CURSOR") }).execute(request("search", "notes"))
+        assertFailure("DMP_NO_CURSOR", noCursor)
+        assertTrue(noCursor.getString("message").contains("未返回查询结果集"))
+        assertFalse(noCursor.getString("message").contains("数据格式"))
+        assertFalse(noCursor.has("items"))
+        assertFalse(noCursor.has("count"))
     }
 
     private fun service(transport: DmpQueryTransport) = PersonalContextQueryService(transport) { Instant.parse("2026-10-05T00:00:00Z") }

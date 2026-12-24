@@ -319,9 +319,14 @@ class DmpQueryTransportTest {
         assertFalse(commands[1].contains(" --where "))
         var calls = 0
         val missingCount = RootDmpQueryTransport(0) { _, _, _ -> calls++; ok("No result found.") }
-        assertEquals(DmpQueryResult.Failure("DMP_OUTPUT_INVALID"), missingCount.query(DmpQuery("calendar",
+        assertEquals(DmpQueryResult.Failure("DMP_NO_CURSOR"), missingCount.query(DmpQuery("calendar",
             listOf(DmpProjection("count", "COUNT(*)")), selection = "startTimeCom>=1000", limit = 2)))
         assertEquals(1, calls)
+        var probeCalls = 0
+        val missingProbe = RootDmpQueryTransport(0) { _, _, _ -> probeCalls++; ok("No result found.") }
+        assertEquals(DmpQueryResult.Failure("DMP_NO_CURSOR"), missingProbe.query(DmpQuery("com.coloros.note#note",
+            listOf(DmpProjection("id", "COUNT(docID)", 16)), selection = "0", limit = 1)))
+        assertEquals(1, probeCalls)
     }
 
     private fun query() = DmpQuery("persona/records", listOf(DmpProjection("text", "bodyCom")))
