@@ -86,7 +86,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassPopup
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
@@ -1158,7 +1158,7 @@ private fun PaneProjectRow(
                     content = menuContent,
                 )
             } else {
-                GlassPopup(
+                GlassDropdownPopup(
                     show = showMenu && enabled,
                     onDismissRequest = { showMenu = false },
                     anchorBounds = rowBounds,
@@ -1578,7 +1578,7 @@ private fun ConversationHistoryRow(
                     content = menuContent,
                 )
             } else {
-                GlassPopup(
+                GlassDropdownPopup(
                     show = showActionMenu && !selectionMode,
                     onDismissRequest = { showActionMenu = false },
                     anchorBounds = rowBounds,
