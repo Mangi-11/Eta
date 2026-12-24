@@ -86,6 +86,7 @@ import io.github.mangi.eta.ui.components.chat.AnswerActionButton
 import io.github.mangi.eta.ui.components.chat.ChatActionIcons
 import io.github.mangi.eta.ui.components.chat.GeneratedImageMessageCard
 import io.github.mangi.eta.ui.components.chat.MessageSourcesPill
+import io.github.mangi.eta.ui.components.chat.rememberModelRetryStatusText
 import io.github.mangi.eta.ui.components.chat.toTimelineEntries
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
 import io.github.mangi.eta.ui.markdown.MarkdownContent
@@ -966,6 +967,16 @@ private fun AssistantNoticeContent(
     colors: EtaVoicePanelColors,
     modifier: Modifier = Modifier,
 ) {
+    if (message.code == SystemNoticeCode.ModelRetry) {
+        Text(
+            text = rememberModelRetryStatusText(message),
+            color = colors.inputSecondary,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = modifier,
+        )
+        return
+    }
     val summary = stringResource(
         when (message.code) {
             SystemNoticeCode.Stopped -> R.string.system_notice_stopped

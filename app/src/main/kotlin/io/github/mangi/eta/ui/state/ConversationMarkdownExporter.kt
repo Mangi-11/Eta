@@ -128,10 +128,16 @@ internal object ConversationMarkdownExporter {
         is ToolSummaryMessageUi -> listOf(labels.toolsLineFormat.format(tools.joinToString(", ")))
             .toBlockquote()
 
-        is SystemNoticeMessageUi -> buildList {
-            add(labels.notice(code))
-            detail?.takeIf { it.isNotBlank() }?.let(::add)
-        }.toBlockquote()
+        is SystemNoticeMessageUi -> if (
+            code == SystemNoticeCode.ModelRetry && retryInfo?.recovered == true
+        ) {
+            null
+        } else {
+            buildList {
+                add(labels.notice(code))
+                detail?.takeIf { it.isNotBlank() }?.let(::add)
+            }.toBlockquote()
+        }
 
         else -> null
     }

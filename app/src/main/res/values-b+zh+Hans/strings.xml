@@ -529,6 +529,21 @@
   </plurals>
   <string name="work_collapse">收起工作过程</string>
   <string name="work_expand">展开工作过程</string>
+  <string name="work_retry_countdown">%1$s，%2$d 秒后重试 (%3$d/%4$d)</string>
+  <string name="work_retry_now">%1$s，正在重试 (%2$d/%3$d)</string>
+  <plurals name="work_retry_recovered">
+    <item quantity="other">重试 %d 次后恢复</item>
+  </plurals>
+  <plurals name="work_retry_unrecovered">
+    <item quantity="other">已重试 %d 次</item>
+  </plurals>
+  <string name="work_retry_reason_timeout">请求超时</string>
+  <string name="work_retry_reason_rate_limit">请求限流</string>
+  <string name="work_retry_reason_overloaded">服务繁忙</string>
+  <string name="work_retry_reason_server">服务异常</string>
+  <string name="work_retry_reason_connection">连接中断</string>
+  <string name="work_retry_meta_attempt">第 %1$d/%2$d 次</string>
+  <string name="work_retry_meta_backoff">退避 %1$d 秒</string>
   <string name="markdown_code_block">代码</string>
   <string name="markdown_alert_note">说明</string>
   <string name="markdown_alert_tip">提示</string>

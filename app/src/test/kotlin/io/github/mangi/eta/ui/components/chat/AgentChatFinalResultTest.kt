@@ -2,8 +2,10 @@ package io.github.mangi.eta.ui.components.chat
 
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
+import io.github.mangi.eta.ui.model.ModelRetryInfoUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
+import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
@@ -150,10 +152,49 @@ class AgentChatFinalResultTest {
             UserMessageUi(id = "user-1", content = "你好"),
             AgentMessageUi(id = "agent-1", content = "正常回答"),
             SystemNoticeMessageUi(id = "compaction-1", code = SystemNoticeCode.ContextCompaction),
+            SystemNoticeMessageUi(id = "retry-1", code = SystemNoticeCode.ModelRetry, retryInfo = ModelRetryInfoUi(1, 8, 2_000, recovered = true)),
             SystemNoticeMessageUi(id = "rewrite-result-run1", code = SystemNoticeCode.RuntimeFailed, detail = "改写失败"),
         )
 
         assertEquals(setOf("agent-1"), resolveFinalResultMessageIds(messages, isStreaming = false))
+    }
+
+    @Test
+    fun modelRetryStaysInsideWorkProcessTimelineWhenAdjacentToSteps() {
+        val messages = listOf(
+            UserMessageUi(id = "user-1", content = "写网页"),
+            ThinkingMessageUi(id = "t-1", content = "先想一下", isStreaming = false),
+            SystemNoticeMessageUi(
+                id = "assistant-r-retry-2",
+                code = SystemNoticeCode.ModelRetry,
+                retryInfo = ModelRetryInfoUi(attempt = 2, maxAttempts = 8, delayMs = 4_000, recovered = true),
+            ),
+            ThinkingMessageUi(id = "t-2", content = "继续分析", isStreaming = false),
+            toolActivity("tool-1"),
+            AgentMessageUi(id = "agent-1", content = "完成"),
+        )
+
+        val entries = messages.toTimelineEntries()
+        assertEquals(3, entries.size)
+        val work = entries[1] as AgentTimelineEntry.WorkProcess
+        assertEquals(4, work.messages.size)
+    }
+
+    @Test
+    fun standaloneModelRetryRendersWithoutEmptyWorkProcessWrapper() {
+        val retry = SystemNoticeMessageUi(
+            id = "assistant-r-retry-2",
+            code = SystemNoticeCode.ModelRetry,
+            retryInfo = ModelRetryInfoUi(attempt = 1, maxAttempts = 8, delayMs = 2_000, recovered = true),
+        )
+        val entries = listOf(
+            AgentMessageUi(id = "agent-partial", content = "半截"),
+            retry,
+            AgentMessageUi(id = "agent-final", content = "完整回答"),
+        ).toTimelineEntries()
+
+        assertEquals(3, entries.size)
+        assertEquals(AgentTimelineEntry.Message(retry), entries[1])
     }
 
     private fun toolActivity(id: String): AgentChatMessageUi = ToolActivityMessageUi(

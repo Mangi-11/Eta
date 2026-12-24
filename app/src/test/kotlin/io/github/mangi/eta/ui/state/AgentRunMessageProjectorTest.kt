@@ -105,6 +105,77 @@ class AgentRunMessageProjectorTest {
     }
 
     @Test
+    fun consecutiveRetriesMergeIntoSingleNodeAndRecoverOnResponse() {
+        var clock = 10_000L
+        val projector = AgentRunMessageProjector(nowElapsedRealtime = { 1_000L }, nowEpochMs = { clock })
+        val runId = "merge-run"
+        var messages: List<AgentChatMessageUi> = listOf(UserMessageUi("u1", "开始"))
+
+        messages = projector.applyEvent(
+            runId,
+            AgentEvent.ModelRetryScheduled(2, 1, 8, 2_000, "MODEL_TIMEOUT"),
+            messages,
+        )
+        val first = messages.filterIsInstance<SystemNoticeMessageUi>().single()
+        assertTrue(first.running)
+        assertEquals(1, first.retryInfo?.attempt)
+        assertEquals(8, first.retryInfo?.maxAttempts)
+        assertEquals(10_000L, first.retryInfo?.scheduledAtEpochMs)
+        assertFalse(first.retryInfo?.recovered ?: true)
+
+        // 中途收到响应头但流再次断开，attempt 递增时仍合并为同一条节点。
+        clock = 12_000L
+        messages = projector.applyEvent(runId, AgentEvent.ProviderResponseStarted(3, 200), messages)
+        assertTrue(messages.filterIsInstance<SystemNoticeMessageUi>().single().retryInfo?.recovered == true)
+
+        clock = 15_000L
+        messages = projector.applyEvent(
+            runId,
+            AgentEvent.ModelRetryScheduled(3, 2, 8, 4_000, "STREAM_INCOMPLETE"),
+            messages,
+        )
+        val merged = messages.filterIsInstance<SystemNoticeMessageUi>()
+        assertEquals(1, merged.size)
+        assertEquals("assistant-$runId-retry-3", merged.single().id)
+        assertTrue(merged.single().running)
+        assertEquals(2, merged.single().retryInfo?.attempt)
+        assertEquals("STREAM_INCOMPLETE", merged.single().retryInfo?.reasonCode)
+        assertEquals(15_000L, merged.single().retryInfo?.scheduledAtEpochMs)
+
+        // 成功收到响应后转为静默已恢复态。
+        messages = projector.applyEvent(runId, AgentEvent.ProviderResponseStarted(4, 200), messages)
+        val recovered = messages.filterIsInstance<SystemNoticeMessageUi>().single()
+        assertFalse(recovered.running)
+        assertTrue(recovered.retryInfo?.recovered == true)
+        assertEquals(2, recovered.retryInfo?.attempt)
+
+        // 工具调用之后的新一轮重试独立记录，不吞掉之前已恢复的节点。
+        messages = messages + ToolActivityMessageUi(
+            id = "$runId-tool-4-call-1",
+            toolName = "read_file",
+            status = ToolActivityStatusUi.Success,
+            argumentsSummary = "a.kt",
+        )
+        messages = projector.applyEvent(
+            runId,
+            AgentEvent.ModelRetryScheduled(5, 1, 8, 2_000, "HTTP_429"),
+            messages,
+        )
+        val notices = messages.filterIsInstance<SystemNoticeMessageUi>()
+        assertEquals(2, notices.size)
+        assertTrue(notices[0].retryInfo?.recovered == true)
+        assertEquals(2, notices[0].retryInfo?.attempt)
+        assertTrue(notices[1].running)
+        assertEquals(1, notices[1].retryInfo?.attempt)
+
+        // 运行失败只停止 pulsing，不误标为“已恢复”。
+        messages = projector.applyEvent(runId, AgentEvent.RunFailed("boom"), messages)
+        val afterFail = messages.filterIsInstance<SystemNoticeMessageUi>()
+        assertFalse(afterFail[1].running)
+        assertFalse(afterFail[1].retryInfo?.recovered ?: true)
+    }
+
+    @Test
     fun runCompletionFinalizesUnclosedBlocksAndUnknownToolWithoutChangingOtherRuns() {
         val projector = AgentRunMessageProjector(nowElapsedRealtime = { 1_000L })
         val runId = "run-final"

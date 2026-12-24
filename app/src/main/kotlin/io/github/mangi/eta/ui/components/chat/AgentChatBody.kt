@@ -1176,6 +1176,12 @@ internal fun List<AgentChatMessageUi>.toTimelineEntries(
 
     fun flushWorkProcess() {
         if (workMessages.isEmpty()) return
+        // 纯重试记录没有相邻的思考/工具步骤时直接独立渲染，避免出现空壳“已完成分析”标题。
+        if (workMessages.all { it is SystemNoticeMessageUi && it.code == SystemNoticeCode.ModelRetry }) {
+            workMessages.forEach { add(AgentTimelineEntry.Message(it)) }
+            workMessages.clear()
+            return
+        }
         // 历史页可能从同一工作过程的中间开始；前插补齐后保留已显示分组的身份和滚动锚点。
         val messageIds = workMessages.mapTo(HashSet()) { it.id }
         val previousEntry = workMessages.firstNotNullOfOrNull { previousWorkByMessageId[it.id] }
@@ -1211,7 +1217,8 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME) ||
+        (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条终态结果（Agent 正文或停止/报错等系统结果提示）
@@ -1244,7 +1251,9 @@ internal fun resolveFinalResultMessageIds(
 }
 
 private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
-    code != SystemNoticeCode.ContextCompaction && !id.startsWith("rewrite-result-")
+    code != SystemNoticeCode.ContextCompaction &&
+        code != SystemNoticeCode.ModelRetry &&
+        !id.startsWith("rewrite-result-")
 
 @Composable
 internal fun AgentChatBottomBar(

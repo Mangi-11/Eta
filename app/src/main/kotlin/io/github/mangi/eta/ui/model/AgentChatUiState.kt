@@ -110,6 +110,17 @@ enum class CompactionOutcome(val wireValue: String) {
     }
 }
 
+/** 模型请求重试的结构化状态；配合 [SystemNoticeMessageUi.running] 区分重试中、已恢复与未恢复。 */
+@Immutable
+data class ModelRetryInfoUi(
+    val attempt: Int,
+    val maxAttempts: Int,
+    val delayMs: Int,
+    val reasonCode: String = "",
+    val scheduledAtEpochMs: Long = 0L,
+    val recovered: Boolean = false,
+)
+
 /** Eta 自己生成的消息只保存稳定状态码，展示时再按当前语言解析。 */
 @Immutable
 data class SystemNoticeMessageUi(
@@ -125,6 +136,7 @@ data class SystemNoticeMessageUi(
     val summaryText: String? = null,
     val coveredUserTurns: Int? = null,
     val compactionOutcome: CompactionOutcome? = null,
+    val retryInfo: ModelRetryInfoUi? = null,
 ) : AgentChatMessageUi
 
 @Immutable

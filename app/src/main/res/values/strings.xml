@@ -529,6 +529,23 @@
   </plurals>
   <string name="work_collapse">Collapse work details</string>
   <string name="work_expand">Expand work details</string>
+  <string name="work_retry_countdown">%1$s, retrying in %2$ds (%3$d/%4$d)</string>
+  <string name="work_retry_now">%1$s, retrying (%2$d/%3$d)</string>
+  <plurals name="work_retry_recovered">
+    <item quantity="one">Recovered after %d retry</item>
+    <item quantity="other">Recovered after %d retries</item>
+  </plurals>
+  <plurals name="work_retry_unrecovered">
+    <item quantity="one">Retried %d time</item>
+    <item quantity="other">Retried %d times</item>
+  </plurals>
+  <string name="work_retry_reason_timeout">Request timed out</string>
+  <string name="work_retry_reason_rate_limit">Rate limited</string>
+  <string name="work_retry_reason_overloaded">Service busy</string>
+  <string name="work_retry_reason_server">Server error</string>
+  <string name="work_retry_reason_connection">Connection interrupted</string>
+  <string name="work_retry_meta_attempt">Attempt %1$d/%2$d</string>
+  <string name="work_retry_meta_backoff">Backoff %1$ds</string>
   <string name="markdown_code_block">Code</string>
   <string name="markdown_alert_note">Note</string>
   <string name="markdown_alert_tip">Tip</string>
