@@ -6,9 +6,16 @@ import java.util.UUID
 internal class RootCommandEnvelope(command: String, token: String = UUID.randomUUID().toString()) {
     private val marker = "ETA_ROOT_GRANTED_$token\n"
     val markerBytes: Int get() = marker.length
+    private val quotedCommand = quote(command)
+    // Android 应用数据隔离会让 App 派生出的 su 继承隔离 mount namespace，看不到其他应用的 /data/user/<id> 目录。
+    // 仅当自身与 PID 1 处于不同 mount namespace 且存在 nsenter 时切换回全局命名空间，避免对已处于全局空间的 Root 产生额外开销。
     val script: String = "[ \"\$(id -u)\" = 0 ] || exit 77; " +
         "printf '%s\\n' ${quote(marker.trimEnd())} >&2; " +
-        "exec /system/bin/sh -c ${quote(command)}"
+        "s=\$(readlink /proc/self/ns/mnt 2>/dev/null); " +
+        "i=\$(readlink /proc/1/ns/mnt 2>/dev/null); " +
+        "if command -v nsenter >/dev/null 2>&1 && [ -n \"\$s\" ] && [ -n \"\$i\" ] && [ \"\$s\" != \"\$i\" ]; " +
+        "then exec nsenter -m -t 1 -- /system/bin/sh -c $quotedCommand; " +
+        "else exec /system/bin/sh -c $quotedCommand; fi"
 
     fun inspect(stderr: String): Output {
         val index = stderr.indexOf(marker)
