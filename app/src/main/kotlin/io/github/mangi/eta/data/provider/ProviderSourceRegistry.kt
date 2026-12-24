@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
@@ -25,6 +26,7 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.SILICONFLOW,
         ProviderSourceTypes.OPENROUTER,
         ProviderSourceTypes.MISTRAL,
+        ProviderSourceTypes.MAGPIE,
     )
 
     fun normalize(sourceType: String?): String {
@@ -98,6 +100,7 @@ internal object ProviderSourceRegistry {
             BuiltinProviders.STEPFUN_ID -> ProviderSourceTypes.STEPFUN
             BuiltinProviders.SILICONFLOW_ID -> ProviderSourceTypes.SILICONFLOW
             BuiltinProviders.OPENROUTER_ID -> ProviderSourceTypes.OPENROUTER
+            MagpieGatewayHost.LOCAL_PROVIDER_ID -> ProviderSourceTypes.MAGPIE
             else -> null
         }
 
@@ -124,6 +127,7 @@ internal object ProviderSourceRegistry {
             httpUrl.host == "api.siliconflow.cn" -> ProviderSourceTypes.SILICONFLOW
             httpUrl.host == "openrouter.ai" -> ProviderSourceTypes.OPENROUTER
             httpUrl.host == "api.mistral.ai" -> ProviderSourceTypes.MISTRAL
+            MagpieGatewayHost.isLocalMagpieEndpoint(httpUrl) -> ProviderSourceTypes.MAGPIE
             else -> null
         }
     }

@@ -53,6 +53,7 @@ internal object ProviderSourceTypes {
     const val SILICONFLOW = "siliconflow"
     const val OPENROUTER = "openrouter"
     const val MISTRAL = "mistral"
+    const val MAGPIE = "magpie"
 }
 
 @Serializable
@@ -222,6 +223,14 @@ internal fun ProviderSetting.withApiKey(apiKey: String): ProviderSetting =
         is AnthropicProviderSetting -> copy(apiKey = apiKey)
         is GeminiProviderSetting -> copy(apiKey = apiKey)
         is CustomProviderSetting -> copy(apiKey = apiKey)
+    }
+
+internal fun ProviderSetting.withEnabled(enabled: Boolean): ProviderSetting =
+    when (this) {
+        is OpenAiCompatibleProviderSetting -> copy(isEnabled = enabled)
+        is AnthropicProviderSetting -> copy(isEnabled = enabled)
+        is GeminiProviderSetting -> copy(isEnabled = enabled)
+        is CustomProviderSetting -> copy(isEnabled = enabled)
     }
 
 internal data class ProviderModel(val provider: ProviderSetting, val model: Model)

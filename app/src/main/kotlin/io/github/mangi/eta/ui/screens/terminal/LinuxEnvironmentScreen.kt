@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
+import io.github.mangi.eta.agent.magpie.MagpieRunState
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentInstaller
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentState
 import io.github.mangi.eta.agent.terminal.linux.AlpineInstallProgress
@@ -147,6 +150,10 @@ internal fun LinuxEnvironmentScreen(
         mutableStateOf(apkAnalysisInstaller.isReady())
     }
     var apkAnalysisProgress by remember { mutableStateOf<ApkAnalysisInstallProgress?>(null) }
+    val magpieSnapshot by MagpieGatewayHost.snapshot.collectAsStateWithLifecycle()
+    LaunchedEffect(selectedDistribution, backend) {
+        MagpieGatewayHost.refresh(appContext)
+    }
     val selectedBaseReady = when (selectedDistribution) {
         LinuxDistribution.ALPINE -> status.state != AlpineEnvironmentState.NOT_INSTALLED
         LinuxDistribution.DEBIAN -> debianStatus.state != DebianEnvironmentState.NOT_INSTALLED
@@ -449,6 +456,20 @@ internal fun LinuxEnvironmentScreen(
                                 onClick = onApkInstall,
                             )
                         },
+                    )
+                    val magpieSummary = when {
+                        magpieSnapshot.runState == MagpieRunState.RUNNING_MANAGED ||
+                            magpieSnapshot.runState == MagpieRunState.RUNNING_EXTERNAL ->
+                            stringResource(R.string.magpie_status_running)
+                        magpieSnapshot.installed ->
+                            stringResource(R.string.magpie_status_stopped)
+                        else ->
+                            stringResource(R.string.magpie_entry_summary)
+                    }
+                    ArrowPreference(
+                        title = stringResource(R.string.magpie_title),
+                        summary = magpieSummary,
+                        onClick = { onNavigate(AppRoute.LocalMagpie) },
                     )
                 }
             }

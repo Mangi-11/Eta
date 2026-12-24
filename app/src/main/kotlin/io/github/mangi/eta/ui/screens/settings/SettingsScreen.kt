@@ -873,6 +873,7 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     -> AppRoute.ImageGenSettings
 
     AppRoute.LinuxEnvironment,
+    AppRoute.LocalMagpie,
     AppRoute.SharedFolders,
     is AppRoute.LinuxFiles,
     -> AppRoute.LinuxEnvironment

@@ -352,6 +352,18 @@ internal object RemoteModelFetcher {
         val architecture = this["architecture"]?.jsonObjectOrNull()
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
         val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
+        val topLevelReasoningLevels = topLevelReasoningEffortLevels()
+        val explicitReasoning = boolean("reasoning", "thinking", "supports_reasoning")
+        val resolvedReasoning = explicitReasoning
+            ?: supportedParameters.supportsAny(
+                "reasoning",
+                "reasoning_effort",
+                "include_reasoning",
+                "enable_thinking",
+                "thinking_budget",
+            )
+            ?: reasoningMetadata?.let { true }
+            ?: topLevelReasoningLevels?.isNotEmpty()?.takeIf { it }
         return Model(
             id = UUID.randomUUID().toString(),
             modelId = modelId,
@@ -369,6 +381,7 @@ internal object RemoteModelFetcher {
                 "max_context_tokens",
                 "max_input_tokens",
                 "maxInputTokens",
+                "context",
             ),
             maxOutputTokens = positiveInt(
                 "max_output_tokens",
@@ -377,27 +390,25 @@ internal object RemoteModelFetcher {
                 "maxCompletionTokens",
                 "output_token_limit",
                 "outputTokenLimit",
+                "output",
             ),
             inputModalities = inputModalities(architecture),
             outputModalities = stringList("output_modalities", "outputModalities")
                 ?: architecture?.stringList("output_modalities", "outputModalities")
                 ?: emptyList(),
-            attachment = boolean("attachment", "vision", "supports_image_in"),
+            attachment = boolean("attachment", "vision", "supports_image_in", "images"),
             toolCall = boolean("tool_call", "toolCall", "tools")
                 ?: supportedParameters.supportsAny("tools"),
-            reasoning = boolean("reasoning", "thinking", "supports_reasoning")
-                ?: supportedParameters.supportsAny(
-                    "reasoning",
-                    "reasoning_effort",
-                    "include_reasoning",
-                    "enable_thinking",
-                    "thinking_budget",
+            reasoning = resolvedReasoning,
+            reasoningCapabilities = if (explicitReasoning == false) {
+                null
+            } else {
+                parseReasoningCapabilities(
+                    metadata = reasoningMetadata,
+                    supportedParameters = supportedParameters,
+                    topLevelLevels = topLevelReasoningLevels,
                 )
-                ?: reasoningMetadata?.let { true },
-            reasoningCapabilities = parseReasoningCapabilities(
-                metadata = reasoningMetadata,
-                supportedParameters = supportedParameters,
-            ),
+            },
             structuredOutput = boolean("structured_output", "structuredOutput")
                 ?: supportedParameters.supportsAny("structured_outputs", "response_format"),
             supportsTemperature = boolean("supports_temperature", "supportsTemperature")
@@ -447,17 +458,21 @@ internal object RemoteModelFetcher {
     private fun JsonObject.parseReasoningCapabilities(
         metadata: JsonObject?,
         supportedParameters: List<String>,
+        topLevelLevels: List<ReasoningEffort>? = null,
     ): ModelReasoningCapabilities? {
         val supportsBudget = supportedParameters.any {
             it == "thinking_budget" || it == "reasoning_budget"
         }
         val supportsToggle = "enable_thinking" in supportedParameters
-        if (metadata == null && !supportsBudget && !supportsToggle) return null
-        val supportedEfforts = metadata
+        val hasTopLevelLevels = !topLevelLevels.isNullOrEmpty()
+        if (metadata == null && !supportsBudget && !supportsToggle && !hasTopLevelLevels) return null
+        val metadataEfforts = metadata
             ?.stringList("supported_efforts", "supportedEfforts")
             .orEmpty()
             .mapNotNull(ReasoningEffort::fromWireValue)
             .filter { it != ReasoningEffort.DEFAULT }
+        val supportedEfforts = metadataEfforts
+            .ifEmpty { topLevelLevels.orEmpty().filter { it != ReasoningEffort.DEFAULT } }
             .ifEmpty {
                 if (supportsBudget) {
                     listOf(
@@ -471,6 +486,7 @@ internal object RemoteModelFetcher {
                     emptyList()
                 }
             }
+            .distinct()
         val mandatory = metadata?.boolean("mandatory") == true
         return ModelReasoningCapabilities(
             supportedEfforts = supportedEfforts.filter { it != ReasoningEffort.OFF },
@@ -482,6 +498,7 @@ internal object RemoteModelFetcher {
             canDisable = !mandatory && (
                 metadata != null ||
                     supportsToggle ||
+                    hasTopLevelLevels ||
                     supportedEfforts.contains(ReasoningEffort.OFF)
                 ),
             supportsBudget = supportsBudget,
@@ -492,6 +509,29 @@ internal object RemoteModelFetcher {
             ),
             supportsMaxTokens = metadata?.boolean("supports_max_tokens", "supportsMaxTokens"),
         )
+    }
+
+    /**
+     * 解析常见聚合网关在 `/v1/models` 顶层返回的思考档位列表：
+     * - `reasoning_levels` / `efforts`：`["low", "medium", "high"]`
+     * - `supported_reasoning_levels`：`[{"effort": "low"}, ...]`
+     */
+    private fun JsonObject.topLevelReasoningEffortLevels(): List<ReasoningEffort>? {
+        val plain = stringList("reasoning_levels", "reasoningLevels", "efforts")
+        if (plain != null) {
+            return plain.mapNotNull(ReasoningEffort::fromWireValue).distinct()
+        }
+        val structured = (this["supported_reasoning_levels"] ?: this["supportedReasoningLevels"])
+            ?.jsonArrayOrNull()
+            ?: return null
+        return structured.mapNotNull { item ->
+            val raw = when (item) {
+                is JsonPrimitive -> item.contentOrNull
+                is JsonObject -> item.string("effort", "level", "id")
+                else -> null
+            }
+            ReasoningEffort.fromWireValue(raw)
+        }.distinct()
     }
 
     private fun JsonObject.string(vararg names: String): String? =
@@ -537,11 +577,12 @@ internal object RemoteModelFetcher {
             "vision",
             "supports_image_in",
             "supports_video_in",
+            "images",
         )
         if (capabilityNames.none(::containsKey)) return emptyList()
         return buildList {
             add(Model.TEXT_MODALITY)
-            if (boolean("attachment", "vision", "supports_image_in") == true) {
+            if (boolean("attachment", "vision", "supports_image_in", "images") == true) {
                 add(Model.IMAGE_MODALITY)
             }
             if (boolean("supports_video_in") == true) {

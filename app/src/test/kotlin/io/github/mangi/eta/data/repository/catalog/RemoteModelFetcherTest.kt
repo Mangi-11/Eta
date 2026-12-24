@@ -612,6 +612,45 @@ class RemoteModelFetcherTest {
         assertEquals(64_000, anthropic.maxOutputTokens)
     }
 
+    @Test
+    fun parsesGatewayReasoningLevelsAndMetadataAliasesFromOpenAiModels() {
+        val models = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+              {"id":"anthropic/claude-sonnet-5","display_name":"Claude Sonnet 5","context":200000,"output":64000,
+               "images":true,"reasoning":true,"reasoning_levels":["low","medium","high","max"]},
+              {"id":"group/daily","reasoning":true,
+               "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},
+              {"id":"deepseek/deepseek-chat","reasoning":false,"reasoning_levels":["low","high"]},
+              {"id":"plain/non-thinking","reasoning":false,"reasoning_levels":[]}
+            ]}""",
+        ).associateBy { it.modelId }
+
+        val claude = models.getValue("anthropic/claude-sonnet-5")
+        assertEquals(200_000, claude.contextWindow)
+        assertEquals(64_000, claude.maxOutputTokens)
+        assertTrue(claude.supportsVision)
+        assertEquals(true, claude.reasoning)
+        assertEquals(
+            listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            claude.reasoningCapabilities?.supportedEfforts,
+        )
+        assertEquals(true, claude.reasoningCapabilities?.canDisable)
+
+        val group = models.getValue("group/daily")
+        assertEquals(
+            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            group.reasoningCapabilities?.supportedEfforts,
+        )
+
+        val disabled = models.getValue("deepseek/deepseek-chat")
+        assertEquals(false, disabled.reasoning)
+        assertEquals(null, disabled.reasoningCapabilities)
+
+        val plain = models.getValue("plain/non-thinking")
+        assertEquals(false, plain.reasoning)
+        assertEquals(null, plain.reasoningCapabilities)
+    }
+
     private fun modelWithId(modelId: String): Model =
         Model(id = modelId, modelId = modelId, displayName = modelId)
 }
