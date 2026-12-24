@@ -105,6 +105,7 @@ internal data class AgentToolCapabilities(
                     tool
                 }
                 narrowSwitchTargetsIfNeeded(projectedTool.getJSONObject("function"), name)
+                narrowContentMatchIfNeeded(projectedTool.getJSONObject("function"), name)
                 enrichAppFunctionsDescriptionIfNeeded(projectedTool.getJSONObject("function"), name)
                 visible.put(projectedTool)
             }
@@ -130,6 +131,16 @@ internal data class AgentToolCapabilities(
                 },
             ),
         )
+    }
+
+    private fun narrowContentMatchIfNeeded(function: JSONObject, name: String) {
+        if (colorOs) return
+        if (name !in setOf("search_media", "search_files", "personal_search")) return
+        val matchProp = function.optJSONObject("parameters")
+            ?.optJSONObject("properties")
+            ?.optJSONObject("match")
+            ?: return
+        matchProp.put("enum", JSONArray().put("name"))
     }
 
     private fun enrichAppFunctionsDescriptionIfNeeded(function: JSONObject, name: String) {

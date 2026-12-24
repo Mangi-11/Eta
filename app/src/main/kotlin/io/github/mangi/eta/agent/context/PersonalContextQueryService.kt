@@ -233,6 +233,7 @@ internal class PersonalContextQueryService(
         "ROOT_EXECUTOR_CLOSED" -> "个人上下文查询已取消"
         "DMP_ACCESS_DENIED" -> "系统未允许访问此个人上下文来源，请检查系统数据授权及应用隐藏或加密状态"
         "DMP_NO_CURSOR" -> "系统未返回查询结果集（可能被系统调用方白名单拒绝或来源暂不可用），未将其当成空结果"
+        "DMP_DATABASE_ENCRYPTED" -> "系统索引数据库已加密，当前只读快照模式无法读取，未将其当成空结果"
         "DMP_RESOURCE_UNAVAILABLE" -> "当前系统未提供或未准备好此个人上下文来源"
         "DMP_QUERY_TIMEOUT" -> "个人上下文查询超时，请缩小查询范围后重试"
         "PERSONAL_CONTEXT_NOT_FOUND" -> "索引中未找到此记录；记录可能已移除或索引已变化"

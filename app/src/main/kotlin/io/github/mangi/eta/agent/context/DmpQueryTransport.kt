@@ -235,14 +235,8 @@ internal class RootDmpQueryTransport internal constructor(
     private fun classifyProviderFailure(query: DmpQuery, stdout: String, stderr: String): DmpQueryResult.Failure? {
         val diagnostic = "$stderr\n$stdout"
         if (ACCESS_ERROR.containsMatchIn(diagnostic)) return failure("DMP_ACCESS_DENIED")
-        val missing = MISSING_COLUMN.find(diagnostic)
-        if (missing != null) {
-            val raw = missing.groupValues[1].trimEnd(':').trim('"', '\'', '`')
-            val column = raw.substringAfterLast('.')
-            val referenced = (query.projection.map { it.expression } + listOfNotNull(query.selection, query.sortOrder))
-                .flatMap { IDENTIFIER.findAll(SQL_STRING.replace(it, "")).map { token -> token.value }.toList() }
-                .filterNot { it.uppercase(Locale.ROOT) in SQL_KEYWORDS }.toSet()
-            return failure("DMP_COLUMN_MISSING", column.takeIf { FIELD.matches(it) && it in referenced })
+        if (DmpSqliteProtocol.hasMissingColumn(diagnostic)) {
+            return failure("DMP_COLUMN_MISSING", DmpSqliteProtocol.classifyMissingColumn(query, diagnostic))
         }
         if (RESOURCE_ERROR.containsMatchIn(diagnostic)) return failure("DMP_RESOURCE_UNAVAILABLE")
         if (PROVIDER_ERROR.containsMatchIn(diagnostic)) return failure("DMP_PROVIDER_ERROR")
@@ -277,14 +271,11 @@ internal class RootDmpQueryTransport internal constructor(
         val RESOURCE_SEGMENT = Regex("[A-Za-z0-9_][A-Za-z0-9_.#-]*")
         val ROW = Regex("Row: (0|[1-9][0-9]*) (.+)")
         val HEX = Regex("[0-9A-Fa-f]*")
-        val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
         val COUNT_EXPRESSION = Regex("\\bCOUNT\\s*\\(", RegexOption.IGNORE_CASE)
         val NUMERIC_SORT = Regex("(?:CAST\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s+AS\\s+INTEGER\\s*\\)|([A-Za-z_][A-Za-z0-9_]*))(?:\\s+(ASC|DESC))?", RegexOption.IGNORE_CASE)
         val SIGNED_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")
         val UNSIGNED_INTEGER = Regex("0|[1-9][0-9]*")
         val SQL_STRING = Regex("'(?:''|[^'])*'")
-        val SQL_KEYWORDS = setOf("CASE", "WHEN", "THEN", "ELSE", "END", "AS", "TEXT", "INTEGER", "REAL", "NULL", "IS", "NOT", "AND", "OR", "CAST", "COUNT", "SUM", "MAX", "MIN", "COALESCE", "LENGTH", "HEX", "SUBSTR", "ASC", "DESC")
-        val MISSING_COLUMN = Regex("(?:no such column\\s*:|invalid column\\s*:?)[ \\t]*([^\\s,();]+)", RegexOption.IGNORE_CASE)
         val ACCESS_ERROR = Regex("SecurityException|Permission Denial|permission denied|not authorized|not authorised|access denied", RegexOption.IGNORE_CASE)
         val RESOURCE_ERROR = Regex("no such table|unknown (?:uri|url|resource)|(?:failed to find|could not find|no) (?:content )?provider|unsupported resource|not a legal resource|illegal resource", RegexOption.IGNORE_CASE)
         val PROVIDER_ERROR = Regex("Error while accessing provider|(?:java\\.[A-Za-z.]+|android\\.[A-Za-z.]+)Exception:|(?:^|[\\n,]\\s*|Row: [0-9]+ )(?:error|error_code|errorCode|error_message|errorMessage)=", RegexOption.IGNORE_CASE)
