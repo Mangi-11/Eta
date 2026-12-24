@@ -367,15 +367,14 @@ private fun TaskControlCard(
     onToggleEnabled: (Boolean) -> Unit,
 ) {
     val scheduleText = ScheduledTaskScheduleCalculator.describeSchedule(task.schedule)
-    val nextText = if (task.enabled && task.nextRunAt != null) {
-        stringResource(
+    val nextText = when {
+        task.enabled && task.nextRunAt != null -> stringResource(
             R.string.scheduled_next_run_prefix,
             ScheduledTaskScheduleCalculator.formatNextRunLabel(task.nextRunAt, nowMs),
         )
-    } else if (!task.autoDisabledReason.isNullOrBlank()) {
-        task.autoDisabledReason
-    } else {
-        stringResource(R.string.scheduled_status_currently_paused)
+        isRunning -> stringResource(R.string.scheduled_status_running_background)
+        !task.autoDisabledReason.isNullOrBlank() -> task.autoDisabledReason
+        else -> stringResource(R.string.scheduled_status_currently_paused)
     }
 
     Card(

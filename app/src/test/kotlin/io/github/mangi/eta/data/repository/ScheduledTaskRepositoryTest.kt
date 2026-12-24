@@ -160,4 +160,159 @@ class ScheduledTaskRepositoryTest {
         assertEquals(ScheduledTaskRunStatus.FAILED, reloaded?.lastStatus)
         assertNotNull(reloaded?.nextRunAt)
     }
+
+    @Test
+    fun recordRunStartedAdvancesScheduleAndFinishedPreservesNextRun() = runBlocking {
+        val scheduledAt = ZonedDateTime.of(2026, 12, 21, 15, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val created = ScheduledTaskRepository.saveTask(
+            task = ScheduledTask(
+                id = "task-daily",
+                name = "每日任务",
+                prompt = "执行每日汇总",
+                schedule = ScheduledTaskSchedule(kind = ScheduledTaskTriggerKind.DAILY, hour = 15, minute = 0),
+            ),
+            nowMs = scheduledAt - 60_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals(scheduledAt, created.nextRunAt)
+
+        val expectedNext = ZonedDateTime.of(2026, 12, 22, 15, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val started = ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "run-1",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                scheduledForAt = scheduledAt,
+                startedAt = scheduledAt,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            advanceSchedule = true,
+            nowMs = scheduledAt,
+            defaultZone = zone,
+            context = context,
+        )
+        assertEquals(expectedNext, started?.nextRunAt)
+        assertEquals(ScheduledTaskRunStatus.RUNNING, started?.lastStatus)
+        // 启动推进后，5 秒内扫描 dueTasks 不应再命中刚触发的任务。
+        assertTrue(ScheduledTaskRepository.dueTasks(scheduledAt + 5_000L, context).isEmpty())
+
+        val commit = ScheduledTaskRepository.recordRunFinished(
+            run = ScheduledTaskRun(
+                id = "run-1",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                scheduledForAt = scheduledAt,
+                startedAt = scheduledAt,
+                finishedAt = scheduledAt + 120_000L,
+                status = ScheduledTaskRunStatus.DELIVERED,
+                summary = "已完成",
+            ),
+            advanceSchedule = false,
+            nowMs = scheduledAt + 120_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals(expectedNext, commit?.task?.nextRunAt)
+        assertEquals(ScheduledTaskRunStatus.DELIVERED, commit?.task?.lastStatus)
+        assertTrue(commit?.task?.enabled == true)
+    }
+
+    @Test
+    fun oneShotTaskClearsNextRunOnStartAndDisablesOnFinishWithoutAffectingManualRun() = runBlocking {
+        val scheduledAt = ZonedDateTime.of(2026, 12, 21, 18, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val created = ScheduledTaskRepository.saveTask(
+            task = ScheduledTask(
+                id = "task-once",
+                name = "一次性提醒",
+                prompt = "提醒我开会",
+                schedule = ScheduledTaskSchedule(
+                    kind = ScheduledTaskTriggerKind.ONCE,
+                    triggerAtEpochMs = scheduledAt,
+                ),
+            ),
+            nowMs = scheduledAt - 30 * 60_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals(scheduledAt, created.nextRunAt)
+
+        // 先手动试跑一次：不应消耗未来的计划时间，也不应关闭任务。
+        val manualStart = scheduledAt - 10 * 60_000L
+        ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "run-manual",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = manualStart,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            advanceSchedule = false,
+            nowMs = manualStart,
+            defaultZone = zone,
+            context = context,
+        )
+        val afterManual = ScheduledTaskRepository.recordRunFinished(
+            run = ScheduledTaskRun(
+                id = "run-manual",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = manualStart,
+                finishedAt = manualStart + 5_000L,
+                status = ScheduledTaskRunStatus.DELIVERED,
+                summary = "试跑完成",
+            ),
+            advanceSchedule = false,
+            nowMs = manualStart + 5_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertTrue(afterManual?.task?.enabled == true)
+        assertEquals(scheduledAt, afterManual?.task?.nextRunAt)
+
+        // 真正到点触发：启动时清空 nextRunAt（防止 5 秒重触发），结束时关闭一次性任务。
+        val scheduledStart = ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "run-sched",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                scheduledForAt = scheduledAt,
+                startedAt = scheduledAt,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            advanceSchedule = true,
+            nowMs = scheduledAt,
+            defaultZone = zone,
+            context = context,
+        )
+        assertTrue(scheduledStart?.enabled == true)
+        assertNull(scheduledStart?.nextRunAt)
+        assertNull(ScheduledTaskRepository.nextEnabledTask(context))
+
+        val afterScheduled = ScheduledTaskRepository.recordRunFinished(
+            run = ScheduledTaskRun(
+                id = "run-sched",
+                taskId = created.id,
+                triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                scheduledForAt = scheduledAt,
+                startedAt = scheduledAt,
+                finishedAt = scheduledAt + 10_000L,
+                status = ScheduledTaskRunStatus.DELIVERED,
+                summary = "已提醒",
+            ),
+            advanceSchedule = false,
+            nowMs = scheduledAt + 10_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertFalse(afterScheduled?.task?.enabled == true)
+        assertNull(afterScheduled?.task?.nextRunAt)
+    }
 }

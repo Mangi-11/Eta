@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.scheduler
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.PowerManager
+import androidx.annotation.VisibleForTesting
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.RootAccess
@@ -25,19 +26,25 @@ import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.ui.MainActivity
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 定时任务执行协调器。
@@ -49,14 +56,42 @@ import kotlinx.coroutines.launch
  */
 internal object ScheduledTaskRunner {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val alarmDispatchMutex = Mutex()
 
-    private data class ActiveExecution(
+    @VisibleForTesting
+    internal data class RuntimeDriver(
+        val nowMs: () -> Long = System::currentTimeMillis,
+        val defaultZone: () -> ZoneId = ZoneId::systemDefault,
+        val resolveModelConfig: suspend (ScheduledTask) -> AgentModelClient.ModelConfig? = ::resolveTaskModelConfig,
+        val runAgent: suspend (Context, AgentRuntimeWire.RunRequest) -> AgentRuntimeClient.RunOutcome = { ctx, req ->
+            AgentRuntimeClient(ctx, AndroidAgentLogger).run(req) { _ -> }
+        },
+        val cancelAgentRun: (Context, String) -> Unit = { ctx, runId ->
+            AgentRuntimeClient(ctx, AndroidAgentLogger).cancelRun(runId)
+        },
+    )
+
+    @Volatile
+    @VisibleForTesting
+    internal var driver: RuntimeDriver = RuntimeDriver()
+
+    @VisibleForTesting
+    internal fun resetForTests() {
+        activeByTaskId.values.forEach { it.job?.cancel() }
+        activeByTaskId.clear()
+        publishActiveTasks()
+        driver = RuntimeDriver()
+    }
+
+    private class ActiveExecution(
         val taskId: String,
         val runId: String,
-        val job: Job,
-        val timedOut: AtomicBoolean = AtomicBoolean(false),
-        val userCancelled: AtomicBoolean = AtomicBoolean(false),
-    )
+    ) {
+        @Volatile
+        var job: Job? = null
+        val timedOut = AtomicBoolean(false)
+        val userCancelled = AtomicBoolean(false)
+    }
 
     private val activeByTaskId = ConcurrentHashMap<String, ActiveExecution>()
     private val _activeTaskIds = MutableStateFlow<Set<String>>(emptySet())
@@ -69,19 +104,24 @@ internal object ScheduledTaskRunner {
         val active = activeByTaskId[taskId] ?: return false
         active.userCancelled.set(true)
         val appContext = context.applicationContext
+        val currentDriver = driver
         scope.launch {
-            runCatching {
-                AgentRuntimeClient(appContext, AndroidAgentLogger).cancelRun(active.runId)
+            try {
+                currentDriver.cancelAgentRun(appContext, active.runId)
+            } catch (_: Throwable) {
             }
-            active.job.cancel()
+            active.job?.cancel()
         }
         return true
     }
 
-    /** 系统闹钟触发入口：扫描全部到期任务并按漏跑/安静时段策略调度，再立刻同步下一次闹钟。 */
-    suspend fun onAlarmFired(context: Context) {
+    /** 系统闹钟触发入口：串行扫描到期任务、同步认领并推进排期后再统一同步下一次主闹钟。 */
+    suspend fun onAlarmFired(
+        context: Context,
+        nowMs: Long = driver.nowMs(),
+        defaultZone: ZoneId = driver.defaultZone(),
+    ) = alarmDispatchMutex.withLock {
         val appContext = context.applicationContext
-        val nowMs = System.currentTimeMillis()
         val dueTasks = ScheduledTaskRepository.dueTasks(nowMs, appContext)
         for (task in dueTasks) {
             val scheduledFor = task.nextRunAt ?: nowMs
@@ -89,15 +129,19 @@ internal object ScheduledTaskRunner {
                 task = task,
                 scheduledForAt = scheduledFor,
                 nowMs = nowMs,
+                defaultZone = defaultZone,
             )
             when (decision) {
                 is ScheduledTaskScheduleCalculator.MisfireDecision.Skip -> {
-                    recordSkippedAndAdvance(
+                    recordSkipped(
                         context = appContext,
                         task = task,
                         triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
                         scheduledForAt = scheduledFor,
                         reason = decision.reason,
+                        advanceSchedule = true,
+                        nowMs = nowMs,
+                        defaultZone = defaultZone,
                     )
                 }
                 ScheduledTaskScheduleCalculator.MisfireDecision.RunNow -> {
@@ -107,6 +151,8 @@ internal object ScheduledTaskRunner {
                         triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
                         scheduledForAt = scheduledFor,
                         advanceSchedule = true,
+                        startedAt = nowMs,
+                        defaultZone = defaultZone,
                     )
                 }
                 ScheduledTaskScheduleCalculator.MisfireDecision.RunCatchUp -> {
@@ -116,11 +162,13 @@ internal object ScheduledTaskRunner {
                         triggerSource = ScheduledTaskTriggerSource.MISFIRE_CATCHUP,
                         scheduledForAt = scheduledFor,
                         advanceSchedule = true,
+                        startedAt = nowMs,
+                        defaultZone = defaultZone,
                     )
                 }
             }
         }
-        ScheduledTaskAlarmScheduler.syncNextAlarm(appContext)
+        ScheduledTaskAlarmScheduler.syncNextAlarm(appContext, nowMs = nowMs)
     }
 
     /** 立即试跑（不修改原计划排期，也不受安静时段限制）。 */
@@ -137,6 +185,8 @@ internal object ScheduledTaskRunner {
             triggerSource = ScheduledTaskTriggerSource.MANUAL,
             scheduledForAt = null,
             advanceSchedule = false,
+            startedAt = driver.nowMs(),
+            defaultZone = driver.defaultZone(),
         )
         return if (launched) ManualTriggerResult.Started else ManualTriggerResult.AlreadyRunning
     }
@@ -153,137 +203,226 @@ internal object ScheduledTaskRunner {
         triggerSource: ScheduledTaskTriggerSource,
         scheduledForAt: Long?,
         advanceSchedule: Boolean,
+        startedAt: Long,
+        defaultZone: ZoneId,
     ): Boolean {
-        val startedAt = System.currentTimeMillis()
+        val currentDriver = driver
         val runId = "sched-${UUID.randomUUID()}"
+        val execution = ActiveExecution(taskId = task.id, runId = runId)
 
-        // 若上次运行仍在进行，记为跳过并推进下次排期，防止重叠并发。
-        if (activeByTaskId.containsKey(task.id)) {
+        // 先原子占坑防重入；若上次运行仍在进行，定时触发记为跳过并推进下次排期。
+        if (activeByTaskId.putIfAbsent(task.id, execution) != null) {
             if (advanceSchedule) {
-                recordSkippedAndAdvance(
+                recordSkipped(
                     context = context,
                     task = task,
                     triggerSource = triggerSource,
                     scheduledForAt = scheduledForAt,
                     reason = context.getString(R.string.scheduled_skip_overlap_running),
+                    advanceSchedule = true,
+                    nowMs = startedAt,
+                    defaultZone = defaultZone,
                 )
             }
             return false
         }
 
-        // 锁屏状态下保护物理主屏 GUI 任务：非手动触发、开启 GUI、无后台虚拟屏且锁屏时不硬闯。
-        if (triggerSource != ScheduledTaskTriggerSource.MANUAL &&
-            task.capabilities.guiTools &&
-            shouldDeferLockedGuiTask(context)
-        ) {
-            val reason = context.getString(R.string.scheduled_skip_locked_gui_deferred)
-            recordSkippedAndAdvance(
-                context = context,
-                task = task,
-                triggerSource = triggerSource,
-                scheduledForAt = scheduledForAt,
-                reason = reason,
-            )
-            ScheduledTaskNotificationManager.notifyGuiReadyForUser(context, task, reason)
-            return false
-        }
-
-        // 未开启「运行时显示进度通知」且设备具备免 FGS 后台网络豁免（电池无限制 / Root / 前台）时，
-        // 跳过 AgentExecutionService，仅持有有界 WakeLock 与绑定服务，实现运行时 0 通知静默执行。
         val leaseId = "scheduled:$runId"
-        val executionJobHolder = arrayOfNulls<ActiveExecution>(1)
-        val allowBoundFallback = RootAccess.isGranted
-        val needForegroundLease = task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
-        if (needForegroundLease) {
-            val fgsAcquired = AgentExecutionService.acquire(
-                context = context,
-                id = leaseId,
-                allowBoundFallback = allowBoundFallback,
+        var acquiredForegroundLease = false
+        var wakeLock: PowerManager.WakeLock? = null
+        var handedOffToJob = false
+
+        try {
+            // 锁屏状态下保护物理主屏 GUI 任务：非手动触发、开启 GUI、无后台虚拟屏且锁屏时不硬闯。
+            if (triggerSource != ScheduledTaskTriggerSource.MANUAL &&
+                task.capabilities.guiTools &&
+                shouldDeferLockedGuiTask(context)
             ) {
-                cancelRunningTask(context, task.id)
-            }
-            if (!fgsAcquired && !allowBoundFallback) {
-                recordSkippedAndAdvance(
+                val reason = context.getString(R.string.scheduled_skip_locked_gui_deferred)
+                recordSkipped(
                     context = context,
                     task = task,
                     triggerSource = triggerSource,
                     scheduledForAt = scheduledForAt,
-                    reason = context.getString(R.string.scheduled_skip_fgs_denied),
+                    reason = reason,
+                    advanceSchedule = advanceSchedule,
+                    nowMs = startedAt,
+                    defaultZone = defaultZone,
                 )
+                ScheduledTaskNotificationManager.notifyGuiReadyForUser(context, task, reason)
                 return false
             }
-        }
 
-        val timeoutMs = task.timeoutSeconds.coerceIn(
-            ScheduledTask.MIN_TIMEOUT_SECONDS,
-            ScheduledTask.MAX_TIMEOUT_SECONDS,
-        ) * 1000L
-        val wakeLock = acquireBoundedWakeLock(context, timeoutMs + 30_000L)
-
-        val job = scope.launch {
-            val execution = executionJobHolder[0]
-            try {
-                executeInternal(
-                    context = context,
-                    task = task,
-                    runId = runId,
-                    triggerSource = triggerSource,
-                    scheduledForAt = scheduledForAt,
-                    startedAt = startedAt,
-                    advanceSchedule = advanceSchedule,
-                    timeoutMs = timeoutMs,
-                    execution = execution,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                AndroidAgentLogger.warn("Scheduled task execution crashed: type=${failure.safeLogType()}")
-                val finishedAt = System.currentTimeMillis()
-                val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+            // 未配置可用模型时直接同步失败并推进排期，避免无意义拉起前台服务或与主闹钟同步抢跑。
+            val baseModelConfig = currentDriver.resolveModelConfig(task)
+            if (baseModelConfig == null) {
+                val message = context.getString(R.string.scheduled_error_no_model_configured)
                 val failedRun = ScheduledTaskRun(
                     id = runId,
                     taskId = task.id,
                     triggerSource = triggerSource,
                     scheduledForAt = scheduledForAt,
                     startedAt = startedAt,
-                    finishedAt = finishedAt,
+                    finishedAt = startedAt,
                     status = ScheduledTaskRunStatus.FAILED,
-                    summary = reason.take(300),
+                    summary = message,
                     notified = false,
                 )
                 val commit = ScheduledTaskRepository.recordRunFinished(
                     run = failedRun,
                     advanceSchedule = advanceSchedule,
-                    nowMs = finishedAt,
+                    nowMs = startedAt,
+                    defaultZone = defaultZone,
+                    rescheduleAlarm = !advanceSchedule,
                     context = context,
                 )
                 if (commit != null) {
                     ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
                         context = context,
                         task = commit.task,
-                        reason = commit.task.autoDisabledReason ?: reason,
+                        reason = commit.task.autoDisabledReason ?: message,
                         autoDisabled = commit.autoDisabledNow,
                     )
                 }
-            } finally {
-                ScheduledTaskRunReportRegistry.clear(runId)
-                activeByTaskId.remove(task.id)
+                return false
+            }
+
+            // 未开启「运行时显示进度通知」且设备具备免 FGS 后台网络豁免（电池无限制 / Root / 前台）时，
+            // 跳过 AgentExecutionService，仅持有有界 WakeLock 与绑定服务，实现运行时 0 通知静默执行。
+            val allowBoundFallback = RootAccess.isGranted
+            val needForegroundLease = task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
+            if (needForegroundLease) {
+                val fgsAcquired = AgentExecutionService.acquire(
+                    context = context,
+                    id = leaseId,
+                    allowBoundFallback = allowBoundFallback,
+                ) {
+                    cancelRunningTask(context, task.id)
+                }
+                if (!fgsAcquired && !allowBoundFallback) {
+                    recordSkipped(
+                        context = context,
+                        task = task,
+                        triggerSource = triggerSource,
+                        scheduledForAt = scheduledForAt,
+                        reason = context.getString(R.string.scheduled_skip_fgs_denied),
+                        advanceSchedule = advanceSchedule,
+                        nowMs = startedAt,
+                        defaultZone = defaultZone,
+                    )
+                    return false
+                }
+                acquiredForegroundLease = true
+            }
+
+            val timeoutMs = task.timeoutSeconds.coerceIn(
+                ScheduledTask.MIN_TIMEOUT_SECONDS,
+                ScheduledTask.MAX_TIMEOUT_SECONDS,
+            ) * 1000L
+            wakeLock = acquireBoundedWakeLock(context, timeoutMs + 30_000L)
+
+            val archiveKey = when (task.sessionMode) {
+                ScheduledTaskSessionMode.DEDICATED ->
+                    task.dedicatedConversationKey?.takeIf { it.isNotBlank() } ?: "task-${task.id}"
+                ScheduledTaskSessionMode.ISOLATED -> runId
+            }
+            val modelLabel = listOf(
+                baseModelConfig.providerName,
+                baseModelConfig.modelDisplayName.ifBlank { baseModelConfig.model },
+            ).filter { it.isNotBlank() }.joinToString(" / ")
+
+            // 在 onAlarmFired 同步下一次主闹钟前同步落库启动记录并推进排期，消除 5 秒重复触发。
+            ScheduledTaskRepository.recordRunStarted(
+                run = ScheduledTaskRun(
+                    id = runId,
+                    taskId = task.id,
+                    triggerSource = triggerSource,
+                    scheduledForAt = scheduledForAt,
+                    startedAt = startedAt,
+                    status = ScheduledTaskRunStatus.RUNNING,
+                    archiveConversationKey = archiveKey,
+                    modelLabel = modelLabel,
+                ),
+                advanceSchedule = advanceSchedule,
+                nowMs = startedAt,
+                defaultZone = defaultZone,
+                context = context,
+            )
+
+            val heldWakeLock = wakeLock
+            val heldForegroundLease = acquiredForegroundLease
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    executeInternal(
+                        context = context,
+                        task = task,
+                        runId = runId,
+                        triggerSource = triggerSource,
+                        scheduledForAt = scheduledForAt,
+                        startedAt = startedAt,
+                        defaultZone = defaultZone,
+                        timeoutMs = timeoutMs,
+                        baseModelConfig = baseModelConfig,
+                        archiveKey = archiveKey,
+                        modelLabel = modelLabel,
+                        execution = execution,
+                        currentDriver = currentDriver,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    AndroidAgentLogger.warn("Scheduled task execution crashed: type=${failure.safeLogType()}")
+                    val finishedAt = currentDriver.nowMs()
+                    val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+                    val failedRun = ScheduledTaskRun(
+                        id = runId,
+                        taskId = task.id,
+                        triggerSource = triggerSource,
+                        scheduledForAt = scheduledForAt,
+                        startedAt = startedAt,
+                        finishedAt = finishedAt,
+                        status = ScheduledTaskRunStatus.FAILED,
+                        summary = reason.take(300),
+                        notified = false,
+                        archiveConversationKey = archiveKey,
+                        modelLabel = modelLabel,
+                    )
+                    val commit = ScheduledTaskRepository.recordRunFinished(
+                        run = failedRun,
+                        advanceSchedule = false,
+                        nowMs = finishedAt,
+                        defaultZone = defaultZone,
+                        context = context,
+                    )
+                    if (commit != null) {
+                        ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
+                            context = context,
+                            task = commit.task,
+                            reason = commit.task.autoDisabledReason ?: reason,
+                            autoDisabled = commit.autoDisabledNow,
+                        )
+                    }
+                } finally {
+                    ScheduledTaskRunReportRegistry.clear(runId)
+                    activeByTaskId.remove(task.id, execution)
+                    publishActiveTasks()
+                    if (heldForegroundLease) AgentExecutionService.release(leaseId)
+                    releaseWakeLockSafely(heldWakeLock)
+                }
+            }
+            execution.job = job
+            handedOffToJob = true
+            publishActiveTasks()
+            job.start()
+            return true
+        } finally {
+            if (!handedOffToJob) {
+                activeByTaskId.remove(task.id, execution)
                 publishActiveTasks()
-                if (needForegroundLease) AgentExecutionService.release(leaseId)
+                if (acquiredForegroundLease) AgentExecutionService.release(leaseId)
                 releaseWakeLockSafely(wakeLock)
             }
         }
-        val active = ActiveExecution(taskId = task.id, runId = runId, job = job)
-        executionJobHolder[0] = active
-        val previous = activeByTaskId.putIfAbsent(task.id, active)
-        if (previous != null) {
-            job.cancel()
-            if (needForegroundLease) AgentExecutionService.release(leaseId)
-            releaseWakeLockSafely(wakeLock)
-            return false
-        }
-        publishActiveTasks()
-        return true
     }
 
     private suspend fun executeInternal(
@@ -293,65 +432,14 @@ internal object ScheduledTaskRunner {
         triggerSource: ScheduledTaskTriggerSource,
         scheduledForAt: Long?,
         startedAt: Long,
-        advanceSchedule: Boolean,
+        defaultZone: ZoneId,
         timeoutMs: Long,
-        execution: ActiveExecution?,
+        baseModelConfig: AgentModelClient.ModelConfig,
+        archiveKey: String,
+        modelLabel: String,
+        execution: ActiveExecution,
+        currentDriver: RuntimeDriver,
     ) {
-        val archiveKey = when (task.sessionMode) {
-            ScheduledTaskSessionMode.DEDICATED ->
-                task.dedicatedConversationKey?.takeIf { it.isNotBlank() } ?: "task-${task.id}"
-            ScheduledTaskSessionMode.ISOLATED -> runId
-        }
-        val baseModelConfig = resolveTaskModelConfig(task)
-        if (baseModelConfig == null) {
-            val finishedAt = System.currentTimeMillis()
-            val message = context.getString(R.string.scheduled_error_no_model_configured)
-            val failedRun = ScheduledTaskRun(
-                id = runId,
-                taskId = task.id,
-                triggerSource = triggerSource,
-                scheduledForAt = scheduledForAt,
-                startedAt = startedAt,
-                finishedAt = finishedAt,
-                status = ScheduledTaskRunStatus.FAILED,
-                summary = message,
-                notified = false,
-            )
-            val commit = ScheduledTaskRepository.recordRunFinished(
-                run = failedRun,
-                advanceSchedule = advanceSchedule,
-                nowMs = finishedAt,
-                context = context,
-            )
-            if (commit != null) {
-                ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
-                    context = context,
-                    task = commit.task,
-                    reason = commit.task.autoDisabledReason ?: message,
-                    autoDisabled = commit.autoDisabledNow,
-                )
-            }
-            return
-        }
-
-        val modelLabel = listOf(baseModelConfig.providerName, baseModelConfig.modelDisplayName.ifBlank { baseModelConfig.model })
-            .filter { it.isNotBlank() }
-            .joinToString(" / ")
-
-        ScheduledTaskRepository.recordRunStarted(
-            run = ScheduledTaskRun(
-                id = runId,
-                taskId = task.id,
-                triggerSource = triggerSource,
-                scheduledForAt = scheduledForAt,
-                startedAt = startedAt,
-                status = ScheduledTaskRunStatus.RUNNING,
-                archiveConversationKey = archiveKey,
-                modelLabel = modelLabel,
-            ),
-            context = context,
-        )
-
         val runContext = ScheduledTaskRunContext(
             taskId = task.id,
             taskName = task.name,
@@ -387,24 +475,51 @@ internal object ScheduledTaskRunner {
             modelSessionId = archiveKey,
         )
 
-        // 硬超时看门狗：超出单次任务墙钟预算时主动取消 Runtime run，防止无限耗电或死循环。
-        val watchdog = scope.launch {
-            delay(timeoutMs)
-            execution?.timedOut?.set(true)
-            runCatching {
-                AgentRuntimeClient(context, AndroidAgentLogger).cancelRun(runId)
+        val runOutcome = if (execution.userCancelled.get()) {
+            AgentRuntimeClient.RunOutcome.Completed(
+                AgentRuntimeWire.RunResult(
+                    runId = runId,
+                    ok = false,
+                    content = "",
+                    error = context.getString(R.string.scheduled_run_cancelled_summary),
+                    contextSnapshotRef = runId,
+                ),
+            )
+        } else {
+            // 硬超时看门狗：超出单次任务墙钟预算时主动取消 Runtime run，防止无限耗电或死循环。
+            val watchdog = scope.launch {
+                delay(timeoutMs)
+                execution.timedOut.set(true)
+                try {
+                    currentDriver.cancelAgentRun(context, runId)
+                } catch (_: Throwable) {
+                }
             }
-        }
-        val runOutcome = try {
-            AgentRuntimeClient(context, AndroidAgentLogger).run(request) { _ -> }
-        } finally {
-            watchdog.cancel()
+            try {
+                currentDriver.runAgent(context, request)
+            } catch (cancelled: CancellationException) {
+                if (!execution.userCancelled.get()) throw cancelled
+                AgentRuntimeClient.RunOutcome.Completed(
+                    AgentRuntimeWire.RunResult(
+                        runId = runId,
+                        ok = false,
+                        content = "",
+                        error = context.getString(R.string.scheduled_run_cancelled_summary),
+                        contextSnapshotRef = runId,
+                    ),
+                )
+            } finally {
+                watchdog.cancel()
+            }
         }
         val runResult = when (runOutcome) {
             is AgentRuntimeClient.RunOutcome.Completed -> runOutcome.result
             AgentRuntimeClient.RunOutcome.Detached -> {
                 // 定时任务执行器自身持有运行记录与看门狗，等待意外中断时显式取消孤儿运行，保持库与 Runtime 一致。
-                runCatching { AgentRuntimeClient(context, AndroidAgentLogger).cancelRun(runId) }
+                try {
+                    currentDriver.cancelAgentRun(context, runId)
+                } catch (_: Throwable) {
+                }
                 AgentRuntimeWire.RunResult(
                     runId = runId,
                     ok = false,
@@ -415,10 +530,10 @@ internal object ScheduledTaskRunner {
             }
         }
 
-        val finishedAt = System.currentTimeMillis()
+        val finishedAt = currentDriver.nowMs()
         val reported = ScheduledTaskRunReportRegistry.consume(runId)
-        val timedOut = execution?.timedOut?.get() == true
-        val userCancelled = execution?.userCancelled?.get() == true
+        val timedOut = execution.timedOut.get()
+        val userCancelled = execution.userCancelled.get()
 
         val (status, summary, shouldNotifySuccess) = when {
             timedOut -> Triple(
@@ -480,12 +595,15 @@ internal object ScheduledTaskRunner {
         }
 
         val committedRun = finalRun.copy(notified = notified)
-        val commit = ScheduledTaskRepository.recordRunFinished(
-            run = committedRun,
-            advanceSchedule = advanceSchedule,
-            nowMs = finishedAt,
-            context = context,
-        )
+        val commit = withContext(NonCancellable) {
+            ScheduledTaskRepository.recordRunFinished(
+                run = committedRun,
+                advanceSchedule = false,
+                nowMs = finishedAt,
+                defaultZone = defaultZone,
+                context = context,
+            )
+        }
         if (commit != null && status.countsAsFailure) {
             ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
                 context = context,
@@ -496,14 +614,16 @@ internal object ScheduledTaskRunner {
         }
     }
 
-    private suspend fun recordSkippedAndAdvance(
+    private suspend fun recordSkipped(
         context: Context,
         task: ScheduledTask,
         triggerSource: ScheduledTaskTriggerSource,
         scheduledForAt: Long?,
         reason: String,
+        advanceSchedule: Boolean,
+        nowMs: Long,
+        defaultZone: ZoneId,
     ) {
-        val nowMs = System.currentTimeMillis()
         val skippedRun = ScheduledTaskRun(
             id = "sched-skip-${UUID.randomUUID()}",
             taskId = task.id,
@@ -517,8 +637,10 @@ internal object ScheduledTaskRunner {
         )
         ScheduledTaskRepository.recordRunFinished(
             run = skippedRun,
-            advanceSchedule = true,
+            advanceSchedule = advanceSchedule,
             nowMs = nowMs,
+            defaultZone = defaultZone,
+            rescheduleAlarm = false,
             context = context,
         )
     }
@@ -616,8 +738,9 @@ internal object ScheduledTaskRunner {
 
     private fun releaseWakeLockSafely(wakeLock: PowerManager.WakeLock?) {
         if (wakeLock == null) return
-        runCatching {
+        try {
             if (wakeLock.isHeld) wakeLock.release()
+        } catch (_: Throwable) {
         }
     }
 
