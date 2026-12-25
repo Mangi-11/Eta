@@ -343,7 +343,6 @@
   <string name="ui_eta_system_assistant_003e9b">數位助理應用</string>
   <string name="ui_lsposed_service_is_not_connected_44734d">LSPosed 服務未連線</string>
   <string name="ui_linux_tool_environment_314d22">Linux 工具環境</string>
-  <string name="ui_the_entire_contents_of_memory_md_will_be_deleted_and_83a8ac">將清空所有已儲存的記憶，此操作無法復原。</string>
   <string name="ui_provider_does_not_exist_83cee6">提供商不存在</string>
   <string name="ui_search_in_one_turn_179584">圈選搜尋</string>
   <string name="ui_contextual_usage_d12810">內容用量</string>
@@ -355,7 +354,6 @@
   <string name="ui_allows_the_model_to_call_web_searches_provided_by_th_2f752f">允許模型呼叫 Provider 提供的網頁搜尋</string>
   <string name="ui_allow_reading_of_sensitive_device_information_feaec0">允許讀取敏感裝置資訊</string>
   <string name="ui_about_bed172">關於</string>
-  <string name="ui_after_closing_no_memory_will_be_injected_and_the_mod_db3d23">關閉後暫停讀取與寫入，不刪除現有內容</string>
   <string name="ui_built_in_09ceea">內建</string>
   <string name="ui_built_in_skills_1ceedf">內建</string>
   <string name="ui_analyze_current_screen_ebf08f">分析目前螢幕</string>
@@ -372,7 +370,6 @@
   <string name="ui_enable_this_provider_683a76">啟用</string>
   <string name="ui_enable_terminal_file_tools_18bb43">啟用終端機/檔案工具</string>
   <string name="ui_enable_web_browsing_tools_8b6b03">啟用網頁搜尋、讀取與瀏覽器</string>
-  <string name="ui_enable_memory_4b69b7">啟用記憶</string>
   <string name="ui_enable_device_direct_tools_e2d595">啟用裝置直達工具</string>
   <string name="ui_back_to_bottom_32282e">回到底部</string>
   <string name="ui_copy_4edd1d">複製</string>
@@ -424,14 +421,12 @@
   <string name="permission_app_list_summary">辨識並開啟裝置上已安裝的應用程式</string>
   <string name="ui_permission_health_3048bb">權限管理</string>
   <string name="ui_check_memory_pressure_2d9600">查看記憶體壓力</string>
-  <string name="ui_core_memory_injection_budget_48b5d5">自動讀取上限</string>
   <string name="ui_model_provider_e8c7f5">模型供應商</string>
   <string name="ui_model_management_183414">模型管理</string>
   <string name="ui_test_connection_10b7d8">測試連線</string>
   <string name="ui_browse_the_web_da7afb">瀏覽網頁</string>
   <string name="ui_add_custom_model_a5ddc0">新增自訂模型</string>
   <string name="ui_add_attachment_dba9e8">新增附件</string>
-  <string name="ui_clear_all_memory_a43bd3">清空全部記憶？</string>
   <string name="ui_about_github_star_title">原始碼</string>
   <string name="ui_about_github_star_hint">如果 Eta 幫到了你，請在 GitHub 點個 Star，這對我們意義重大</string>
   <string name="ui_about_version_title">版本</string>
@@ -583,7 +578,6 @@
   <string name="state_unable_to_read_skill_pack_a53563">無法讀取 Skill 包</string>
   <string name="state_accessibility_permissions_f80103">無障礙服務</string>
   <string name="state_replacement_confirmation_has_expired_please_select_t_fce9f2">替換確認已失效，請重新選擇 ZIP 檔案。</string>
-  <string name="state_core_memory_is_automatically_injected_and_detailed_c_07232b">核心記憶自動注入，詳細內容由模型按需檢索</string>
   <string name="state_model_increments_tool_calls_and_final_results_are_sy_3f2321">模型增量、工具呼叫和最終結果會同步到目前對話</string>
   <string name="state_streaming_events_360e09">串流事件</string>
   <string name="state_used_to_read_recently_opened_applications_and_foregr_73e796">讀取最近開啟的應用程式與前景時長</string>
@@ -912,8 +906,6 @@
   <string name="state_ui_natively_bounded_storage_of_last_7_days_of_notif_ca7f01">本機保留最近 7 天，依需求讀取</string>
   <string name="state_ui_model_switching_failed_please_try_again_later_4af439">模型切換失敗，請稍後重試</string>
   <string name="state_ui_system_location_service_is_turned_off_3902e7">系統定位服務已關閉</string>
-  <string name="state_ui_memory_save_failed_1f501e">記憶儲存失敗</string>
-  <string name="state_ui_memory_saved_a2c61c">記憶已儲存</string>
   <string name="state_ui_memory_cleared_b415bb">記憶已清空</string>
   <string name="state_ui_memory_switch_failed_to_save_83b5d6">記憶開關儲存失敗</string>
   <string name="state_ui_memory_clearing_failed_7f0aba">記憶清空失敗</string>
@@ -1105,7 +1097,7 @@
   <string name="skills_choose_zip">選擇 ZIP Skill 包</string>
   <string name="skills_replace_summary">已有使用者 Skill「%1$s」（%2$s）。取代後會覆寫其目前的所有檔案。</string>
   <string name="settings_context_extensions">上下文與擴充</string>
-  <string name="settings_conversation_memory">對話與記憶</string>
+  <string name="settings_conversation_memory">對話</string>
   <string name="settings_extensions">擴充</string>
   <string name="settings_permissions_enhancements">權限與增強</string>
   <string name="settings_llm_providers">LLM 供應商</string>
@@ -1132,7 +1124,6 @@
   <string name="context_compact_action">壓縮上下文</string>
   <string name="settings_auto_compaction">自動壓縮上下文</string>
   <string name="context_usage_description">內容用量：%1$s</string>
-  <string name="memory_budget_summary">每次對話自動攜帶最多 %1$s 字，其餘按需讀取</string>
   <string name="memory_over_limit">已超過 1 MiB 上限，請刪減內容</string>
   <string name="memory_unsaved_changes">尚未儲存的變更</string>
   <string name="memory_saving">儲存中</string>
@@ -1389,9 +1380,6 @@
   <string name="tool_details_expand">展開工具詳情</string>
   <string name="tool_details_collapse">收合工具詳情</string>
   <string name="shared_folders_picker_no_subfolders">此處沒有子資料夾</string>
-  <string name="memory_empty_title">還沒有記憶</string>
-  <string name="memory_mode_preview">預覽</string>
-  <string name="memory_mode_edit">編輯</string>
   <string name="memory_discard">放棄</string>
   <string name="chat_character_input_hint">對%1$s說點什麼…</string>
   <string name="chat_character_typing">%1$s 正在回覆…</string>
@@ -1534,7 +1522,7 @@
   <string name="settings_subagents_summary">獨立上下文的平行委派、模型與執行上限</string>
   <string name="settings_characters_summary">相容酒館生態，支援角色卡與世界書</string>
   <string name="settings_virtual_display_summary">在離屏虛擬顯示中執行 GUI 自動化，不打斷前景</string>
-  <string name="settings_auto_default_assistant_summary">保持所選目標（Eta 或 Gemini）為預設助理，防止被重設</string>
+  <string name="settings_auto_default_assistant_summary">防止所選預設助理被系統重設</string>
   <string name="settings_enforce_accessibility_summary">防止系統背景回收或自動關閉無障礙服務</string>
   <string name="project_section_title">專案</string>
   <string name="project_create">新建專案</string>

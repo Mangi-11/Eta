@@ -252,6 +252,9 @@ fun ConversationSidePaneScaffold(
                             onOpenModelProviders = onOpenModelProviders,
                             onOpenScheduledTasks = onOpenScheduledTasks,
                             onOpenPermissions = onOpenPermissions,
+                            onRequestCloseDrawer = {
+                                if (!isDocked) closePane()
+                            },
                             showEdgeBorder = !isDocked,
                             modifier = Modifier
                                 .focusProperties { onEnter = { if (!isPanelRevealed) cancelFocusChange() } }

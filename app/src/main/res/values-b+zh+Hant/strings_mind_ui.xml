@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 主動智能與記憶 -->
+    <string name="mind_studio_title">主動智能與記憶</string>
+    <string name="mind_tab_focus">主動跟進</string>
+    <string name="mind_tab_memory">長期記憶</string>
+    <string name="mind_tab_rapport">提醒偏好</string>
+
+    <!-- 設定頁副標題與狀態 -->
+    <string name="mind_settings_entry_summary">長期記憶、本機動態感知與背景主動探索</string>
+    <string name="mind_settings_badge_tracking">%1$d 項跟進</string>
+    <string name="mind_settings_summary_disabled">已關閉</string>
+
+    <!-- 側欄主動提醒與首頁卡片 -->
+    <string name="mind_inbox_section_title">主動提醒</string>
+    <string name="mind_inbox_dismiss_desc">忽略此條提醒</string>
+    <string name="mind_quiet_desk_focus_line">正在替你跟進 %1$d 件事</string>
+    <string name="mind_quiet_desk_sheet_title">正在跟進的事項</string>
+    <string name="mind_quiet_desk_sheet_topics">正在跟進</string>
+    <string name="mind_quiet_desk_sheet_briefs">近期探索筆記</string>
+    <string name="mind_quiet_desk_sheet_empty">目前還沒有正在跟進的事項。</string>
+
+    <!-- Agent 主動發起的對話 -->
+    <string name="mind_proactive_origin_fallback">背景自動探索</string>
+    <string name="mind_proactive_origin_sheet_title">提醒緣由與探索筆記</string>
+    <string name="mind_proactive_origin_section">觸發原因</string>
+    <string name="mind_proactive_action_view_brief">查看探索筆記</string>
+    <string name="mind_proactive_action_approve_format">確認執行 · %1$s</string>
+    <string name="mind_proactive_action_reject">暫不執行</string>
+    <string name="mind_proactive_action_stop_tracking">不用盯這事了</string>
+    <string name="mind_proactive_action_stopped_feedback">已停止跟進這件事</string>
+    <string name="mind_proactive_pending_running">正在執行…</string>
+    <string name="mind_proactive_pending_executed">已確認並執行</string>
+    <string name="mind_proactive_pending_rejected">已取消</string>
+    <string name="mind_proactive_pending_expired">已過期</string>
+    <string name="mind_proactive_pending_failed">執行未成功</string>
+    <string name="mind_proactive_input_placeholder">繼續聊聊，或交代下一步怎麼跟進…</string>
+
+    <!-- 探索筆記閱讀與匯出 -->
+    <string name="mind_brief_sheet_title">探索筆記</string>
+    <string name="mind_brief_loading">正在讀取筆記…</string>
+    <string name="mind_brief_not_found">這篇探索筆記已被刪除或不存在。</string>
+    <string name="mind_brief_export_workspace">匯出到工作區</string>
+    <string name="mind_brief_exported_hint">已匯出至 workspace/briefs/%1$s.md</string>
+    <string name="mind_brief_export_failed">匯出到工作區失敗</string>
+    <string name="mind_brief_delete_title">刪除探索筆記</string>
+    <string name="mind_brief_delete_summary">確認刪除「%1$s」並停止後續跟進嗎？</string>
+
+    <!-- 頂欄與手動整理 -->
+    <string name="mind_action_pulse_now">立即整理</string>
+    <string name="mind_action_history">歷史版本</string>
+    <string name="mind_menu_raw_markdown">編輯 Markdown</string>
+    <string name="mind_menu_structured_view">返回閱讀檢視</string>
+    <string name="mind_menu_scope_settings">感知與通知設定</string>
+    <string name="mind_menu_clear_volume">清空目前頁</string>
+    <string name="mind_pulse_running_prefix">正在整理 · %1$s</string>
+    <string name="mind_pulse_running_default">梳理近期對話與動態…</string>
+    <string name="mind_pulse_completed_default">背景整理已完成</string>
+
+    <!-- 分組、條目與長期記憶文件檢視 -->
+    <string name="mind_section_active">正在跟進</string>
+    <string name="mind_section_recent">近期動態</string>
+    <string name="mind_section_seeds">待辦想法</string>
+    <string name="mind_section_core_memory">核心記憶</string>
+    <string name="mind_section_boundaries">打擾時機</string>
+    <string name="mind_section_style">回覆風格</string>
+    <string name="mind_section_calibration">偏好記錄</string>
+    <string name="mind_focus_intro">記錄正在跟進的事項、近期動態和待辦想法，可隨時修改或刪除。</string>
+    <string name="mind_memory_intro">對話時會自動參考的核心個人資訊與長期偏好（單次最多帶入 %1$s 字）。</string>
+    <string name="mind_rapport_intro">約定 Eta 什麼時候主動提醒你，以及你偏好的回報方式。</string>
+    <string name="mind_memory_empty_title">暫無長期記憶</string>
+    <string name="mind_memory_empty_hint">在對話中告訴 Eta 需要記住的資訊，或點擊此處直接編寫。</string>
+    <string name="mind_section_briefs_title">探索筆記</string>
+    <string name="mind_section_briefs_empty">背景替你探索資料或做完方案對比後，詳細筆記會留在這裡。</string>
+    <string name="mind_section_empty_hint">暫無記錄</string>
+    <string name="mind_section_empty_active">暫無跟進事項</string>
+    <string name="mind_section_empty_recent">暫無近期動態</string>
+    <string name="mind_section_empty_seeds">暫無待辦想法</string>
+    <string name="mind_item_add_action">新增記錄</string>
+    <string name="mind_item_add_to_section_desc">新增到%1$s</string>
+    <string name="mind_item_add_title">新增到「%1$s」</string>
+    <string name="mind_item_edit_title">編輯記錄</string>
+    <string name="mind_item_input_hint">輸入要記住的事實、待辦或提醒偏好…</string>
+    <string name="mind_item_fade_until">保留至 %1$s</string>
+    <string name="mind_item_forget_action">刪除</string>
+    <string name="mind_item_forget_title">刪除這條記錄</string>
+    <string name="mind_item_forget_summary">刪除後將同步清理相關提醒，且 30 天內不再從歷史對話中重複擷取。</string>
+    <string name="mind_item_forgotten_notice">已刪除</string>
+    <string name="mind_raw_placeholder_focus"># 主動跟進&#10;&#10;## 正在跟進&#10;- 範例：週五前跟進報銷審批&#10;&#10;## 近期動態&#10;&#10;## 待辦想法</string>
+    <string name="mind_raw_placeholder_rapport"># 提醒偏好&#10;&#10;## 打擾時機&#10;- 有新進展或時間衝突時再主動提醒&#10;&#10;## 回覆風格&#10;&#10;## 偏好記錄</string>
+
+    <!-- 原始碼編輯與並行衝突保護 -->
+    <string name="mind_clear_volume_title">清空「%1$s」</string>
+    <string name="mind_clear_volume_summary">將清空 %1$s 的目前內容；清空前會自動儲存一份歷史快照，可隨時找回。</string>
+    <string name="mind_conflict_title">內容已在背景更新</string>
+    <string name="mind_conflict_summary">編輯期間 %1$s 有新內容寫入。你的修改已保留在編輯器中，是否載入最新內容重新核對？</string>
+    <string name="mind_conflict_reload">載入最新內容</string>
+    <string name="mind_conflict_keep_draft">保留目前修改</string>
+    <string name="mind_notice_conflict_reloaded">內容剛剛在背景更新，已重新整理最新清單，請重新修改</string>
+    <string name="mind_notice_saved">已儲存</string>
+    <string name="mind_notice_save_failed">儲存失敗，請稍後重試</string>
+    <string name="mind_notice_over_limit">內容超出長度上限</string>
+    <string name="mind_notice_rolled_back">已恢復到所選歷史版本</string>
+    <string name="mind_notice_rollback_failed">恢復歷史版本失敗，請重新整理後重試</string>
+
+    <!-- 歷史版本面板 -->
+    <string name="mind_history_sheet_title">「%1$s」歷史版本</string>
+    <string name="mind_history_sheet_subtitle">本機自動保留最近 10 次修改前的快照，點擊條目可預覽內容，隨時一鍵恢復。</string>
+    <string name="mind_history_empty">暫無歷史修改記錄。</string>
+    <string name="mind_history_meta_lines">%1$d 行 · %2$s</string>
+    <string name="mind_history_rollback_action">恢復此版</string>
+    <string name="mind_history_reason_manual">手動修改</string>
+    <string name="mind_history_reason_pulse">背景自動整理</string>
+    <string name="mind_history_reason_rollback">恢復歷史版本</string>
+    <string name="mind_history_reason_forget">刪除記錄</string>
+    <string name="mind_history_reason_update">內容更新</string>
+
+    <!-- 感知與通知設定面板 -->
+    <string name="mind_scope_sheet_title">感知與通知設定</string>
+    <string name="mind_scope_master_title">背景主動關注</string>
+    <string name="mind_scope_master_summary">在對話結束後和閒置時段自動整理待辦與近期動態，有新發現時放在首頁與側欄。</string>
+    <string name="mind_scope_memory_title">對話中帶入長期記憶</string>
+    <string name="mind_scope_memory_summary">在對話時自動參考 MEMORY.md 中的個人資訊與長期偏好。</string>
+    <string name="mind_scope_multisource_title">結合本機通知與日程</string>
+    <string name="mind_scope_multisource_summary">在本機離線結合近期通知、日曆和便箋，輔助識別時間變動或未處理事項。</string>
+    <string name="mind_scope_notifications_title">重要進展傳送系統通知</string>
+    <string name="mind_scope_notifications_summary">僅在遇到時間衝突或重要新進展時傳送系統通知；一般發現只放在首頁不打擾。</string>
+    <string name="mind_scope_excluded_title">忽略的應用程式套件名稱</string>
+    <string name="mind_scope_excluded_summary">來自以下應用程式的通知與使用記錄不會參與背景動態整理。</string>
+    <string name="mind_scope_excluded_placeholder">每行一個套件名稱，如 com.example.app</string>
+    <string name="mind_scope_excluded_save">儲存清單</string>
+
+    <!-- 背景執行階段、系統通知與對話工具軌跡摘要 -->
+    <string name="mind_pulse_stage_signals">正在梳理近期動態…</string>
+    <string name="mind_pulse_stage_orient">正在整理關注與記憶…</string>
+    <string name="mind_pulse_stage_research">正在探索事項（%1$d/%2$d）：%3$s</string>
+    <string name="mind_pulse_summary_no_model">尚未設定可用模型，請先在模型設定中啟用服務商</string>
+    <string name="mind_pulse_summary_failed">本次整理未完成，稍後將在閒置時重試</string>
+    <string name="mind_pulse_part_delivered">新增 %1$d 條主動提醒</string>
+    <string name="mind_pulse_part_briefs">儲存 %1$d 篇探索筆記</string>
+    <string name="mind_pulse_part_focus">更新 %1$d 項關注</string>
+    <string name="mind_pulse_part_memory">更新 %1$d 條長期記憶</string>
+    <string name="mind_pulse_summary_reviewed_quiet">已整理 %1$d 條近期動態，目前無需打擾</string>
+    <string name="mind_pulse_summary_all_clear">整理完成，暫無新增提醒</string>
+    <string name="mind_silent_brief_saved_preview">已儲存探索筆記</string>
+
+    <string name="mind_notif_channel_name">主動關注與重要進展</string>
+    <string name="mind_notif_channel_desc">在確認重要進展、日程衝突或關鍵探索發現時發出簡明提醒</string>
+    <string name="mind_notif_public_title">Eta 新的關注進展</string>
+    <string name="mind_notif_public_body">解鎖後可查看詳細內容</string>
+    <string name="mind_notif_action_open">開啟對話</string>
+    <string name="mind_notif_action_mute">不用盯這事了</string>
+
+    <string name="trace_mind_vol_memory">長期記憶</string>
+    <string name="trace_mind_vol_focus">主動跟進</string>
+    <string name="trace_mind_vol_rapport">提醒偏好</string>
+    <string name="trace_mind_vol_briefs">探索筆記</string>
+    <string name="trace_mind_vol_all">主動智能與記憶</string>
+    <string name="trace_mind_arg_write_brief">儲存探索筆記</string>
+    <string name="trace_mind_arg_forget">刪除相關記錄</string>
+    <string name="trace_mind_search_target">檢索%1$s</string>
+    <string name="trace_mind_read_target">讀取%1$s</string>
+    <string name="trace_mind_add_target">記錄%1$s</string>
+    <string name="trace_mind_remove_target">移除%1$s</string>
+    <string name="trace_mind_clear_target">清空%1$s</string>
+    <string name="trace_mind_update_target">更新%1$s</string>
+    <string name="trace_mind_found_matches">找到 %1$d 條相關記錄</string>
+    <string name="trace_mind_no_matches">未找到符合記錄</string>
+    <string name="trace_mind_read_briefs_count">已讀取 %1$d 篇探索筆記</string>
+    <string name="trace_mind_no_briefs">暫無探索筆記</string>
+    <string name="trace_mind_read_done">已讀取%1$s</string>
+    <string name="trace_mind_unchanged">%1$s無變化</string>
+    <string name="trace_mind_updated_done">已更新%1$s</string>
+    <string name="trace_mind_added_done">已記錄到%1$s</string>
+    <string name="trace_mind_removed_done">已從%1$s移除條目</string>
+    <string name="trace_mind_cleared_done">已清空%1$s章節</string>
+    <string name="trace_mind_brief_exported_titled">已產生並匯出探索筆記《%1$s》</string>
+    <string name="trace_mind_brief_exported">已產生並匯出探索筆記</string>
+    <string name="trace_mind_brief_saved_titled">已儲存探索筆記《%1$s》</string>
+    <string name="trace_mind_brief_saved">已儲存探索筆記</string>
+    <string name="trace_mind_deleted_count">已刪除 %1$d 條相關記錄</string>
+    <string name="trace_mind_deleted_done">已刪除相關記錄</string>
+</resources>

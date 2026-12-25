@@ -4,12 +4,14 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.InetAddress
 import java.net.ProtocolException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -35,6 +37,11 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         .cookieJar(CookieJar.NO_COOKIES)
         .cache(null)
         .authenticator(okhttp3.Authenticator.NONE)
+        .dns { hostname ->
+            val resolved = Dns.SYSTEM.lookup(hostname)
+            threadOutboundGuard.get()?.validateResolvedAddresses(hostname, resolved)
+            resolved
+        }
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -72,6 +79,7 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             ensureActive()
+            threadOutboundGuard.get()?.validateUrl(url)
             if (!visited.add("$currentMethod:${url}")) throw WebRequestException("WEB_REDIRECT_LOOP", "网页重定向形成循环")
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw WebRequestException("WEB_TIMEOUT", "网页请求超时")
@@ -161,9 +169,29 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         activeCalls.forEach(Call::cancel)
     }
 
+    interface OutboundGuard {
+        fun validateUrl(url: HttpUrl)
+        fun validateResolvedAddresses(hostname: String, addresses: List<InetAddress>)
+    }
+
     companion object {
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         private const val MAX_REDIRECTS = 5
+        private val threadOutboundGuard = ThreadLocal<OutboundGuard?>()
+
+        fun <T> withThreadOutboundGuard(guard: OutboundGuard, block: () -> T): T {
+            val previous = threadOutboundGuard.get()
+            threadOutboundGuard.set(guard)
+            return try {
+                block()
+            } finally {
+                if (previous != null) {
+                    threadOutboundGuard.set(previous)
+                } else {
+                    threadOutboundGuard.remove()
+                }
+            }
+        }
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Eta/1.0 Mobile Safari/537.36"
         private const val DEFAULT_ACCEPT =

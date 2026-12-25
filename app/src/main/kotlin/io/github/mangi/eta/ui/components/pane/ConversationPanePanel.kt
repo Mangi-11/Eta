@@ -80,6 +80,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
+import io.github.mangi.eta.ui.model.ProactiveDispatchUi
 import io.github.mangi.eta.ui.model.ProjectSummaryUi
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -99,6 +100,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
@@ -179,6 +181,7 @@ internal fun ConversationPanePanel(
     onOpenModelProviders: () -> Unit,
     onOpenScheduledTasks: () -> Unit = {},
     onOpenPermissions: () -> Unit,
+    onRequestCloseDrawer: () -> Unit = {},
     showEdgeBorder: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -375,12 +378,49 @@ internal fun ConversationPanePanel(
                                 }
                             }
 
+                            val visibleProactiveInbox = if (!isSearching) {
+                                state.proactiveDispatches.take(3)
+                            } else {
+                                emptyList()
+                            }
+
+                            if (visibleProactiveInbox.isNotEmpty()) {
+                                item(key = "section-proactive-inbox") {
+                                    PaneSectionHeader(
+                                        label = stringResource(R.string.mind_inbox_section_title),
+                                        isFirstSection = true,
+                                        hasShortcutsAbove = true,
+                                        collapsible = false,
+                                        expanded = true,
+                                        dimmedBySelection = selectionProgressProvider,
+                                        onToggleExpand = {},
+                                    )
+                                }
+                                items(
+                                    items = visibleProactiveInbox,
+                                    key = { "proactive-${it.id}" },
+                                ) { dispatch ->
+                                    ProactiveInboxRow(
+                                        item = dispatch,
+                                        enabled = !selectionMode,
+                                        selectionProgress = selectionProgressProvider,
+                                        onClick = {
+                                            state.onOpenProactiveDispatch(dispatch)
+                                            onRequestCloseDrawer()
+                                        },
+                                        onDismiss = {
+                                            state.onDismissProactiveDispatch(dispatch.id)
+                                        },
+                                    )
+                                }
+                            }
+
                             if (pinnedConversations.isNotEmpty()) {
                                 val showPinnedItems = pinnedExpanded || selectionMode
                                 item(key = "section-pinned") {
                                     PaneSectionHeader(
                                         label = stringResource(R.string.conversation_section_pinned),
-                                        isFirstSection = true,
+                                        isFirstSection = visibleProactiveInbox.isEmpty(),
                                         hasShortcutsAbove = !isSearching,
                                         collapsible = !selectionMode,
                                         expanded = showPinnedItems,
@@ -432,7 +472,7 @@ internal fun ConversationPanePanel(
                                 item(key = "section-projects") {
                                     PaneSectionHeader(
                                         label = stringResource(R.string.project_section_title),
-                                        isFirstSection = pinnedConversations.isEmpty(),
+                                        isFirstSection = pinnedConversations.isEmpty() && visibleProactiveInbox.isEmpty(),
                                         hasShortcutsAbove = true,
                                         collapsible = !selectionMode,
                                         expanded = projectsExpanded,
@@ -810,6 +850,117 @@ private fun PaneShortcutsSection(
 private const val PROJECT_COLLAPSED_PREVIEW_LIMIT = 5
 // 子对话左缩进对齐上方项目文件夹名的文字首边缘（Folder 22dp + 间距 13dp）。
 private val ProjectChildIndent = ConversationPanelMetrics.ShortcutIconSize + ConversationPanelMetrics.ShortcutIconGap
+
+@Composable
+private fun ProactiveInboxRow(
+    item: ProactiveDispatchUi,
+    enabled: Boolean,
+    selectionProgress: () -> Float,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (isPressed && enabled) {
+            if (isDark) 0.06f else 0.045f
+        } else {
+            0f
+        },
+        animationSpec = tween(durationMillis = if (isPressed) 60 else 90),
+        label = "ProactiveInboxRowPress",
+    )
+    val rowBg = resolvePaneRowBackground(
+        activeColor = Color.Transparent,
+        highlightAlpha = 0f,
+        pressColor = if (isDark) Color.White else Color.Black,
+        pressAlpha = pressAlpha,
+    )
+    val dismissLabel = stringResource(R.string.mind_inbox_dismiss_desc)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
+            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ConversationPanelMetrics.RowMinHeight)
+                .squircleSurface(
+                    color = rowBg,
+                    cornerRadius = ConversationPanelMetrics.RowCornerRadius,
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(
+                    start = ConversationPanelMetrics.RowHorizontalPadding,
+                    end = 6.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(ConversationPanelMetrics.ActiveDotSize)
+                    .clip(CircleShape)
+                    .background(colors.primary),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = ConversationPanelMetrics.RowVerticalPadding),
+            ) {
+                Text(
+                    text = item.title,
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.preview.isNotBlank()) {
+                    Text(
+                        text = item.preview,
+                        style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
+                        color = colors.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClickLabel = dismissLabel,
+                        onClick = onDismiss,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                    contentDescription = dismissLabel,
+                    modifier = Modifier.size(14.dp),
+                    tint = colors.onSurfaceVariantActions,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun PaneSectionHeader(

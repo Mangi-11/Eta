@@ -5,8 +5,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.chat.AgentChatBody
 import io.github.mangi.eta.ui.components.chat.AgentConversationLoadState
 import io.github.mangi.eta.ui.components.chat.LocalCompactionHistorySummaries
@@ -19,6 +21,7 @@ import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.ConversationHistoryLoadState
 import io.github.mangi.eta.ui.model.AgentHomeAction
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
+import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.roleplayChatUi
 
 /**
@@ -59,6 +62,13 @@ internal fun AgentHomeScreen(
             }
             val compactionHistorySummaries = remember(state.history) {
                 extractCompactionHistoryIndex(state.history)
+            }
+            val resolvedPlaceholder = inputPlaceholderOverride ?: if (
+                state.proactiveLead != null && state.messages.none { it is UserMessageUi }
+            ) {
+                stringResource(R.string.mind_proactive_input_placeholder)
+            } else {
+                null
             }
             CompositionLocalProvider(
                 LocalRoleplayChat provides state.roleplayChatUi(),
@@ -118,9 +128,13 @@ internal fun AgentHomeScreen(
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = { onAction(AgentHomeAction.LoadEarlierMessages) },
                     onHistoryViewportChanged = { onAction(AgentHomeAction.HistoryViewportChanged(it)) },
+                    proactiveLead = state.proactiveLead,
+                    quietDeskDispatches = state.quietDeskDispatches,
+                    focusOverview = state.focusOverview,
+                    proactiveCallbacks = state.proactiveCallbacks,
                     isDrawerOpen = isDrawerOpen,
                     emptyContent = emptyContent,
-                    inputPlaceholderOverride = inputPlaceholderOverride,
+                    inputPlaceholderOverride = resolvedPlaceholder,
                     modifier = modifier,
                 )
             }

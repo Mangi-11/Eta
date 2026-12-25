@@ -26,7 +26,7 @@ internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: B
 }
 
 /**
- * 本地工具到对外分级的唯一映射。未登记的工具（记忆、Skills、Subagent、定时任务、生图、远程 MCP 等）
+ * 本地工具到对外分级的唯一映射。未登记的工具（记忆、心智书房 mind_*、Skills、Subagent、定时任务、生图、远程 MCP 等）
  * 一律不对外：新增工具必须在这里显式归类后才会出现在 Eta MCP 服务中。
  */
 internal object McpServerToolPolicy {

@@ -242,6 +242,32 @@ internal object BrowserWebViewController {
         }
     }
 
+    fun clearIsolatedProfileData(profileName: String, onDone: (() -> Unit)? = null) {
+        if (profileName.isBlank()) {
+            onDone?.invoke()
+            return
+        }
+        runCatching {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                onDone?.invoke()
+                return
+            }
+            val profile = ProfileStore.getInstance().getProfile(profileName)
+            if (profile == null) {
+                onDone?.invoke()
+                return
+            }
+            runCatching { profile.webStorage.deleteAllData() }
+            val cm = profile.cookieManager
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+                onDone?.invoke()
+            }
+        }.onFailure {
+            onDone?.invoke()
+        }
+    }
+
     private fun applyOffscreenPreRaster(view: WebView) {
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) {

@@ -2,6 +2,7 @@ package io.github.mangi.eta
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
@@ -76,6 +77,7 @@ internal class AppContainer(
                     context = appContext,
                 )
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 AndroidAgentLogger.warn(
                     "Scheduled task reconcile failed: type=${throwable.safeLogType()}",
                 )
@@ -90,10 +92,21 @@ internal class AppContainer(
             }
         }
         applicationScope.launch {
+            runCatching {
+                MindPulseCoordinator.initialize(appContext)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                AndroidAgentLogger.warn(
+                    "Agent mind pulse warmup failed: type=${throwable.safeLogType()}",
+                )
+            }
+        }
+        applicationScope.launch {
             linuxEnvironmentSettingsRepository.initialize(appContext)
             runCatching {
                 SkillRuntime.createIndexService(appContext).listInstalledSkills()
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 AndroidAgentLogger.warn(
                     "Agent skill index prewarm failed: type=${throwable.safeLogType()}",
                 )

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import io.github.mangi.eta.agent.mind.ProactiveActionGate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -71,6 +72,8 @@ internal object BrowserSessionRegistry {
                     val cacheCleaner = WebView(context.applicationContext)
                     try { cacheCleaner.clearCache(true) } finally { cacheCleaner.destroy() }
                     WebStorage.getInstance().deleteAllData()
+                    BrowserWebViewController.clearIsolatedProfileData("eta_subagent")
+                    BrowserWebViewController.clearIsolatedProfileData(ProactiveActionGate.ISOLATED_BROWSER_PROFILE)
                     CookieManager.getInstance().removeAllCookies {
                         try {
                             CookieManager.getInstance().flush()

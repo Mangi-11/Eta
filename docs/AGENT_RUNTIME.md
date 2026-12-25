@@ -174,6 +174,18 @@ MCP 地址由用户直接配置，HTTP、HTTPS、局域网与本机地址使用�
 
 记忆内容只作为可编辑背景，不具有指令优先级。记忆工具原始参数与结果可供当前 Agent Loop 使用，但对应工具调用在持久 transcript 中整体脱敏；运行事件只保存操作类型、行数、字节数和错误码，不保存正文或查询词。
 
+### 主动智能与三卷记忆体系
+
+在静态 `MEMORY.md` 之上，Eta 以三卷纯文本 Markdown 与受控探索笔记目录组成透明的「主动智能与记忆」仓库（`MindVaultRepository`），用户可在界面随时审阅、编辑、恢复历史版本或单条删除：
+
+- **三卷职责与容量边界**：`MEMORY.md`（1 MiB，委托 `AgentMemoryRepository` 存储）只承载跨周期稳定的身份画像与长期偏好，继续维持 `# 核心记忆` 在会话首轮固定注入，避免日间频繁变动击穿 `ConversationMemoryPins` 前缀缓存；`filesDir/mind/FOCUS.md`（128 KiB）按 `## 正在跟进 / ## 近期动态 / ## 待办想法` 记录随时间演化的动态事项与待办线索；`filesDir/mind/RAPPORT.md`（64 KiB）按 `## 打扰时机 / ## 回复风格 / ## 偏好记录` 保存主动提醒与沟通偏好；后台探索产物独立存放在 `filesDir/mind/briefs/<slug>.md`（单篇 64 KiB、上限 64 篇，`slug` 严格限定 `[a-z0-9][a-z0-9_-]{0,63}` 并核验非符号链接与 `canonicalPath`，可一键导出至用户工作区 `briefs/`）。三卷写入均采用 `AtomicFile` + SHA-256 `revision` 乐观并发检查，并在 `filesDir/mind/.history/<volume>/` 保留最近 10 版环形快照供对比与一键恢复。
+- **四级信任染色与级联遗忘**：所有输入按来源标记 `T0_USER_DIRECT`（界面直接编辑）、`T1_USER_UTTERANCE`（用户对话或语音本人表达）、`T2_OS_STRUCTURED`（日历等系统结构化记录）与 `T3_UNTRUSTED_EXTERNAL`（通知、短信、外部网页与屏幕文本）。仓库在代码边界阻止 `T3` 写入 `MEMORY.md`，并限定仅 `T0/T1` 可修改 `RAPPORT.md`。主对话公开 `mind_read`、`mind_update`、`mind_write_brief`、`mind_forget` 四个工具（绑定角色卡的虚构会话仅允许只读，硬拦截后三项写操作）。用户执行单条删除、删除探索笔记或调用 `mind_forget` 时，统一触发 `cascadeForget`：同步移除卷宗匹配条目与自由段落、清理关联探索笔记、将相关未读主动提醒置为 `DISMISSED` 并撤回系统通知，同时在 `mind_suppression_tombstones` 写入 30 天 TTL 的无明文 SHA-256 抑制墓碑（自动剥离列表前缀与过期日期标签归一化计算），杜绝残留通知或历史记录重扫导致已删线索回流。
+- **四阶后台主动管线**：
+  1. *Stage 0 多源增量拾遗*：按 `mind_ingest_watermarks` 游标读取非角色扮演且已结束的主对话、`eta_voice` 归档，以及（开启结合本机通知与日程时）7 天通知库（剔除验证码、常驻进度、媒体与 `mindExcludedPackages` 并折叠同包突发）、近期日历变动和可用的 ColorOS 系统记忆只读增量，全部经过 30 天抑制墓碑过滤。后台自动整理在系统省电模式、电量低于 20% 且未充电或滚动 24 小时后台 Token 预算耗尽时直接让路；导入备份时自动将全部恢复会话的水位线快进锚定至库尾，避免重扫旧历史。
+  2. *Stage 1 无工具定向与新陈代谢*：发起单次 `allowsTools = false` 的轻量裁决请求（`T3` 数据经标签转义包裹于不可信数据块内）：对现实新信号已证明解决的未读提醒自动置为 `AUTO_RESOLVED` 并撤回系统通知；结构化更新 `FOCUS.md`；仅在锁屏空闲无活跃会话或手动触发、且经 Kotlin 代码级校验满足非 `T3` 来源、词汇落地或双源独立印证条件时演进 `MEMORY.md`；最后挑选 `0..2` 个确需多步核实的事项进入后台探索，无实质价值则推进水位线静默结束。
+  3. *Stage 2 & 3 受限沙箱探索、`ProactiveActionGate` 与分级触达*：探索通过 `eta_mind_pulse` 静默运行（关闭供应商托管搜索、跳过前台服务通知），由纯 Kotlin 确定性门禁 `ProactiveActionGate` 执行三环拦截与污点防外泄——*Ring 0（自主放行）* 仅开放时间上下文、网页搜索与正文读取、独立只读离屏浏览器 Profile `eta_proactive`（禁止输入、填表、按键、弹窗确认及污染态点击跳转，运行结束销毁并清空独立 Profile Cookie 与存储）、排除 `read_credentials`（短信验证码与 Wi-Fi 密码）的本机只读查询及探索笔记沙箱写入；*Ring 1（非阻塞提案挂起）* 将单次日历新增/更新、新建便签、设闹钟与 `open_uri` 编码为 `PendingActionProposal` 挂入提醒并返回 `QUEUED_FOR_USER_APPROVAL`，待用户点击确认后在主屏确定性执行；*Ring 2（硬屏蔽）* 彻底拒绝终端/守护进程、系统写控制、删除动作、手机 GUI 操控、Skill 安装与外部 MCP。一旦本轮接触本机私密源或批次含 `T3` 通知上下文（`tainted = true`），网页抓取与浏览器导航仅允许精确访问本轮 `web_search` 返回的候选 URL 或用户 `T1` 显式提供的 URL（拦截任意附加查询参数外带、非标准 IP 与重定向/DNS 内网解析，返回 `EXFILTRATION_BLOCKED_BY_GATE`），且搜索词限制在 80 字以内并剥离手机号、卡号、邮箱与高熵令牌。
+  4. *先开口归档与负反馈退阶*：探索完成后经本机最新状态复核，以 `AgentExternalArchivePayload(agentInitiated = true, userText = "")` 保存首轮真实探索轨迹与开场结论（无有效回复与轨迹的空跑不落盘），并按 `SILENT / QUIET_DESK / NOTIFICATION` 写入 `mind_proactive_dispatches`。`NOTIFICATION` 级采用 `VISIBILITY_PRIVATE` 锁屏脱敏、夜间静默降级与负反馈回收；同一主题方向连续 2 次被忽略或点击「不用盯这事了」时，自动将该方向退阶写入 `RAPPORT.md` 的 `## 偏好记录`。
+
 ## 本地工具能力合同
 
 `AgentToolRequirements` 为每个本地工具声明 `NONE / PARTIAL / REQUIRED` Root 要求与无障碍、普通系统授权、ROM 条件；工具未登记元数据时不能进入模型目录。`AgentToolCapabilities` 每轮捕获设备条件，投影后的 Schema 用于 Provider 声明，Loop 据此确定本轮可调用的工具名称。元数据属于 Eta 内部，不扩展 Provider 协议。UI 聚合卡关联真实工具 ID，“全部能力”只改变展示。
@@ -320,7 +332,7 @@ Debian 安装基础工具时会刷新 `eta-apt` 入口，旧环境初始化中�
 
 ## 后台执行生命周期
 
-开启设置中的“运行期间保持屏幕常亮”（默认开启）且有任意未暂停的 Agent run 正在执行时，`AgentRuntimeService` 持有 `PowerManager.SCREEN_BRIGHT_WAKE_LOCK`（普通权限 `WAKE_LOCK`），切至其他应用时仍然有效。主界面可见时按运行状态设置窗口的 `FLAG_KEEP_SCREEN_ON`，在 `onStop()` 中清除。GUI 浮层通过 `View.keepScreenOn` 同步运行状态。全部运行暂停、停止、完成、失败、关闭开关或 Runtime 服务销毁时立即释放；不修改系统亮度和息屏时间，不唤醒已主动锁屏的设备。用户主动锁屏不取消后台任务，但 GUI 操作通常仍需亮屏、解锁。
+开启设置中的“运行期间保持屏幕常亮”（默认开启）且有任意未暂停的前台交互或显式任务 Agent run 正在执行时，`AgentRuntimeService` 持有 `PowerManager.SCREEN_BRIGHT_WAKE_LOCK`（普通权限 `WAKE_LOCK`），切至其他应用时仍然有效；静默后台运行（`eta_mind_pulse` 心智脉冲与静默投递的定时任务）排除在常亮统计之外，不持有亮屏唤醒锁，在满足免前台服务条件时零通知栏、零胶囊静默执行，并在一次性隔离运行结束时主动回收所属离屏 WebView 会话。主界面可见时按运行状态设置窗口的 `FLAG_KEEP_SCREEN_ON`，在 `onStop()` 中清除。GUI 浮层通过 `View.keepScreenOn` 同步运行状态。全部运行暂停、停止、完成、失败、关闭开关或 Runtime 服务销毁时立即释放；不修改系统亮度和息屏时间，不唤醒已主动锁屏的设备。用户主动锁屏不取消后台任务，但 GUI 操作通常仍需亮屏、解锁。
 
 `AgentExecutionService` 使用 `specialUse` 前台类型，为当前 Agent 运行、普通终端和 PRoot 后台进程持有任务引用。用户退出页面只断开 UI；最后一个任务结束时服务释放，通知中的停止操作回收它实际持有的任务。普通后台任务保持宿主 tracer 与输出读取，不能像 Root daemon 那样脱离 App 生命周期。Root daemon 保持原有独立生命周期，普通任务清理不会批量停止 Root daemon。Root 用户的原有 Runtime 绑定链路在新增前台服务启动受限时仍可继续，不因新增服务阻断厂商助手入口。
 
@@ -420,6 +432,9 @@ App 恢复时以 `checkpoint + outbox + active session` 统一对账，不再用
 - `McpRunContextTest`
 - `AgentMemoryStoreTest`
 - `AgentMemoryContextBuilderTest`
+- `MindMarkdownStructuredCodecTest`
+- `MindVaultRepositoryTest`
+- `AgentExternalArchivePayloadTest`
 - `EtaDatabaseMigrationTest`
 
 最终验证仍运行项目统一命令：

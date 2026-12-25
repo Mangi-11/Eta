@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
+import io.github.mangi.eta.agent.runtime.archive.AgentRuntimeResultStore
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.config.Prefs
@@ -69,6 +70,7 @@ internal object ScheduledTaskRunner {
         val cancelAgentRun: (Context, String) -> Unit = { ctx, runId ->
             AgentRuntimeClient(ctx, AndroidAgentLogger).cancelRun(runId)
         },
+        val ackAgentResult: (Context, String) -> Unit = ::ackResult,
     )
 
     @Volatile
@@ -475,6 +477,7 @@ internal object ScheduledTaskRunner {
             modelSessionId = archiveKey,
         )
 
+        var runtimeInvoked = false
         val runOutcome = if (execution.userCancelled.get()) {
             AgentRuntimeClient.RunOutcome.Completed(
                 AgentRuntimeWire.RunResult(
@@ -486,6 +489,7 @@ internal object ScheduledTaskRunner {
                 ),
             )
         } else {
+            runtimeInvoked = true
             // 硬超时看门狗：超出单次任务墙钟预算时主动取消 Runtime run，防止无限耗电或死循环。
             val watchdog = scope.launch {
                 delay(timeoutMs)
@@ -602,7 +606,16 @@ internal object ScheduledTaskRunner {
                 nowMs = finishedAt,
                 defaultZone = defaultZone,
                 context = context,
-            )
+            ).also {
+                if (runtimeInvoked) {
+                    runCatching { currentDriver.ackAgentResult(context, runId) }
+                        .onFailure { throwable ->
+                            AndroidAgentLogger.warnThrottled("scheduled_task_ack_failed") {
+                                "Scheduled task runtime result ack failed: type=${throwable.safeLogType()}"
+                            }
+                        }
+                }
+            }
         }
         if (commit != null && status.countsAsFailure) {
             ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
@@ -742,6 +755,14 @@ internal object ScheduledTaskRunner {
             if (wakeLock.isHeld) wakeLock.release()
         } catch (_: Throwable) {
         }
+    }
+
+    /**
+     * 定时任务与 AgentRuntimeService 同驻主进程；消费并落库定时任务运行记录后，
+     * 直接在本地结果仓确认移除该 runId，既消除 runtime_results 堆积，又避免在服务 stopSelf() 后重新拉起绑定。
+     */
+    private fun ackResult(context: Context, runId: String) {
+        AgentRuntimeResultStore.remove(context, runId)
     }
 
     private fun publishActiveTasks() {

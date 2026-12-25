@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Proactive AI & Memory -->
+    <string name="mind_studio_title">Proactive AI &amp; Memory</string>
+    <string name="mind_tab_focus">Follow-ups</string>
+    <string name="mind_tab_memory">Memory</string>
+    <string name="mind_tab_rapport">Preferences</string>
+
+    <!-- Settings subtitle & status -->
+    <string name="mind_settings_entry_summary">Long-term memory, device context, and background exploration</string>
+    <string name="mind_settings_badge_tracking">%1$d tracked</string>
+    <string name="mind_settings_summary_disabled">Off</string>
+
+    <!-- Side pane & Home cards -->
+    <string name="mind_inbox_section_title">Updates</string>
+    <string name="mind_inbox_dismiss_desc">Dismiss</string>
+    <string name="mind_quiet_desk_focus_line">Following up on %1$d items</string>
+    <string name="mind_quiet_desk_sheet_title">Following Up</string>
+    <string name="mind_quiet_desk_sheet_topics">Following Up</string>
+    <string name="mind_quiet_desk_sheet_briefs">Recent Exploration Notes</string>
+    <string name="mind_quiet_desk_sheet_empty">Nothing being tracked right now.</string>
+
+    <!-- AI-Initiated Thread -->
+    <string name="mind_proactive_origin_fallback">Explored in background</string>
+    <string name="mind_proactive_origin_sheet_title">Why &amp; Exploration Note</string>
+    <string name="mind_proactive_origin_section">Trigger</string>
+    <string name="mind_proactive_action_view_brief">View exploration note</string>
+    <string name="mind_proactive_action_approve_format">Confirm · %1$s</string>
+    <string name="mind_proactive_action_reject">Not now</string>
+    <string name="mind_proactive_action_stop_tracking">Stop following this</string>
+    <string name="mind_proactive_action_stopped_feedback">Stopped following this item</string>
+    <string name="mind_proactive_pending_running">Running…</string>
+    <string name="mind_proactive_pending_executed">Confirmed &amp; done</string>
+    <string name="mind_proactive_pending_rejected">Cancelled</string>
+    <string name="mind_proactive_pending_expired">Expired</string>
+    <string name="mind_proactive_pending_failed">Failed</string>
+    <string name="mind_proactive_input_placeholder">Reply, or share what to check next…</string>
+
+    <!-- Notes Reader & Export -->
+    <string name="mind_brief_sheet_title">Exploration Note</string>
+    <string name="mind_brief_loading">Loading note…</string>
+    <string name="mind_brief_not_found">This note was deleted or is unavailable.</string>
+    <string name="mind_brief_export_workspace">Export to Workspace</string>
+    <string name="mind_brief_exported_hint">Exported to workspace/briefs/%1$s.md</string>
+    <string name="mind_brief_export_failed">Failed to export note to workspace</string>
+    <string name="mind_brief_delete_title">Delete Note</string>
+    <string name="mind_brief_delete_summary">Delete \"%1$s\" and stop following up on it?</string>
+
+    <!-- Top Bar & Refresh -->
+    <string name="mind_action_pulse_now">Organize Now</string>
+    <string name="mind_action_history">History</string>
+    <string name="mind_menu_raw_markdown">Edit Markdown</string>
+    <string name="mind_menu_structured_view">Back to View</string>
+    <string name="mind_menu_scope_settings">Context &amp; Notifications</string>
+    <string name="mind_menu_clear_volume">Clear Current Page</string>
+    <string name="mind_pulse_running_prefix">Organizing · %1$s</string>
+    <string name="mind_pulse_running_default">Reviewing recent activity…</string>
+    <string name="mind_pulse_completed_default">Organization finished</string>
+
+    <!-- Sections, Items & Long-Term Memory Markdown View -->
+    <string name="mind_section_active">Following Up</string>
+    <string name="mind_section_recent">Recent Updates</string>
+    <string name="mind_section_seeds">Ideas for Later</string>
+    <string name="mind_section_core_memory">Core Memory</string>
+    <string name="mind_section_boundaries">When to Reach Out</string>
+    <string name="mind_section_style">Response Style</string>
+    <string name="mind_section_calibration">Preference Log</string>
+    <string name="mind_focus_intro">Items being tracked, recent updates, and ideas for later.</string>
+    <string name="mind_memory_intro">Personal facts and long-term preferences referenced in chats (up to %1$s chars).</string>
+    <string name="mind_rapport_intro">When Eta should reach out and how updates are presented.</string>
+    <string name="mind_memory_empty_title">No Long-Term Memory Yet</string>
+    <string name="mind_memory_empty_hint">Ask Eta to remember something in chat, or tap here to write directly.</string>
+    <string name="mind_section_briefs_title">Exploration Notes</string>
+    <string name="mind_section_briefs_empty">Background explorations and comparisons will appear here.</string>
+    <string name="mind_section_empty_hint">No entries yet</string>
+    <string name="mind_section_empty_active">Nothing being tracked</string>
+    <string name="mind_section_empty_recent">No recent updates</string>
+    <string name="mind_section_empty_seeds">No saved ideas</string>
+    <string name="mind_item_add_action">Add item</string>
+    <string name="mind_item_add_to_section_desc">Add to %1$s</string>
+    <string name="mind_item_add_title">Add to %1$s</string>
+    <string name="mind_item_edit_title">Edit Item</string>
+    <string name="mind_item_input_hint">Enter a fact, to-do, or preference…</string>
+    <string name="mind_item_fade_until">Keep until %1$s</string>
+    <string name="mind_item_forget_action">Delete</string>
+    <string name="mind_item_forget_title">Delete Item</string>
+    <string name="mind_item_forget_summary">This also clears related reminders and avoids re-extracting it from past chats for 30 days.</string>
+    <string name="mind_item_forgotten_notice">Deleted</string>
+    <string name="mind_raw_placeholder_focus"># 主动跟进&#10;&#10;## 正在跟进&#10;- Example: Follow up on expense approval by Friday&#10;&#10;## 近期动态&#10;&#10;## 待办想法</string>
+    <string name="mind_raw_placeholder_rapport"># 提醒偏好&#10;&#10;## 打扰时机&#10;- Reach out only for meaningful updates or schedule conflicts&#10;&#10;## 回复风格&#10;&#10;## 偏好记录</string>
+
+    <!-- Raw Markdown & CAS Conflict -->
+    <string name="mind_clear_volume_title">Clear %1$s</string>
+    <string name="mind_clear_volume_summary">Current content in %1$s will be cleared. A history snapshot is saved automatically so you can restore it anytime.</string>
+    <string name="mind_conflict_title">Updated in Background</string>
+    <string name="mind_conflict_summary">%1$s changed while you were editing. Your edits are still safe in the editor. Load the latest content to review?</string>
+    <string name="mind_conflict_reload">Load Latest</string>
+    <string name="mind_conflict_keep_draft">Keep My Edits</string>
+    <string name="mind_notice_conflict_reloaded">Updated in background. Latest items loaded; please edit again.</string>
+    <string name="mind_notice_saved">Saved</string>
+    <string name="mind_notice_save_failed">Failed to save changes</string>
+    <string name="mind_notice_over_limit">Content exceeds the size limit</string>
+    <string name="mind_notice_rolled_back">Restored selected version</string>
+    <string name="mind_notice_rollback_failed">Failed to restore version</string>
+
+    <!-- History Sheet -->
+    <string name="mind_history_sheet_title">%1$s History</string>
+    <string name="mind_history_sheet_subtitle">The last 10 snapshots are kept on-device. Tap an entry to preview or restore.</string>
+    <string name="mind_history_empty">No history snapshots yet.</string>
+    <string name="mind_history_meta_lines">%1$d lines · %2$s</string>
+    <string name="mind_history_rollback_action">Restore</string>
+    <string name="mind_history_reason_manual">Manual edit</string>
+    <string name="mind_history_reason_pulse">Auto-organized</string>
+    <string name="mind_history_reason_rollback">Restored version</string>
+    <string name="mind_history_reason_forget">Deleted item</string>
+    <string name="mind_history_reason_update">Updated</string>
+
+    <!-- Context & Notification Settings Sheet -->
+    <string name="mind_scope_sheet_title">Context &amp; Notifications</string>
+    <string name="mind_scope_master_title">Background Focus</string>
+    <string name="mind_scope_master_summary">Organize follow-ups and recent updates automatically and place useful findings on Home and the sidebar.</string>
+    <string name="mind_scope_memory_title">Include Long-Term Memory in Chats</string>
+    <string name="mind_scope_memory_summary">Automatically reference personal facts and preferences from MEMORY.md during chats.</string>
+    <string name="mind_scope_multisource_title">Use Notifications &amp; Calendar</string>
+    <string name="mind_scope_multisource_summary">Combine recent notifications, calendar, and notes on-device to spot schedule changes or unfinished tasks.</string>
+    <string name="mind_scope_notifications_title">System Notifications for Important Updates</string>
+    <string name="mind_scope_notifications_summary">Only send a system notification for urgent conflicts or key updates; keep regular findings quietly on Home.</string>
+    <string name="mind_scope_excluded_title">Ignored App Packages</string>
+    <string name="mind_scope_excluded_summary">Notifications and activity from these apps are excluded from background organization.</string>
+    <string name="mind_scope_excluded_placeholder">One package per line, e.g. com.example.app</string>
+    <string name="mind_scope_excluded_save">Save List</string>
+
+    <!-- Background Pulse Stages, System Notifications & Tool Traces -->
+    <string name="mind_pulse_stage_signals">Reviewing recent updates…</string>
+    <string name="mind_pulse_stage_orient">Organizing follow-ups &amp; memory…</string>
+    <string name="mind_pulse_stage_research">Exploring (%1$d/%2$d): %3$s</string>
+    <string name="mind_pulse_summary_no_model">No active model configured. Enable a provider in Model Settings first.</string>
+    <string name="mind_pulse_summary_failed">Could not finish organizing; will retry when idle</string>
+    <string name="mind_pulse_part_delivered">%1$d new updates</string>
+    <string name="mind_pulse_part_briefs">%1$d notes saved</string>
+    <string name="mind_pulse_part_focus">%1$d follow-ups updated</string>
+    <string name="mind_pulse_part_memory">%1$d memories updated</string>
+    <string name="mind_pulse_summary_reviewed_quiet">Reviewed %1$d recent updates, nothing urgent</string>
+    <string name="mind_pulse_summary_all_clear">Up to date, no new reminders</string>
+    <string name="mind_silent_brief_saved_preview">Saved exploration note</string>
+
+    <string name="mind_notif_channel_name">Proactive Updates</string>
+    <string name="mind_notif_channel_desc">Alerts for important updates, schedule conflicts, or verified findings</string>
+    <string name="mind_notif_public_title">New update from Eta</string>
+    <string name="mind_notif_public_body">Unlock to view details</string>
+    <string name="mind_notif_action_open">Open chat</string>
+    <string name="mind_notif_action_mute">Stop following</string>
+
+    <string name="trace_mind_vol_memory">long-term memory</string>
+    <string name="trace_mind_vol_focus">follow-ups</string>
+    <string name="trace_mind_vol_rapport">preferences</string>
+    <string name="trace_mind_vol_briefs">exploration notes</string>
+    <string name="trace_mind_vol_all">proactive AI &amp; memory</string>
+    <string name="trace_mind_arg_write_brief">Save exploration note</string>
+    <string name="trace_mind_arg_forget">Delete related entries</string>
+    <string name="trace_mind_search_target">Search %1$s</string>
+    <string name="trace_mind_read_target">Read %1$s</string>
+    <string name="trace_mind_add_target">Add to %1$s</string>
+    <string name="trace_mind_remove_target">Remove from %1$s</string>
+    <string name="trace_mind_clear_target">Clear %1$s</string>
+    <string name="trace_mind_update_target">Update %1$s</string>
+    <string name="trace_mind_found_matches">Found %1$d matching entries</string>
+    <string name="trace_mind_no_matches">No matching entries</string>
+    <string name="trace_mind_read_briefs_count">Read %1$d exploration notes</string>
+    <string name="trace_mind_no_briefs">No exploration notes</string>
+    <string name="trace_mind_read_done">Read %1$s</string>
+    <string name="trace_mind_unchanged">No changes to %1$s</string>
+    <string name="trace_mind_updated_done">Updated %1$s</string>
+    <string name="trace_mind_added_done">Added to %1$s</string>
+    <string name="trace_mind_removed_done">Removed entry from %1$s</string>
+    <string name="trace_mind_cleared_done">Cleared %1$s section</string>
+    <string name="trace_mind_brief_exported_titled">Saved &amp; exported note \"%1$s\"</string>
+    <string name="trace_mind_brief_exported">Saved &amp; exported exploration note</string>
+    <string name="trace_mind_brief_saved_titled">Saved note \"%1$s\"</string>
+    <string name="trace_mind_brief_saved">Saved exploration note</string>
+    <string name="trace_mind_deleted_count">Deleted %1$d related entries</string>
+    <string name="trace_mind_deleted_done">Deleted related entries</string>
+</resources>

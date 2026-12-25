@@ -21,6 +21,7 @@ class McpServerToolPolicyTest {
         val excluded = setOf(
             "app_functions",
             "memory_get", "memory_write", "character_memory_get", "character_memory_write",
+            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github", "generate_image",
         )

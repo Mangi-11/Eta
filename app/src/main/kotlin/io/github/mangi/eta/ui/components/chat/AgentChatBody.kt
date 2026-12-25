@@ -104,7 +104,11 @@ import io.github.mangi.eta.ui.model.LiveTurnUsageUi
 import io.github.mangi.eta.ui.model.MessageEditUiState
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
+import io.github.mangi.eta.ui.model.ProactiveConversationLeadUi
+import io.github.mangi.eta.ui.model.ProactiveDispatchUi
+import io.github.mangi.eta.ui.model.ProactiveHomeCallbacks
 import io.github.mangi.eta.ui.model.QueuedMessageUi
+import io.github.mangi.eta.ui.model.QuietDeskFocusOverviewUi
 import io.github.mangi.eta.ui.model.SessionStatsPrefixState
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -214,6 +218,10 @@ internal fun AgentChatBody(
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     onLoadEarlierMessages: () -> Unit = {},
     onHistoryViewportChanged: (Boolean) -> Unit = {},
+    proactiveLead: ProactiveConversationLeadUi? = null,
+    quietDeskDispatches: List<ProactiveDispatchUi> = emptyList(),
+    focusOverview: QuietDeskFocusOverviewUi = QuietDeskFocusOverviewUi(),
+    proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
     isDrawerOpen: Boolean = false,
     topInset: Dp = 0.dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
@@ -228,8 +236,18 @@ internal fun AgentChatBody(
             message is AgentMessageUi && message.content.isBlank()
         }
     }
+    val startsAtTopForProactive = proactiveLead != null &&
+        !isStreaming &&
+        !hasEarlierMessages &&
+        visibleMessages.none { it is UserMessageUi }
     val initialScrollIndex = remember {
-        visibleMessages.toTimelineEntries().size + if (hasEarlierMessages) 1 else 0
+        if (startsAtTopForProactive) {
+            0
+        } else {
+            visibleMessages.toTimelineEntries().size +
+                (if (hasEarlierMessages) 1 else 0) +
+                (if (proactiveLead != null) 1 else 0)
+        }
     }
     val scrollState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
     val keyboard = LocalSoftwareKeyboardController.current
@@ -320,7 +338,7 @@ internal fun AgentChatBody(
         }
     }
     var sentFromKeyboard by remember { mutableStateOf(false) }
-    var keepBottomAnchored by rememberSaveable { mutableStateOf(true) }
+    var keepBottomAnchored by rememberSaveable { mutableStateOf(!startsAtTopForProactive) }
 
     LaunchedEffect(isStreaming) {
         if (isStreaming && sentFromKeyboard) {
@@ -414,6 +432,10 @@ internal fun AgentChatBody(
                 historyLoadState = historyLoadState,
                 onLoadEarlierMessages = onLoadEarlierMessages,
                 onHistoryViewportChanged = onHistoryViewportChanged,
+                proactiveLead = proactiveLead,
+                quietDeskDispatches = quietDeskDispatches,
+                focusOverview = focusOverview,
+                proactiveCallbacks = proactiveCallbacks,
                 topInset = topInset,
                 emptyContent = emptyContent,
                 inputPlaceholderOverride = inputPlaceholderOverride,
@@ -511,6 +533,10 @@ private fun AgentChatScaffold(
     historyLoadState: ConversationHistoryLoadState,
     onLoadEarlierMessages: () -> Unit,
     onHistoryViewportChanged: (Boolean) -> Unit,
+    proactiveLead: ProactiveConversationLeadUi?,
+    quietDeskDispatches: List<ProactiveDispatchUi>,
+    focusOverview: QuietDeskFocusOverviewUi,
+    proactiveCallbacks: ProactiveHomeCallbacks,
     topInset: Dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
@@ -587,6 +613,9 @@ private fun AgentChatScaffold(
                     EmptyChatState(
                         showSuggestions = showEmptySuggestions,
                         onSuggestionClick = onSuggestionClick,
+                        quietDeskDispatches = quietDeskDispatches,
+                        focusOverview = focusOverview,
+                        proactiveCallbacks = proactiveCallbacks,
                         modifier = emptyModifier,
                     )
                 }
@@ -616,6 +645,8 @@ private fun AgentChatScaffold(
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = onLoadEarlierMessages,
                     onHistoryViewportChanged = onHistoryViewportChanged,
+                    proactiveLead = proactiveLead,
+                    proactiveCallbacks = proactiveCallbacks,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -653,6 +684,8 @@ internal fun AgentConversationMessages(
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     onLoadEarlierMessages: () -> Unit = {},
     onHistoryViewportChanged: (Boolean) -> Unit = {},
+    proactiveLead: ProactiveConversationLeadUi? = null,
+    proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
     modifier: Modifier = Modifier,
 ) {
     // 上一版条目只作复用比对，不参与组合观察。
@@ -696,7 +729,20 @@ internal fun AgentConversationMessages(
             }
     }
     val earlierMessagesItemCount = if (hasEarlierMessages) 1 else 0
-    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount
+    val proactiveHeaderItemCount = if (!assistantOverlay && proactiveLead != null) 1 else 0
+    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount + proactiveHeaderItemCount
+    val openingProactiveReplyId = remember(visibleMessages, proactiveLead, isStreaming, hasEarlierMessages, assistantOverlay) {
+        if (assistantOverlay || proactiveLead == null || hasEarlierMessages) {
+            null
+        } else {
+            val openingSegment = visibleMessages.takeWhile { it !is UserMessageUi }
+            val openingAgentReply = openingSegment.filterIsInstance<AgentMessageUi>().lastOrNull()
+            openingAgentReply?.takeIf { !it.isStreaming }?.id
+        }
+    }
+    var showProactiveSheet by remember { mutableStateOf(false) }
+    var sheetIncludeOrigin by remember { mutableStateOf(true) }
+    var sheetBriefSlug by remember { mutableStateOf<String?>(null) }
     val isUserDragging by scrollState.interactionSource.collectIsDraggedAsState()
     val isAtBottom by remember(scrollState) {
         derivedStateOf { !scrollState.canScrollForward }
@@ -971,6 +1017,18 @@ internal fun AgentConversationMessages(
                         )
                     }
                 }
+                if (!assistantOverlay && proactiveLead != null) {
+                    item(key = "proactive_origin_marker") {
+                        ProactiveOriginMarker(
+                            lead = proactiveLead,
+                            onClick = {
+                                sheetIncludeOrigin = true
+                                sheetBriefSlug = proactiveLead.briefSlug
+                                showProactiveSheet = true
+                            },
+                        )
+                    }
+                }
                 items(
                     items = timelineEntries,
                     key = { it.key },
@@ -986,34 +1044,47 @@ internal fun AgentConversationMessages(
                     when (entry) {
                         is AgentTimelineEntry.Message -> {
                             val message = entry.message
-                            ChatMessageItem(
-                                message = message,
-                                assistantOverlay = assistantOverlay,
-                                retainedStreamingState = (message as? AgentMessageUi)
-                                    ?.let { streamingMarkdownStates[it.id] },
-                                onSuggestionClick = onSuggestionClick,
-                                onRunTraceClick = onRunTraceClick,
-                                onOpenBrowser = onOpenBrowser,
-                                showBrowserShortcut = message is ToolActivityMessageUi &&
-                                    message.toolName == "browser_use" &&
-                                    message.id == currentBrowserMessageId,
-                                showCopyAction = message !is AgentMessageUi ||
-                                    message.characterEditable || message.id in finalResultMessageIds,
-                                showMessageActions = !assistantOverlay && (
-                                    message.id in finalResultMessageIds ||
-                                        (message is AgentMessageUi && message.characterEditable)
-                                    ),
-                                messageActionsEnabled = messageActionsEnabled,
-                                showBranchAction = !assistantOverlay && message.id in branchMessageIds,
-                                onBranchMessage = onBranchMessage,
-                                isEditing = message.id == editTargetMessageId,
-                                onEditMessage = onEditMessage,
-                                onDeleteMessage = onDeleteMessage,
-                                onRegenerateMessage = onRegenerateMessage,
-                                onSelectReplyCandidate = onSelectReplyCandidate,
-                                onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
-                                modifier = itemModifier,
-                            )
+                            Column(modifier = itemModifier) {
+                                ChatMessageItem(
+                                    message = message,
+                                    assistantOverlay = assistantOverlay,
+                                    retainedStreamingState = (message as? AgentMessageUi)
+                                        ?.let { streamingMarkdownStates[it.id] },
+                                    onSuggestionClick = onSuggestionClick,
+                                    onRunTraceClick = onRunTraceClick,
+                                    onOpenBrowser = onOpenBrowser,
+                                    showBrowserShortcut = message is ToolActivityMessageUi &&
+                                        message.toolName == "browser_use" &&
+                                        message.id == currentBrowserMessageId,
+                                    showCopyAction = message !is AgentMessageUi ||
+                                        message.characterEditable || message.id in finalResultMessageIds,
+                                    showMessageActions = !assistantOverlay &&
+                                        message.id != openingProactiveReplyId && (
+                                            message.id in finalResultMessageIds ||
+                                                (message is AgentMessageUi && message.characterEditable)
+                                            ),
+                                    messageActionsEnabled = messageActionsEnabled,
+                                    showBranchAction = !assistantOverlay && message.id in branchMessageIds,
+                                    onBranchMessage = onBranchMessage,
+                                    isEditing = message.id == editTargetMessageId,
+                                    onEditMessage = onEditMessage,
+                                    onDeleteMessage = onDeleteMessage,
+                                    onRegenerateMessage = onRegenerateMessage,
+                                    onSelectReplyCandidate = onSelectReplyCandidate,
+                                    onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
+                                )
+                                if (!assistantOverlay && proactiveLead != null && message.id == openingProactiveReplyId) {
+                                    ProactiveLeadActionBlock(
+                                        lead = proactiveLead,
+                                        callbacks = proactiveCallbacks,
+                                        onOpenBrief = { slug ->
+                                            sheetIncludeOrigin = false
+                                            sheetBriefSlug = slug
+                                            showProactiveSheet = true
+                                        },
+                                    )
+                                }
+                            }
                         }
 
                         is AgentTimelineEntry.WorkProcess -> {
@@ -1096,6 +1167,16 @@ internal fun AgentConversationMessages(
                         tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                     )
                 }
+            }
+            if (!assistantOverlay && proactiveLead != null) {
+                ProactiveOriginAndBriefSheet(
+                    show = showProactiveSheet,
+                    originSummary = if (sheetIncludeOrigin) proactiveLead.originSummary else "",
+                    briefSlug = sheetBriefSlug,
+                    loadBrief = proactiveCallbacks.onLoadBrief,
+                    exportBrief = proactiveCallbacks.onExportBriefToWorkspace,
+                    onDismiss = { showProactiveSheet = false },
+                )
             }
         }
     }
@@ -1519,10 +1600,16 @@ private fun EmptyChatLayout(
 private fun EmptyChatState(
     showSuggestions: Boolean,
     onSuggestionClick: (String) -> Unit,
+    quietDeskDispatches: List<ProactiveDispatchUi> = emptyList(),
+    focusOverview: QuietDeskFocusOverviewUi = QuietDeskFocusOverviewUi(),
+    proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
     modifier: Modifier = Modifier,
 ) {
     val character = LocalRoleplayChat.current
     val isCharacterConversation = character != null
+    var showFocusOverviewSheet by remember { mutableStateOf(false) }
+    var activeBriefSlug by remember { mutableStateOf<String?>(null) }
+    var showBriefSheet by remember { mutableStateOf(false) }
     val suggestions = listOf(
         SuggestionItem(
             title = stringResource(R.string.ui_analyze_current_screen_ebf08f),
@@ -1606,15 +1693,24 @@ private fun EmptyChatState(
                             )
                         }
                     } else {
-                        Text(
-                            text = stringResource(R.string.ui_how_can_i_help_you_e75391),
-                            style = MiuixTheme.textStyles.title2.copy(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.2).sp,
-                            ),
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = stringResource(R.string.ui_how_can_i_help_you_e75391),
+                                style = MiuixTheme.textStyles.title2.copy(
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.2).sp,
+                                ),
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            if (quietDeskDispatches.isEmpty() && focusOverview.activeCount > 0) {
+                                Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
+                                QuietDeskFocusSubtitle(
+                                    activeCount = focusOverview.activeCount,
+                                    onClick = { showFocusOverviewSheet = true },
+                                )
+                            }
+                        }
                     }
                 },
                 suggestions = {
@@ -1636,30 +1732,65 @@ private fun EmptyChatState(
                             targetOffsetY = { it / 4 },
                         ),
                     ) {
-                        val cardSpacing = if (isCompactHeight) 8.dp else 10.dp
-                        Column(
-                            modifier = Modifier.padding(
-                                top = if (isCompactHeight) 14.dp else 26.dp,
-                                start = 20.dp,
-                                end = 20.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(cardSpacing),
-                        ) {
-                            suggestions.chunked(2).forEach { rowItems ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    rowItems.forEach { item ->
-                                        SuggestionCard(
-                                            item = item,
-                                            compact = isCompactHeight,
-                                            onClick = { onSuggestionClick(item.prompt) },
-                                            modifier = Modifier.weight(1f),
-                                        )
+                        if (quietDeskDispatches.isNotEmpty()) {
+                            QuietDeskNoteList(
+                                dispatches = quietDeskDispatches,
+                                compact = isCompactHeight,
+                                onOpenDispatch = proactiveCallbacks.onOpenDispatch,
+                                onDismissDispatch = proactiveCallbacks.onDismissDispatch,
+                                modifier = Modifier.padding(
+                                    top = if (isCompactHeight) 14.dp else 24.dp,
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                ),
+                            )
+                        } else {
+                            val cardSpacing = if (isCompactHeight) 8.dp else 10.dp
+                            Column(
+                                modifier = Modifier.padding(
+                                    top = if (isCompactHeight) 14.dp else 26.dp,
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(cardSpacing),
+                            ) {
+                                suggestions.chunked(2).forEach { rowItems ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        rowItems.forEach { item ->
+                                            SuggestionCard(
+                                                item = item,
+                                                compact = isCompactHeight,
+                                                onClick = { onSuggestionClick(item.prompt) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 },
+            )
+        }
+
+        if (!isCharacterConversation) {
+            QuietDeskFocusOverviewSheet(
+                show = showFocusOverviewSheet,
+                overview = focusOverview,
+                onSelectBrief = { brief ->
+                    showFocusOverviewSheet = false
+                    activeBriefSlug = brief.slug
+                    showBriefSheet = true
+                },
+                onDismiss = { showFocusOverviewSheet = false },
+            )
+            ProactiveOriginAndBriefSheet(
+                show = showBriefSheet,
+                originSummary = "",
+                briefSlug = activeBriefSlug,
+                loadBrief = proactiveCallbacks.onLoadBrief,
+                exportBrief = proactiveCallbacks.onExportBriefToWorkspace,
+                onDismiss = { showBriefSheet = false },
             )
         }
     }

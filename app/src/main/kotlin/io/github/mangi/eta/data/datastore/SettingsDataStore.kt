@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.data.mind.MindSettings
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
@@ -39,6 +41,7 @@ internal object SettingsDataStore {
     private val SUBAGENT_SETTINGS = stringPreferencesKey("subagent_settings_v1")
     private val CONVERSATION_TITLE_SETTINGS = stringPreferencesKey("conversation_title_settings_v1")
     private val ASSISTANT_OVERLAY_SETTINGS = stringPreferencesKey("assistant_overlay_settings_v1")
+    private val MIND_SETTINGS = stringPreferencesKey("mind_settings_v1")
     private val speechJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -158,6 +161,83 @@ internal object SettingsDataStore {
     suspend fun setAssistantOverlaySettings(settings: AssistantOverlaySettings) {
         ensureInitialized()
         dataStore.edit { it[ASSISTANT_OVERLAY_SETTINGS] = speechJson.encodeToString(settings) }
+    }
+
+    fun mindSettingsFlow(): Flow<MindSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { prefs ->
+                prefs[MIND_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<MindSettings>(raw) }.getOrNull()
+                } ?: defaultMindSettingsFromPrefs()
+            }
+    }
+
+    suspend fun mindSettings(): MindSettings = mindSettingsFlow().first()
+
+    suspend fun setMindSettings(settings: MindSettings) {
+        ensureInitialized()
+        val normalized = normalizeMindSettings(settings)
+        dataStore.edit { it[MIND_SETTINGS] = speechJson.encodeToString(normalized) }
+        syncMindSettingsToPrefs(normalized)
+    }
+
+    suspend fun updateMindSettings(transform: (MindSettings) -> MindSettings): MindSettings {
+        ensureInitialized()
+        var resolved = defaultMindSettingsFromPrefs()
+        dataStore.edit { prefs ->
+            val current = prefs[MIND_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<MindSettings>(raw) }.getOrNull()
+            } ?: defaultMindSettingsFromPrefs()
+            resolved = normalizeMindSettings(transform(current))
+            prefs[MIND_SETTINGS] = speechJson.encodeToString(resolved)
+        }
+        syncMindSettingsToPrefs(resolved)
+        return resolved
+    }
+
+    private fun defaultMindSettingsFromPrefs(): MindSettings = MindSettings(
+        enabled = Prefs.isMindEnabled(),
+        multiSourceDigestEnabled = Prefs.isMindMultiSourceEnabled(),
+        proactiveNotificationsEnabled = Prefs.isMindProactiveNotificationsEnabled(),
+        excludedPackages = Prefs.mindExcludedPackages(),
+    )
+
+    suspend fun setMindEnabled(enabled: Boolean) {
+        updateMindSettings { it.copy(enabled = enabled) }
+    }
+
+    suspend fun setMindMultiSourceEnabled(enabled: Boolean) {
+        updateMindSettings { it.copy(multiSourceDigestEnabled = enabled) }
+    }
+
+    suspend fun setMindProactiveNotificationsEnabled(enabled: Boolean) {
+        updateMindSettings { it.copy(proactiveNotificationsEnabled = enabled) }
+    }
+
+    suspend fun setMindExcludedPackages(excludedPackages: Set<String>) {
+        updateMindSettings { it.copy(excludedPackages = excludedPackages) }
+    }
+
+    private fun normalizeMindSettings(settings: MindSettings): MindSettings = settings.copy(
+        excludedPackages = settings.excludedPackages
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet(),
+        triageModelId = settings.triageModelId?.trim()?.takeIf { it.isNotEmpty() },
+        dailyTokenBudget = settings.effectiveDailyTokenBudget,
+    )
+
+    private fun syncMindSettingsToPrefs(settings: MindSettings) {
+        Prefs.syncMindPreferences(
+            enabled = settings.enabled,
+            multiSourceEnabled = settings.multiSourceDigestEnabled,
+            proactiveNotificationsEnabled = settings.proactiveNotificationsEnabled,
+            excludedPackages = settings.excludedPackages,
+        )
     }
 
     private const val STORE_NAME = "eta_settings"

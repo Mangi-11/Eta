@@ -349,7 +349,6 @@
   <string name="ui_eta_system_assistant_003e9b">Digital assistant app</string>
   <string name="ui_lsposed_service_is_not_connected_44734d">LSPosed service is not connected</string>
   <string name="ui_linux_tool_environment_314d22">Linux tool environment</string>
-  <string name="ui_the_entire_contents_of_memory_md_will_be_deleted_and_83a8ac">All saved memories will be deleted. This cannot be undone.</string>
   <string name="ui_provider_does_not_exist_83cee6">Provider not found</string>
   <string name="ui_search_in_one_turn_179584">Circle to Search</string>
   <string name="ui_contextual_usage_d12810">Context usage</string>
@@ -361,7 +360,6 @@
   <string name="ui_allows_the_model_to_call_web_searches_provided_by_th_2f752f">Allows the model to call web searches provided by the Provider</string>
   <string name="ui_allow_reading_of_sensitive_device_information_feaec0">Allow reading of sensitive device information</string>
   <string name="ui_about_bed172">About</string>
-  <string name="ui_after_closing_no_memory_will_be_injected_and_the_mod_db3d23">Pauses reading and writing without deleting saved memories</string>
   <string name="ui_built_in_09ceea">built-in</string>
   <string name="ui_built_in_skills_1ceedf">Built-in</string>
   <string name="ui_analyze_current_screen_ebf08f">Analyze current screen</string>
@@ -378,7 +376,6 @@
   <string name="ui_enable_this_provider_683a76">Enabled</string>
   <string name="ui_enable_terminal_file_tools_18bb43">Enable terminal/file tools</string>
   <string name="ui_enable_web_browsing_tools_8b6b03">Enable web search, reading and browser</string>
-  <string name="ui_enable_memory_4b69b7">Enable memory</string>
   <string name="ui_enable_device_direct_tools_e2d595">Enable device direct tools</string>
   <string name="ui_back_to_bottom_32282e">back to bottom</string>
   <string name="ui_copy_4edd1d">copy</string>
@@ -430,14 +427,12 @@
   <string name="permission_app_list_summary">Find and open installed apps</string>
   <string name="ui_permission_health_3048bb">Permissions</string>
   <string name="ui_check_memory_pressure_2d9600">Check memory pressure</string>
-  <string name="ui_core_memory_injection_budget_48b5d5">Auto-loaded memory limit</string>
   <string name="ui_model_provider_e8c7f5">Model providers</string>
   <string name="ui_model_management_183414">Model management</string>
   <string name="ui_test_connection_10b7d8">test connection</string>
   <string name="ui_browse_the_web_da7afb">Browse the web</string>
   <string name="ui_add_custom_model_a5ddc0">Add custom model</string>
   <string name="ui_add_attachment_dba9e8">Add attachment</string>
-  <string name="ui_clear_all_memory_a43bd3">Clear all memory?</string>
   <string name="ui_about_github_star_title">Source code</string>
   <string name="ui_about_github_star_hint">If Eta helps you, please star it on GitHub — it means a lot to us</string>
   <string name="ui_about_version_title">Version</string>
@@ -598,7 +593,6 @@
   <string name="state_unable_to_read_skill_pack_a53563">Unable to read skill pack</string>
   <string name="state_accessibility_permissions_f80103">Accessibility service</string>
   <string name="state_replacement_confirmation_has_expired_please_select_t_fce9f2">Replacement confirmation has expired, please select the ZIP file again.</string>
-  <string name="state_core_memory_is_automatically_injected_and_detailed_c_07232b">Core memory is automatically injected, and detailed content is retrieved by the model on demand.</string>
   <string name="state_model_increments_tool_calls_and_final_results_are_sy_3f2321">Model increments, tool calls, and final results are synced to the current session</string>
   <string name="state_streaming_events_360e09">streaming events</string>
   <string name="state_used_to_read_recently_opened_applications_and_foregr_73e796">Read recently opened apps and foreground time</string>
@@ -923,8 +917,6 @@
   <string name="state_ui_natively_bounded_storage_of_last_7_days_of_notif_ca7f01">Kept locally for 7 days, read on demand</string>
   <string name="state_ui_model_switching_failed_please_try_again_later_4af439">Model switching failed, please try again later</string>
   <string name="state_ui_system_location_service_is_turned_off_3902e7">System location is turned off</string>
-  <string name="state_ui_memory_save_failed_1f501e">Memory save failed</string>
-  <string name="state_ui_memory_saved_a2c61c">memory saved</string>
   <string name="state_ui_memory_cleared_b415bb">memory cleared</string>
   <string name="state_ui_memory_switch_failed_to_save_83b5d6">Memory switch failed to save</string>
   <string name="state_ui_memory_clearing_failed_7f0aba">Memory clearing failed</string>
@@ -1126,7 +1118,7 @@
   <string name="skills_choose_zip">Choose ZIP skill package</string>
   <string name="skills_replace_summary">A user skill named “%1$s” (%2$s) already exists. Replacing it will overwrite all of its current files.</string>
   <string name="settings_context_extensions">Context &amp; extensions</string>
-  <string name="settings_conversation_memory">Chat &amp; memory</string>
+  <string name="settings_conversation_memory">Chat</string>
   <string name="settings_extensions">Extensions</string>
   <string name="settings_permissions_enhancements">Permissions &amp; enhancements</string>
   <string name="settings_llm_providers">LLM providers</string>
@@ -1150,7 +1142,6 @@
   <string name="context_usage_after_response">Measured after the first response</string>
   <string name="context_usage_previous_response">%1$s\nMeasured last turn</string>
   <string name="context_usage_description">Context usage: %1$s</string>
-  <string name="memory_budget_summary">Automatically includes up to %1$s chars per turn; the rest is read on demand</string>
   <string name="memory_over_limit">Over the 1 MiB limit. Remove some content</string>
   <string name="memory_unsaved_changes">Unsaved changes</string>
   <string name="memory_saving">Saving</string>
@@ -1425,9 +1416,6 @@
   <string name="tool_details_expand">Expand tool details</string>
   <string name="tool_details_collapse">Collapse tool details</string>
   <string name="shared_folders_picker_no_subfolders">No subfolders here</string>
-  <string name="memory_empty_title">No memories yet</string>
-  <string name="memory_mode_preview">Preview</string>
-  <string name="memory_mode_edit">Edit</string>
   <string name="memory_discard">Discard</string>
   <string name="chat_character_input_hint">Say something to %1$s…</string>
   <string name="chat_character_typing">%1$s is replying…</string>
@@ -1648,7 +1636,7 @@
   <string name="settings_subagents_summary">Isolated-context delegation, model, and limits</string>
   <string name="settings_characters_summary">Character cards and worldbooks (SillyTavern compatible)</string>
   <string name="settings_virtual_display_summary">Run GUI automation on an off-screen virtual display</string>
-  <string name="settings_auto_default_assistant_summary">Keep the selected target (Eta or Gemini) as default assistant</string>
+  <string name="settings_auto_default_assistant_summary">Prevent the selected default assistant from being reset</string>
   <string name="settings_enforce_accessibility_summary">Prevent the system from disabling accessibility</string>
   <string name="project_section_title">Projects</string>
   <string name="project_create">New project</string>

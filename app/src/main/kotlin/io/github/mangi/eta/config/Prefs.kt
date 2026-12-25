@@ -50,6 +50,10 @@ internal object Prefs {
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         const val AGENT_VIRTUAL_DISPLAY_ENABLED = "agent_virtual_display_enabled"
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
+        const val AGENT_MIND_ENABLED = "agent_mind_enabled"
+        const val AGENT_MIND_MULTI_SOURCE_ENABLED = "agent_mind_multi_source_enabled"
+        const val AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED = "agent_mind_proactive_notifications_enabled"
+        const val AGENT_MIND_EXCLUDED_PACKAGES_JSON = "agent_mind_excluded_packages_json"
         const val AGENT_RUNTIME_CONFIG_JSON = "agent_runtime_config_json"
         const val AGENT_DISABLED_TOOLS_JSON = "agent_disabled_tools_json"
 
@@ -68,6 +72,9 @@ internal object Prefs {
             AGENT_SUBAGENT_ENABLED to true,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
             AGENT_KEEP_SCREEN_ON_ENABLED to true,
+            AGENT_MIND_ENABLED to true,
+            AGENT_MIND_MULTI_SOURCE_ENABLED to true,
+            AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED to true,
         )
 
         /** 由 Eta Runtime 最终裁决、不要求 Xposed 框架在线的开关。 */
@@ -81,6 +88,9 @@ internal object Prefs {
             AGENT_SUBAGENT_ENABLED,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
             AGENT_KEEP_SCREEN_ON_ENABLED,
+            AGENT_MIND_ENABLED,
+            AGENT_MIND_MULTI_SOURCE_ENABLED,
+            AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED,
         )
     }
 
@@ -319,8 +329,70 @@ internal object Prefs {
                 updateLocal = true
             }
         }
+        when {
+            local.contains(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON) -> {
+                remoteEditor.putString(
+                    Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON,
+                    local.getString(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON, "[]"),
+                )
+                updateRemote = true
+            }
+            remotePreferences.contains(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON) -> {
+                localEditor.putString(
+                    Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON,
+                    remotePreferences.getString(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON, "[]"),
+                )
+                updateLocal = true
+            }
+        }
         if (updateLocal) localEditor.commit()
         if (updateRemote) runCatching { remoteEditor.commit() }
+    }
+
+    fun isMindEnabled(): Boolean = isEnabled(Keys.AGENT_MIND_ENABLED)
+
+    fun isMindMultiSourceEnabled(): Boolean = isEnabled(Keys.AGENT_MIND_MULTI_SOURCE_ENABLED)
+
+    fun isMindProactiveNotificationsEnabled(): Boolean =
+        isEnabled(Keys.AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED)
+
+    fun mindExcludedPackages(
+        preferences: SharedPreferences? = localAgent ?: remote,
+    ): Set<String> {
+        val prefs = preferences ?: return DEFAULT_MIND_EXCLUDED_PACKAGES
+        if (!prefs.contains(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON)) {
+            return DEFAULT_MIND_EXCLUDED_PACKAGES
+        }
+        val raw = runCatching {
+            prefs.getString(Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON, null)
+        }.getOrNull() ?: return DEFAULT_MIND_EXCLUDED_PACKAGES
+        return runCatching {
+            val array = JSONArray(raw)
+            buildSet(array.length()) {
+                for (index in 0 until array.length()) {
+                    val pkg = array.optString(index).trim()
+                    if (pkg.isNotEmpty()) add(pkg)
+                }
+            }
+        }.getOrDefault(DEFAULT_MIND_EXCLUDED_PACKAGES)
+    }
+
+    fun syncMindPreferences(
+        enabled: Boolean,
+        multiSourceEnabled: Boolean,
+        proactiveNotificationsEnabled: Boolean,
+        excludedPackages: Set<String>,
+    ) {
+        val local = localAgent ?: return
+        local.edit()
+            .putBoolean(Keys.AGENT_MIND_ENABLED, enabled)
+            .putBoolean(Keys.AGENT_MIND_MULTI_SOURCE_ENABLED, multiSourceEnabled)
+            .putBoolean(Keys.AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED, proactiveNotificationsEnabled)
+            .putString(
+                Keys.AGENT_MIND_EXCLUDED_PACKAGES_JSON,
+                JSONArray(excludedPackages.sorted()).toString(),
+            )
+            .apply()
     }
 
     /** 将运行时工具名映射为工具列表中的主开关标识，确保同一能力的不同动作变体受同一开关约束。 */
@@ -482,4 +554,7 @@ internal object Prefs {
         Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS,
         Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
     )
+
+    val DEFAULT_MIND_EXCLUDED_PACKAGES: Set<String> =
+        io.github.mangi.eta.data.mind.MindSettings.DEFAULT_EXCLUDED_PACKAGES
 }

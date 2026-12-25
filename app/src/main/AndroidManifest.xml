@@ -229,6 +229,15 @@
             android:name=".agent.scheduler.ScheduledTaskAlarmReceiver"
             android:exported="false" />
 
+        <service
+            android:name=".agent.mind.MindPulseJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".agent.mind.MindProactiveNotificationReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".agent.mcp.server.McpServerActionReceiver"
             android:exported="false" />

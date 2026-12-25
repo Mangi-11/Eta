@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.subagent
 
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
@@ -45,6 +46,7 @@ internal object SubagentToolGuard {
 
     private val ROOT_EXCLUSIVE_TOOLS: Set<String> = buildSet {
         add("memory_write")
+        addAll(AgentMindToolCatalog.writeNames)
         addAll(CharacterMemoryTools.NAMES.filter { it.endsWith("_write") })
         add("skills_install_from_github")
         add("terminal_daemon")
