@@ -22,21 +22,21 @@ Eta 使用 [Nimbus JOSE + JWT](https://connect2id.com/products/nimbus-jose-jwt) 
 
 ## Miuix
 
-Eta 的应用界面使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（采用 [Apache License 2.0](https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE)）。依赖版本以 `gradle/libs.versions.toml` 为准。
+Eta 的应用界面、导航与功能图标使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（含 `miuix-icons-symbol` 等模块，采用 [Apache License 2.0](https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE)）。依赖版本以 `gradle/libs.versions.toml` 为准。
 
 ## DexKit
 
 Eta 使用 [DexKit](https://github.com/LuckyPray/DexKit) 解析系统应用的 DEX 特征，定位经过混淆的 Hook 目标。依赖版本以 `gradle/libs.versions.toml` 为准，官方发布记录见 [Releases](https://github.com/LuckyPray/DexKit/releases)。
 
-DexKit 的 JVM 接口等非 `Core/` 代码采用 [Apache License 2.0](https://github.com/LuckyPray/DexKit/blob/2.2.0/LICENSE)，`Core/` 原生解析代码采用 [GNU LGPL v3](https://github.com/LuckyPray/DexKit/blob/2.2.0/Core/LICENSE)。Eta 通过官方 AAR 使用其独立原生动态库；上游源码、构建配置与版权声明可在 [官方源码](https://github.com/LuckyPray/DexKit/tree/2.2.0) 获取。这些第三方组件继续适用各自许可证。
+DexKit 的 JVM 接口等非 `Core/` 代码采用 [Apache License 2.0](https://github.com/LuckyPray/DexKit/blob/2.3.1/LICENSE)，`Core/` 原生解析代码采用 [GNU LGPL v3](https://github.com/LuckyPray/DexKit/blob/2.3.1/Core/LICENSE)。Eta 通过官方 AAR 使用其独立原生动态库；上游源码、构建配置与版权声明可在 [官方源码](https://github.com/LuckyPray/DexKit/tree/2.3.1) 获取。这些第三方组件继续适用各自许可证。
+
+## 数学公式渲染（RaTeX 与 KaTeX 字体）
+
+Eta 使用 [RaTeX](https://github.com/erweixin/RaTeX)（`ratex-android`）原生渲染 LaTeX 数学公式，并随其分发 KaTeX 数学字体。RaTeX 采用 MIT License，版权归 erweixin；许可全文随 APK 保存在 [`assets/licenses/ratex-MIT.txt`](../app/src/main/assets/licenses/ratex-MIT.txt)。KaTeX 数学字体采用 SIL Open Font License 1.1，版权归 Design Science, Inc. 与 Khan Academy；许可全文随 APK 保存在 [`assets/licenses/katex-fonts-OFL.txt`](../app/src/main/assets/licenses/katex-fonts-OFL.txt)。依赖版本以 `gradle/libs.versions.toml` 为准。
 
 ## JetBrains Mono
 
 终端界面使用 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 2.304 的无连字版本（Regular、Bold），以字体资源随 APK 分发。该字体采用 SIL Open Font License 1.1，版权归 The JetBrains Mono Project Authors；许可全文随 APK 保存在 [`assets/licenses/jetbrains-mono-OFL.txt`](../app/src/main/assets/licenses/jetbrains-mono-OFL.txt)。
-
-## Material Icons
-
-Eta 的功能图标使用 AndroidX Compose Material Icons 的 Rounded 系列，通过 `material-icons-extended` 依赖提供。图标及其 AndroidX 实现采用 [Apache License 2.0](https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt)，来源见 [Material Design Icons](https://github.com/google/material-design-icons)。
 
 ## 应用图标
 
@@ -66,7 +66,19 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Android Hidden API Bypass
 
-Eta 使用 [Android Hidden API Bypass](https://github.com/LSPosed/AndroidHiddenApiBypass) 应用用户选择的预测性返回设置。该库采用 [Apache License 2.0](https://github.com/LSPosed/AndroidHiddenApiBypass/blob/main/LICENSE)。
+Eta 使用 [Android Hidden API Bypass](https://github.com/LSPosed/AndroidHiddenApiBypass) 解除应用内预测性返回设置与后台虚拟屏所需的隐藏 API 限制。该库采用 [Apache License 2.0](https://github.com/LSPosed/AndroidHiddenApiBypass/blob/main/LICENSE)。
+
+## 其他主要运行时依赖
+
+以下直接依赖版本均以 `gradle/libs.versions.toml` 为准；其余 AndroidX 与 Kotlin 官方库适用各自开源许可证（主要为 Apache License 2.0）：
+
+| 组件 | 来源 | 许可证 |
+| --- | --- | --- |
+| libxposed API / Service | [libxposed/api](https://github.com/libxposed/api) / [libxposed/service](https://github.com/libxposed/service) | Apache License 2.0 |
+| OkHttp / OkHttp SSE | [square/okhttp](https://github.com/square/okhttp) | Apache License 2.0 |
+| JetBrains Markdown | [JetBrains/markdown](https://github.com/JetBrains/markdown) | Apache License 2.0 |
+| Apache Commons Compress | [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/) | Apache License 2.0 |
+| XZ for Java | [Tukaani XZ for Java](https://tukaani.org/xz/java.html) | 0BSD License |
 
 ## Lobe Icons
 
@@ -144,7 +156,7 @@ Eta 不把下列工具打包进 APK。用户在 Linux 工具环境页面主动�
 | --- | --- | --- |
 | JADX | [skylot/jadx](https://github.com/skylot/jadx) | Apache License 2.0 |
 | Apktool | [iBotPeaches/Apktool](https://github.com/iBotPeaches/Apktool) | Apache License 2.0 |
-| smali / baksmali | [google/smali](https://github.com/google/smali) | BSD 3-Clause License |
+| smali / baksmali | [baksmali/smali](https://github.com/baksmali/smali) | BSD 3-Clause License |
 
 JADX 的发行包许可证会随所需 CLI 文件一并保留；Apktool、smali 与 baksmali 的许可证和第三方声明保留在各自 JAR 制品中。Eta 仅提供经过校验的安装、命令入口和能力边界，不对这些工具重新授权。
 
