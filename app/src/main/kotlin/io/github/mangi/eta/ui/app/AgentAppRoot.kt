@@ -66,6 +66,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
@@ -869,11 +870,13 @@ fun AgentAppRoot(
                                 "background" -> {
                                     if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
                                         uiScope.launch(Dispatchers.IO) {
+                                            val title = shellQuote(resources.getString(R.string.app_name))
+                                            val pkgName = shellQuote(context.packageName)
                                             BoundedRootCommandExecutor(AndroidAgentLogger).use {
                                                 it.execute(
                                                     "am start --user current -n " +
                                                         "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                        "--es title Eta --es pkgName io.github.mangi.eta --es drainType APP",
+                                                        "--es title $title --es pkgName $pkgName --es drainType APP",
                                                 )
                                             }
                                         }

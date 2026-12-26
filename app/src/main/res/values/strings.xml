@@ -23,7 +23,7 @@
   <string name="permission_local_network_settings_unavailable">Could not open settings. Open Eta’s app permissions in system settings to allow Nearby devices.</string>
   <string name="settings_language">Language</string>
   <string name="settings_language_system">Follow system</string>
-  <string name="app_name">Eta</string>
+  <string name="app_name" translatable="false">Eta</string>
   <string name="xposed_description">A system-level AI agent that enables Gemini and Circle to Search, and integrates browser, terminal, and device tools.</string>
   <string name="agent_accessibility_label">Eta Agent</string>
   <string name="agent_accessibility_description">Read screen content and perform taps, swipes, text input, and other actions to help the agent complete tasks.</string>

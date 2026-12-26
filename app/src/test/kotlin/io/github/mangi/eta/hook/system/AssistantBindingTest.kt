@@ -31,14 +31,32 @@ class AssistantBindingTest {
         assertEquals(ModuleConfig.ETA_PACKAGE, eta.packageName)
         assertEquals(ModuleConfig.ETA_VOICE_INTERACTION_COMPONENT, eta.componentName)
         assertEquals(
-            "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            flattenToShortComponentName(ModuleConfig.ETA_VOICE_INTERACTION_COMPONENT),
             eta.shortComponentName,
         )
         assertEquals(ModuleConfig.GOOGLE_ASSISTANT_COMPONENT, gemini.shortComponentName)
+        assertEquals(
+            "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            flattenToShortComponentName(
+                "io.github.mangi.eta/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+        assertEquals(
+            "io.github.mangi.eta.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            flattenToShortComponentName(
+                "io.github.mangi.eta.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+        assertTrue(
+            isSameComponentName(
+                "io.github.mangi.eta/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+                "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
         assertTrue(
             isSameComponentName(
                 eta.componentName,
-                "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+                eta.shortComponentName,
             ),
         )
         assertFalse(
@@ -113,8 +131,9 @@ class AssistantBindingTest {
 
     @Test
     fun `assistant setting guard rewrites only xiaoai overwrites while auto config is enabled`() {
+        val etaShortComponent = requireNotNull(assistantBindingFor(PowerAssistantTarget.ETA)).shortComponentName
         assertEquals(
-            "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            etaShortComponent,
             rewriteManagedAssistantSettingIfOverwritten(
                 autoConfigEnabled = true,
                 target = PowerAssistantTarget.ETA,
@@ -151,7 +170,7 @@ class AssistantBindingTest {
                 autoConfigEnabled = true,
                 target = PowerAssistantTarget.ETA,
                 key = ModuleConfig.SECURE_VOICE_INTERACTION_SERVICE,
-                value = "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+                value = etaShortComponent,
             ),
         )
     }

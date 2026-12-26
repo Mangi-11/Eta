@@ -115,6 +115,7 @@ jobs:
             exit 1
           fi
 
+          "$apksigner_path" verify "${debug_apks[0]}"
           "$apksigner_path" verify "${release_apks[0]}"
 
           # 发版标签必须与 versionName 一致，避免标签与安装包版本错位

@@ -1,5 +1,7 @@
 package io.github.mangi.eta.config
 
+import io.github.mangi.eta.BuildConfig
+
 /**
  * Eta App 与 system_server 助理管理后端之间的实时同步协议。
  *
@@ -13,7 +15,7 @@ internal object AssistantControlProtocol {
     const val ACTION_SYNC_SELECTION =
         "io.github.mangi.eta.action.SYNC_ASSISTANT_SELECTION"
     const val PERMISSION =
-        "io.github.mangi.eta.permission.CONTROL_ASSISTANT_SELECTION"
+        "${BuildConfig.APPLICATION_ID}.permission.CONTROL_ASSISTANT_SELECTION"
     const val RECEIVER_PACKAGE = "android"
 
     const val EXTRA_PROTOCOL_VERSION = "protocol_version"

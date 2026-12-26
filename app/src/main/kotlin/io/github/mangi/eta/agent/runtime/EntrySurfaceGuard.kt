@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
 import android.os.SystemClock
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.PackageWindowVisibility
 import io.github.mangi.eta.core.AgentLogger
@@ -133,7 +134,7 @@ internal class EntrySurfaceGuard private constructor(
             return EntrySurfaceGuard(packageName, logger, ownedSurfaceDismissal)
         }
 
-        private const val ETA_PACKAGE_NAME = "io.github.mangi.eta"
+        private const val ETA_PACKAGE_NAME = BuildConfig.APPLICATION_ID
         private const val NANOS_PER_MILLISECOND = 1_000_000L
     }
 }
