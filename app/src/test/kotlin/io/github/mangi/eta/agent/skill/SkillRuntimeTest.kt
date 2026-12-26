@@ -211,4 +211,84 @@ class SkillRuntimeTest {
         assertTrue(externalMarker.isFile)
         assertEquals("external content must survive", externalMarker.readText())
     }
+
+    @Test
+    fun unreadableOrCorruptedUserSkillDoesNotBreakRuntimeAndRemainsDeletableInManagement() {
+        val skillsRoot = temporaryFolder.newFolder("unreadable-user-skills")
+        val healthyDir = File(skillsRoot, "healthy-skill").apply { mkdirs() }
+        File(healthyDir, "SKILL.md").writeText(
+            "---\nname: healthy-skill\ndescription: Healthy user skill.\n---\n\n# Healthy\n"
+        )
+        val corruptedDir = File(skillsRoot, "corrupted-skill").apply { mkdirs() }
+        File(corruptedDir, "SKILL.md").writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00))
+
+        val unreadableDir = File(skillsRoot, "unreadable-skill").apply { mkdirs() }
+        val unreadableFile = File(unreadableDir, "SKILL.md").apply {
+            writeText("---\nname: unreadable-skill\ndescription: Unreadable.\n---\n")
+            setReadable(false, false)
+        }
+        val permissionEnforced = !unreadableFile.canRead()
+
+        try {
+            val service = SkillIndexService(
+                context = RuntimeEnvironment.getApplication(),
+                skillsRoot = skillsRoot,
+            )
+
+            val runtimeSkills = service.listInstalledSkills()
+            assertTrue(runtimeSkills.any { it.id == "healthy-skill" && it.readable })
+            assertFalse(runtimeSkills.any { it.id == "corrupted-skill" })
+            if (permissionEnforced) {
+                assertFalse(runtimeSkills.any { it.id == "unreadable-skill" })
+            }
+
+            val managementSkills = service.listSkillsForManagement(forceRefresh = true)
+            val corruptedEntry = managementSkills.single { it.id == "corrupted-skill" }
+            assertFalse(corruptedEntry.readable)
+            assertFalse(corruptedEntry.enabled)
+            assertTrue(
+                runCatching { service.setSkillEnabled("corrupted-skill", true) }
+                    .exceptionOrNull() is IllegalArgumentException,
+            )
+            assertTrue(service.deleteSkill("corrupted-skill"))
+            assertFalse(corruptedDir.exists())
+
+            if (permissionEnforced) {
+                val unreadableEntry = managementSkills.single { it.id == "unreadable-skill" }
+                assertFalse(unreadableEntry.readable)
+                assertFalse(unreadableEntry.enabled)
+                assertTrue(service.deleteSkill("unreadable-skill"))
+                assertFalse(unreadableDir.exists())
+            }
+        } finally {
+            unreadableFile.setReadable(true, false)
+        }
+    }
+
+    @Test
+    fun unreadableBuiltinSkillFileHealsViaUnlinkDuringSync() {
+        val skillsRoot = temporaryFolder.newFolder("builtin-heal-skills")
+        val service = SkillIndexService(
+            context = RuntimeEnvironment.getApplication(),
+            skillsRoot = skillsRoot,
+        )
+        service.seedBuiltinSkillsIfNeeded()
+
+        val builtinFile = File(skillsRoot, "skill-creator/SKILL.md")
+        builtinFile.writeText("tampered content")
+        builtinFile.setReadable(false, false)
+        builtinFile.setWritable(false, false)
+
+        try {
+            val entries = service.listSkillsForManagement(forceRefresh = true)
+            val creator = entries.single { it.id == "skill-creator" }
+            assertTrue(creator.readable)
+            assertTrue(builtinFile.canRead())
+            assertFalse(builtinFile.readText().contains("tampered content"))
+            assertTrue(service.listInstalledSkills().any { it.id == "skill-creator" })
+        } finally {
+            builtinFile.setReadable(true, false)
+            builtinFile.setWritable(true, false)
+        }
+    }
 }

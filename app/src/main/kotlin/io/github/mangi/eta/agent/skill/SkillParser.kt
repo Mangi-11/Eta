@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.skill
 
 import java.io.File
+import java.nio.file.Files
 
 /**
  * SKILL.md 解析器——从 YAML frontmatter + Markdown body 中提取结构化信息。
@@ -9,14 +10,18 @@ import java.io.File
  * 纯字符串处理，不依赖外部 YAML 库。
  */
 internal object SkillParser {
+    const val DEFAULT_MAX_SKILL_FILE_BYTES: Long = 512L * 1024L
 
     /**
-     * 读取并解析 [skillFile]，返回 frontmatter map + body string。
-     * 文件不存在或不是文件时返回 null。
+     * 有界读取并解析 [skillFile]，返回 frontmatter map + body string。
+     * 文件不存在、符号链接、无读取权限、超出大小上限或非有效 UTF-8 文本时返回 null。
      */
-    fun parseSkillFile(skillFile: File): ParsedSkillFile? {
-        if (!skillFile.exists() || !skillFile.isFile) return null
-        val raw = skillFile.readText()
+    fun parseSkillFile(
+        skillFile: File,
+        maxBytes: Long = DEFAULT_MAX_SKILL_FILE_BYTES,
+    ): ParsedSkillFile? {
+        if (!skillFile.isFile || Files.isSymbolicLink(skillFile.toPath())) return null
+        val raw = runCatching { readStrictUtf8(skillFile, maxBytes) }.getOrNull() ?: return null
         if (!raw.startsWith("---")) {
             return ParsedSkillFile(frontmatter = emptyMap(), body = raw.trim())
         }

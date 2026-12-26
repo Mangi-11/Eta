@@ -151,10 +151,15 @@ internal class AgentRuntimeRunExecutor(
                 baseClient = AgentHttpClient.client,
                 sharedCache = PublicGitHubSkillSource.processCache,
             )
-            val skillContext = SkillContext(
-                installedSkills = skillIndexService.listInstalledSkills()
-                    .filter { SkillCompatibilityChecker.evaluate(it).available },
-            )
+            val skillContext = runCatching {
+                SkillContext(
+                    installedSkills = skillIndexService.listInstalledSkills()
+                        .filter { SkillCompatibilityChecker.evaluate(it).available },
+                )
+            }.getOrElse { error ->
+                AndroidAgentLogger.warn("Agent skill index load skipped: type=${error.safeLogType()}")
+                SkillContext.EMPTY
+            }
             val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
             val uiPayload = request.handoff
                 ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }

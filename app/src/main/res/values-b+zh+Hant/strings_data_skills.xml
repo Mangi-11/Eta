@@ -49,6 +49,7 @@
   <string name="skill_i18n_zip_permission_denied">沒有讀取此 ZIP 的權限</string>
   <string name="skill_i18n_create_inspection_staging_failed">無法建立 Skill 檢查暫存目錄</string>
   <string name="skill_i18n_install_cancelled">Skill 安裝已取消</string>
+  <string name="skill_i18n_unreadable_or_corrupted">SKILL.md 無法讀取或已損毀，已略過載入；可刪除後重新安裝</string>
 
   <!-- PublicGitHubSkillSource -->
   <string name="skill_i18n_github_repo_empty">GitHub 儲存庫不能為空</string>

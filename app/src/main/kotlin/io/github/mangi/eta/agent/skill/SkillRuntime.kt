@@ -2,6 +2,9 @@ package io.github.mangi.eta.agent.skill
 
 import android.content.Context
 import android.content.res.AssetManager
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.SkillRegistryEntity
 import kotlinx.coroutines.Dispatchers
@@ -172,11 +175,18 @@ private class BuiltinSkillAssetStore(
             if (entry?.installState == INSTALL_STATE_REMOVED_BUILTIN) return@forEach
             if (entry?.source == USER_SOURCE) return@forEach
             val targetDir = File(skillsRoot, builtin.id)
-            if (!isSafeBuiltinSkillInstallation(targetDir)) {
-                installBuiltinInternal(builtin)
-            } else {
-                syncBuiltinSkillFileIfChanged(builtin, targetDir)
-            }
+            val synced = runCatching {
+                if (!isSafeBuiltinSkillInstallation(targetDir)) {
+                    installBuiltinInternal(builtin)
+                } else {
+                    syncBuiltinSkillFileIfChanged(builtin, targetDir)
+                }
+            }.onFailure { error ->
+                AndroidAgentLogger.warnThrottled("builtin_skill_sync:${builtin.id}") {
+                    "Builtin skill sync skipped: id=${builtin.id}, type=${error.safeLogType()}"
+                }
+            }.isSuccess
+            if (!synced) return@forEach
             if (entry?.source == BUILTIN_SOURCE && entry.installState == INSTALL_STATE_INSTALLED) {
                 return@forEach
             }
@@ -196,7 +206,16 @@ private class BuiltinSkillAssetStore(
         }.getOrNull() ?: return
         val localFile = File(targetDir, "SKILL.md")
         val localBytes = runCatching { localFile.readBytes() }.getOrNull()
-        if (localBytes == null || !localBytes.contentEquals(assetBytes)) {
+        if (localBytes != null && localBytes.contentEquals(assetBytes)) return
+        // 若 SKILL.md 曾被特权进程改写或置为只读导致当前 UID 无法直接覆写，先 unlink 旧 inode 再重建。
+        val rewritten = runCatching {
+            if (localBytes == null) {
+                Files.deleteIfExists(localFile.toPath())
+            }
+            localFile.writeBytes(assetBytes)
+        }.isSuccess
+        if (!rewritten) {
+            Files.deleteIfExists(localFile.toPath())
             localFile.writeBytes(assetBytes)
         }
     }
@@ -287,12 +306,12 @@ class SkillIndexService(
         }
 
     fun listInstalledSkills(): List<SkillIndexEntry> =
-        listSkillsForManagement().filter { it.installed && it.enabled }
+        listSkillsForManagement().filter { it.installed && it.enabled && it.readable }
 
     fun findInstalledSkill(identifier: String): SkillIndexEntry? {
         val normalized = SkillParser.normalizeSkillLookup(identifier)
         if (normalized.isBlank()) return null
-        val entries = listSkillsForManagement().filter { it.installed && it.enabled }
+        val entries = listSkillsForManagement().filter { it.installed && it.enabled && it.readable }
         return entries.firstOrNull { SkillParser.normalizeSkillLookup(it.id) == normalized }
             ?: entries.firstOrNull { SkillParser.normalizeSkillLookup(it.name) == normalized }
             ?: entries.firstOrNull { SkillParser.normalizeSkillLookup(it.skillFilePath) == normalized }
@@ -304,6 +323,7 @@ class SkillIndexService(
             synchronized(indexLock) {
                 val entry = listSkillsForManagement().firstOrNull { it.id == skillId && it.installed }
                     ?: throw IllegalArgumentException("未找到已安装 skill：$skillId")
+                require(entry.readable || !enabled) { "无法启用不可读或已损坏的 skill：$skillId" }
                 registryStore.set(
                     entry.id,
                     SkillRegistryEntry(enabled = enabled, source = entry.source, installState = INSTALL_STATE_INSTALLED),
@@ -509,8 +529,8 @@ class SkillIndexService(
         builtinAssets: Map<String, BuiltinSkillAsset>,
     ): List<SkillIndexEntry> {
         if (!skillsRoot.exists()) return emptyList()
-        val canonicalRoot = skillsRoot.canonicalFile.toPath()
-        return skillsRoot.walkTopDown()
+        val canonicalRoot = runCatching { skillsRoot.canonicalFile.toPath() }.getOrNull() ?: return emptyList()
+        val discovered = skillsRoot.walkTopDown()
             .onEnter { dir ->
                 dir.name != ".git" &&
                     !Files.isSymbolicLink(dir.toPath()) &&
@@ -520,10 +540,29 @@ class SkillIndexService(
                 it.isFile && it.name == "SKILL.md" && !Files.isSymbolicLink(it.toPath())
             }
             .mapNotNull { skillFile ->
-                buildInstalledEntry(skillFile.parentFile ?: return@mapNotNull null, registry, builtinAssets)
+                val skillDir = skillFile.parentFile ?: return@mapNotNull null
+                runCatching {
+                    buildInstalledEntry(skillDir, registry, builtinAssets)
+                }.getOrElse { error ->
+                    AndroidAgentLogger.warnThrottled("skill_scan_failed:${skillDir.name}") {
+                        "Skipped unreadable skill directory: type=${error.safeLogType()}"
+                    }
+                    buildUnreadableEntry(skillDir, registry, builtinAssets)
+                }
             }
-            .distinctBy { it.rootPath }
-            .toList()
+            .toMutableList()
+
+        // 顶层子目录自身无读权限时 walkTopDown 无法进入其内部，保底暴露为不可读条目以便在管理页清理。
+        skillsRoot.listFiles().orEmpty().forEach { child ->
+            if (
+                !Files.isSymbolicLink(child.toPath()) &&
+                Files.isDirectory(child.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                child.listFiles() == null
+            ) {
+                buildUnreadableEntry(child, registry, builtinAssets)?.let(discovered::add)
+            }
+        }
+        return discovered.distinctBy { it.rootPath }
     }
 
     private fun buildInstalledEntry(
@@ -537,7 +576,14 @@ class SkillIndexService(
         if (!canonicalPath.startsWith(canonicalRoot) || canonicalPath == canonicalRoot) return null
         val skillFile = File(canonicalDir, "SKILL.md")
         if (Files.isSymbolicLink(skillFile.toPath())) return null
-        val parsed = SkillParser.parseSkillFile(skillFile) ?: return null
+        val parsed = SkillParser.parseSkillFile(skillFile)
+        if (parsed == null) {
+            val fallbackId = SkillParser.sanitizeSkillId(canonicalDir.name, null)
+            AndroidAgentLogger.warnThrottled("skill_unreadable:$fallbackId") {
+                "Skipped unreadable or corrupted SKILL.md: id=$fallbackId"
+            }
+            return buildUnreadableEntry(canonicalDir, registry, builtinAssets)
+        }
         val frontmatter = parsed.frontmatter
         val id = SkillParser.sanitizeSkillId(canonicalDir.name, frontmatter["name"])
         val metadata = frontmatter["metadata"]?.let { SkillParser.parseIndentedBlock(it) } ?: emptyMap()
@@ -559,6 +605,38 @@ class SkillIndexService(
             source = registryState?.source?.ifBlank { null }
                 ?: if (builtinAsset != null) BUILTIN_SOURCE else USER_SOURCE,
             installed = true,
+            readable = true,
+        )
+    }
+
+    private fun buildUnreadableEntry(
+        skillDir: File,
+        registry: Map<String, SkillRegistryEntry>,
+        builtinAssets: Map<String, BuiltinSkillAsset>,
+    ): SkillIndexEntry? {
+        if (Files.isSymbolicLink(skillDir.toPath())) return null
+        val canonicalRoot = runCatching { skillsRoot.canonicalFile.toPath() }.getOrNull() ?: return null
+        val canonicalDir = runCatching { skillDir.canonicalFile }.getOrNull() ?: return null
+        val canonicalPath = canonicalDir.toPath()
+        if (!canonicalPath.startsWith(canonicalRoot) || canonicalPath == canonicalRoot) return null
+        val id = SkillParser.sanitizeSkillId(canonicalDir.name, null)
+        val registryState = registry[id]
+        val builtinAsset = builtinAssets[id]
+        return SkillIndexEntry(
+            id = id,
+            name = builtinAsset?.name?.ifBlank { id } ?: id,
+            description = context.getString(R.string.skill_i18n_unreadable_or_corrupted),
+            rootPath = canonicalDir.absolutePath,
+            skillFilePath = File(canonicalDir, "SKILL.md").absolutePath,
+            hasScripts = false,
+            hasReferences = false,
+            hasAssets = false,
+            hasEvals = false,
+            enabled = false,
+            source = registryState?.source?.ifBlank { null }
+                ?: if (builtinAsset != null) BUILTIN_SOURCE else USER_SOURCE,
+            installed = true,
+            readable = false,
         )
     }
 

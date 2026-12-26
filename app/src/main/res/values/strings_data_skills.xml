@@ -49,6 +49,7 @@
   <string name="skill_i18n_zip_permission_denied">Permission denied to read this ZIP archive</string>
   <string name="skill_i18n_create_inspection_staging_failed">Unable to create the Skill inspection staging directory</string>
   <string name="skill_i18n_install_cancelled">Skill installation was cancelled</string>
+  <string name="skill_i18n_unreadable_or_corrupted">SKILL.md cannot be read or is corrupted and was skipped; delete and reinstall this Skill</string>
 
   <!-- PublicGitHubSkillSource -->
   <string name="skill_i18n_github_repo_empty">GitHub repository cannot be empty</string>

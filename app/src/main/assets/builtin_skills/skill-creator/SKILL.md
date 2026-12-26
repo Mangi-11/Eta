@@ -7,7 +7,7 @@ description: 创建与优化 Skills 的工作流指南；当用户需要新增�
 
 当任务是创建、优化或维护一个 Skill 时使用此工作流。
 
-Skills 位于工作区的 `skills/<skill-id>/` 目录下，Agent 通过 `SKILL.md` 的 frontmatter 以及随附的 `scripts/`、`references/` 或 `assets/` 发现并使用它们。
+已安装 Skills 位于应用私有目录 `files/skills/<skill-id>/` 下（可参考 `<available_skills>` 中现有条目的父目录路径；待打包草稿也可先放在当前工作区的 `skills/<skill-id>/` 下），Agent 通过 `SKILL.md` 的 frontmatter 以及随附的 `scripts/`、`references/` 或 `assets/` 发现并使用它们。
 
 ## 核心原则
 
@@ -69,7 +69,7 @@ description: 说明该技能解决什么问题，以及何时应该触发。
 
 1. 明确该 Skill 要解决的重复任务及典型用户请求。
 2. 划分哪些内容放进 `SKILL.md`，哪些放进附属资源目录。
-3. 在 `skills/<skill-id>/` 下创建或更新文件（id 仅使用小写字母、数字与连字符，并与目录名一致）。
+3. 在目标 `skills/<skill-id>/` 下创建或更新文件（id 仅使用小写字母、数字与连字符，并与目录名一致）。若直接写入应用私有 `files/skills/` 目录，调用终端时**必须指定 `identity="user"`**，切勿以 `root` 身份写入或从外部目录 `mv` 移入，以免文件属主或 SELinux 标签失配导致应用进程无法读取。
 4. 编写清晰的 `description` 与紧凑步骤，必要时补充附属资源。
 5. 通读检查，删去显而易见、重复或过于宽泛的内容。
-6. 请求创建或修改 Skill 时，直接在工作区落盘实际文件，而不是仅作文字说明。
+6. 请求创建或修改 Skill 时，直接落盘实际文件，而不是仅作文字说明。

@@ -706,6 +706,40 @@ class SkillPackageInstallerTest {
         assertFalse(File(fixture.skillsRoot, "different-repo-skill").exists())
     }
 
+    @Test
+    fun unreadableOrCorruptedUserSkillRemainsReplaceableViaLocalZip() {
+        val fixture = fixture("replace-unreadable-skill")
+        val targetDir = File(fixture.skillsRoot, "broken-skill").apply { mkdirs() }
+        val targetFile = File(targetDir, "SKILL.md").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0x00))
+            setReadable(false, false)
+        }
+        val repairArchive = zip("SKILL.md" to skill("broken-skill", "Repaired user skill."))
+
+        try {
+            val conflict = fixture.installer.installLocalZip(
+                openStream = { repairArchive.inputStream() },
+            ) as SkillInstallResult.Conflict
+            val conflictItem = conflict.conflicts.single()
+            assertEquals(USER_SKILL_SOURCE, conflictItem.existingSource)
+            assertTrue(conflictItem.replaceAllowed)
+
+            val repaired = fixture.installer.installLocalZip(
+                openStream = { repairArchive.inputStream() },
+                replaceUserSkill = true,
+                expectedReplacementId = "broken-skill",
+                expectedArchiveSha256 = conflict.archiveSha256,
+            )
+            assertTrue(repaired is SkillInstallResult.Success)
+            val restored = fixture.service.listInstalledSkills().single { it.id == "broken-skill" }
+            assertTrue(restored.readable)
+            assertTrue(restored.enabled)
+            assertTrue(File(fixture.skillsRoot, "broken-skill/SKILL.md").readText().contains("Repaired user skill."))
+        } finally {
+            targetFile.setReadable(true, false)
+        }
+    }
+
     private fun fixture(
         name: String,
         limits: SkillPackageLimits = SkillPackageLimits(),

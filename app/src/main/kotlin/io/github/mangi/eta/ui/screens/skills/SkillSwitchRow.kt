@@ -57,9 +57,13 @@ internal fun SkillSwitchRow(
     val moreAnchor = rememberGlassPopupAnchor()
     val overlayBackdrop = currentGlassOverlayBackdrop()
 
+    val switchEnabled = enabled && skill.readable
+
     BasicComponent(
         enabled = enabled,
-        onClick = { onToggle(!skill.enabled) },
+        onClick = {
+            if (skill.readable) onToggle(!skill.enabled) else showDescription = true
+        },
         endActions = {
             Box(
                 modifier = Modifier
@@ -84,9 +88,9 @@ internal fun SkillSwitchRow(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Switch(
-                checked = skill.enabled,
+                checked = skill.enabled && skill.readable,
                 onCheckedChange = onToggle,
-                enabled = enabled,
+                enabled = switchEnabled,
                 modifier = Modifier.align(Alignment.CenterVertically),
             )
         },
@@ -100,7 +104,11 @@ internal fun SkillSwitchRow(
         Text(
             text = description,
             style = MiuixTheme.textStyles.body2,
-            color = if (enabled) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
+            color = when {
+                !enabled -> MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                !skill.readable -> MiuixTheme.colorScheme.error
+                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+            },
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp),
