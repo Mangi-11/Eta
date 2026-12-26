@@ -271,7 +271,7 @@ internal class SmoothStreamingViewportState {
         this.monotonic = monotonic
         if (!initialized) return
 
-        // 最大高度收紧（例如软键盘弹起）时立即夹紧当前高度，避免浮窗顶出状态栏。
+        // 自然高度上限收紧（如窗口尺寸变化）时立即夹紧当前高度。
         val maxFloat = maxHeightPx.toFloat()
         val minFloat = minHeightPx.toFloat()
         if (currentHeightPx > maxFloat) {
@@ -426,30 +426,36 @@ internal class SmoothStreamingViewportNode(
         measurable: Measurable,
         constraints: Constraints,
     ): MeasureResult {
-        val safeMax = maxHeightPx.coerceIn(0, constraints.maxHeight)
-        val safeMin = minHeightPx.coerceIn(0, safeMax)
+        // 区分两层边界：
+        // - preferredMax：自然内容高度上限（如 56% 屏高），由流式弹簧追踪，不被软键盘临时压扁篡改；
+        // - layoutMax：本帧实际剩余空间（同步响应 IME 与多行输入），在同一 Measure Pass 直接夹紧输出高度。
+        val preferredMax = maxHeightPx.coerceAtLeast(0)
+        val preferredMin = minHeightPx.coerceIn(0, preferredMax)
+        val layoutMax = constraints.maxHeight.coerceIn(0, preferredMax)
+        val layoutMin = minHeightPx.coerceIn(0, layoutMax)
         if (!state.initialized) {
             val childConstraints = Constraints(
                 minWidth = constraints.minWidth,
                 maxWidth = constraints.maxWidth,
-                minHeight = safeMin,
-                maxHeight = safeMax,
+                minHeight = layoutMin,
+                maxHeight = layoutMax,
             )
             val placeable = measurable.measure(childConstraints)
             val contentPx = if (state.latestContentPx > 0) state.latestContentPx else placeable.height
-            val initialPx = contentPx.coerceIn(safeMin, safeMax)
+            val naturalInitialPx = contentPx.coerceIn(preferredMin, preferredMax)
             state.initialize(
-                initialHeightPx = initialPx,
-                minHeightPx = safeMin,
-                maxHeightPx = safeMax,
+                initialHeightPx = naturalInitialPx,
+                minHeightPx = preferredMin,
+                maxHeightPx = preferredMax,
                 monotonic = monotonic,
             )
-            return layout(placeable.width, initialPx) {
+            val renderPx = naturalInitialPx.coerceIn(layoutMin, layoutMax)
+            return layout(placeable.width, renderPx) {
                 placeable.place(0, 0)
             }
         }
 
-        val renderPx = state.currentHeightPx.roundToInt().coerceIn(safeMin, safeMax)
+        val renderPx = state.currentHeightPx.roundToInt().coerceIn(layoutMin, layoutMax)
         val childConstraints = Constraints(
             minWidth = constraints.minWidth,
             maxWidth = constraints.maxWidth,
@@ -457,7 +463,7 @@ internal class SmoothStreamingViewportNode(
             maxHeight = renderPx,
         )
         val placeable = measurable.measure(childConstraints)
-        state.syncTarget(minHeightPx = safeMin, maxHeightPx = safeMax, monotonic = monotonic)
+        state.syncTarget(minHeightPx = preferredMin, maxHeightPx = preferredMax, monotonic = monotonic)
         return layout(placeable.width, renderPx) {
             placeable.place(0, 0)
         }
@@ -707,6 +713,7 @@ internal fun AssistantReplyCard(
 
         Box(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .smoothStreamingViewport(
                     state = viewportState,

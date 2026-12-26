@@ -541,6 +541,59 @@ class EtaVoicePanelTouchTest {
     }
 
     @Test
+    fun replyCardTracksImeOpenAndCloseWithoutTopOvershootOrDropRebound() = withPanel { panel ->
+        val statusTop = 84
+        val navBottom = 48
+        panel.setSystemAndImeInsets(statusTop = statusTop, navigationBottom = navBottom, imeBottom = 0)
+        panel.showReply()
+        val restCard = panel.cardBounds()
+        val safeTop = statusTop + panel.dp(12f)
+
+        var previousTop = restCard.top
+        for (imeBottom in listOf(120, 240, 360, 480, 600, 720, 780)) {
+            panel.setSystemAndImeInsets(statusTop = statusTop, navigationBottom = navBottom, imeBottom = imeBottom)
+            panel.advance(1)
+            val card = panel.cardBounds()
+            assertTrue(
+                "键盘弹起逐帧时卡片顶边应单调上移或锁在顶部安全线，不应先冲过头再掉回：ime=$imeBottom prev=$previousTop cur=${card.top}",
+                card.top <= previousTop + 0.5f,
+            )
+            assertTrue(
+                "键盘弹起时卡片顶边不应侵入状态栏安全区：ime=$imeBottom top=${card.top} safeTop=$safeTop",
+                card.top >= safeTop - 1f,
+            )
+            previousTop = card.top
+        }
+        val openedTop = panel.cardBounds().top
+        assertTrue("长卡片在键盘全开时应已被压缩至顶部安全线附近", openedTop <= safeTop + 2f)
+
+        previousTop = openedTop
+        for (imeBottom in listOf(660, 520, 360, 200, 80, 0)) {
+            panel.setSystemAndImeInsets(statusTop = statusTop, navigationBottom = navBottom, imeBottom = imeBottom)
+            panel.advance(1)
+            val card = panel.cardBounds()
+            assertTrue(
+                "键盘收起逐帧时卡片顶边应单调下移或稳停，不应反向回弹：ime=$imeBottom prev=$previousTop cur=${card.top}",
+                card.top >= previousTop - 0.5f,
+            )
+            assertTrue(
+                "键盘收起时卡片顶边不应跌破静止位置：ime=$imeBottom cur=${card.top} rest=${restCard.top}",
+                card.top <= restCard.top + 0.5f,
+            )
+            previousTop = card.top
+        }
+
+        val landedCard = panel.cardBounds()
+        assertEquals("键盘落地当帧卡片顶边应立即归位，不滞后回弹", restCard.top, landedCard.top, 1f)
+        assertEquals("键盘落地当帧卡片高度应立即恢复满高", restCard.height, landedCard.height, 1f)
+
+        repeat(30) {
+            panel.advance(1)
+            assertEquals("键盘收起落地后卡片顶边应完全静止", restCard.top, panel.cardBounds().top, 0.5f)
+        }
+    }
+
+    @Test
     fun inputAvoidsSideNavigationAndDisplayCutouts() = withPanel { panel ->
         panel.showReply()
         panel.setBottomInsets(navigationBottom = 0, navigationRight = 96, cutoutLeft = 72)
@@ -861,6 +914,19 @@ class EtaVoicePanelTouchTest {
                     .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, navigationRight, navigationBottom))
                     .setVisible(WindowInsets.Type.navigationBars(), true)
                     .setInsets(WindowInsets.Type.displayCutout(), Insets.of(cutoutLeft, 0, 0, 0))
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, imeBottom))
+                    .setVisible(WindowInsets.Type.ime(), imeBottom > 0)
+                    .build(),
+            )
+        }
+
+        fun setSystemAndImeInsets(statusTop: Int, navigationBottom: Int, imeBottom: Int) {
+            root().view.dispatchApplyWindowInsets(
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, statusTop, 0, 0))
+                    .setVisible(WindowInsets.Type.statusBars(), statusTop > 0)
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, navigationBottom))
+                    .setVisible(WindowInsets.Type.navigationBars(), navigationBottom > 0)
                     .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, imeBottom))
                     .setVisible(WindowInsets.Type.ime(), imeBottom > 0)
                     .build(),

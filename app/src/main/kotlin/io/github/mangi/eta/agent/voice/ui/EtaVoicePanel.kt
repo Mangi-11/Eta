@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -269,17 +270,11 @@ internal fun EtaVoicePanel(
                 val keyboardVisible by remember(density, imeInsets, navigationInsets) {
                     derivedStateOf { imeInsets.getBottom(density) > navigationInsets.getBottom(density) }
                 }
-                val bottomReservedPx = maxOf(
-                    imeInsets.getBottom(density),
-                    navigationInsets.getBottom(density),
-                )
-                val statusTopPx = WindowInsets.statusBars.getTop(density)
-                val maxBodyHeight = with(density) {
-                    val availablePx = maxHeight.toPx() - statusTopPx - bottomReservedPx - 172.dp.toPx()
-                    val upperCapPx = maxHeight.toPx() * 0.56f
-                    minOf(availablePx, upperCapPx).coerceAtLeast(120.dp.toPx()).toDp()
-                }
-                val bottomInsetsModifier = Modifier
+                val maxBodyHeight = maxHeight * 0.56f
+                val safeInsetsModifier = Modifier
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top),
+                    )
                     .windowInsetsPadding(
                         WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
                     )
@@ -290,9 +285,10 @@ internal fun EtaVoicePanel(
 
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .then(bottomInsetsModifier),
+                        .fillMaxSize()
+                        .then(safeInsetsModifier)
+                        .padding(top = 12.dp),
+                    verticalArrangement = Arrangement.Bottom,
                 ) {
                     if (showReplyCard) {
                         AssistantReplyCard(
@@ -306,6 +302,7 @@ internal fun EtaVoicePanel(
                             onOpenConversation = onOpenConversation,
                             onDragDismissProgress = { dragDismissProgress = it },
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
                         )
