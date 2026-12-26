@@ -350,10 +350,18 @@ internal object RemoteModelFetcher {
         val modelId = string("id")?.trim().orEmpty()
         if (modelId.isBlank()) return null
         val architecture = this["architecture"]?.jsonObjectOrNull()
+        val capabilities = this["capabilities"]?.jsonObjectOrNull()
+        val capabilityReasoningObject = capabilities?.get("reasoning")?.jsonObjectOrNull()
+        val capabilityReasoningSupported = capabilities?.boolean("reasoning")
+            ?: capabilityReasoningObject?.boolean("supported", "enabled")
+        val capabilityReasoningMetadata = capabilityReasoningObject?.takeIf {
+            capabilityReasoningSupported != false && (capabilityReasoningSupported == true || it.isNotEmpty())
+        }
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
-        val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
+        val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull() ?: capabilityReasoningMetadata
         val topLevelReasoningLevels = topLevelReasoningEffortLevels()
         val explicitReasoning = boolean("reasoning", "thinking", "supports_reasoning")
+            ?: capabilityReasoningSupported
         val resolvedReasoning = explicitReasoning
             ?: supportedParameters.supportsAny(
                 "reasoning",
@@ -430,6 +438,7 @@ internal object RemoteModelFetcher {
         ).mapNotNull { (field, value) ->
             value.takeIf { effort?.capabilitySupported(field) == true }
         }
+        val hasAnthropicReasoningCapabilities = effort != null || thinking != null
         val effortSupported = effort?.boolean("supported") == true || supportedEfforts.isNotEmpty()
         val thinkingSupported = thinking?.boolean("supported") == true
         val reasoningSupported = effortSupported || thinkingSupported
@@ -437,16 +446,20 @@ internal object RemoteModelFetcher {
             contextWindow = positiveInt("max_input_tokens") ?: base.contextWindow,
             maxOutputTokens = positiveInt("max_tokens") ?: base.maxOutputTokens,
             attachment = capabilities?.capabilitySupported("image_input") ?: base.attachment,
-            reasoning = reasoningSupported.takeIf { capabilities != null } ?: base.reasoning,
-            reasoningCapabilities = if (reasoningSupported) {
-                ModelReasoningCapabilities(
-                    supportedEfforts = supportedEfforts,
-                    defaultEffort = ReasoningEffort.HIGH.takeIf {
-                        ReasoningEffort.HIGH in supportedEfforts
-                    },
-                    defaultEnabled = true,
-                    canDisable = thinkingSupported,
-                )
+            reasoning = reasoningSupported.takeIf { hasAnthropicReasoningCapabilities } ?: base.reasoning,
+            reasoningCapabilities = if (hasAnthropicReasoningCapabilities) {
+                if (reasoningSupported) {
+                    ModelReasoningCapabilities(
+                        supportedEfforts = supportedEfforts,
+                        defaultEffort = ReasoningEffort.HIGH.takeIf {
+                            ReasoningEffort.HIGH in supportedEfforts
+                        },
+                        defaultEnabled = true,
+                        canDisable = thinkingSupported,
+                    )
+                } else {
+                    null
+                }
             } else {
                 base.reasoningCapabilities
             },
@@ -467,7 +480,7 @@ internal object RemoteModelFetcher {
         val hasTopLevelLevels = !topLevelLevels.isNullOrEmpty()
         if (metadata == null && !supportsBudget && !supportsToggle && !hasTopLevelLevels) return null
         val metadataEfforts = metadata
-            ?.stringList("supported_efforts", "supportedEfforts")
+            ?.stringList("supported_efforts", "supportedEfforts", "effort", "efforts", "levels")
             .orEmpty()
             .mapNotNull(ReasoningEffort::fromWireValue)
             .filter { it != ReasoningEffort.DEFAULT }
@@ -488,18 +501,21 @@ internal object RemoteModelFetcher {
             }
             .distinct()
         val mandatory = metadata?.boolean("mandatory") == true
+        val explicitCanDisable = metadata?.boolean("can_disable", "canDisable")
         return ModelReasoningCapabilities(
             supportedEfforts = supportedEfforts.filter { it != ReasoningEffort.OFF },
             defaultEffort = ReasoningEffort.fromWireValue(
-                metadata?.string("default_effort", "defaultEffort")
+                metadata?.string("default_effort", "defaultEffort", "default")
             ),
             defaultEnabled = metadata?.boolean("default_enabled", "defaultEnabled"),
             mandatory = mandatory,
             canDisable = !mandatory && (
-                metadata != null ||
-                    supportsToggle ||
-                    hasTopLevelLevels ||
-                    supportedEfforts.contains(ReasoningEffort.OFF)
+                explicitCanDisable ?: (
+                    metadata != null ||
+                        supportsToggle ||
+                        hasTopLevelLevels ||
+                        supportedEfforts.contains(ReasoningEffort.OFF)
+                    )
                 ),
             supportsBudget = supportsBudget,
             maxBudgetTokens = metadata?.positiveInt(

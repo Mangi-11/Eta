@@ -651,6 +651,86 @@ class RemoteModelFetcherTest {
         assertEquals(null, plain.reasoningCapabilities)
     }
 
+    @Test
+    fun parsesCapabilitiesReasoningObjectAndBooleanFromOpenAiModels() {
+        val models = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+              {"id":"deepseek-v4.1-flash",
+               "capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
+              {"id":"mandatory-default",
+               "capabilities":{"reasoning":{"supported":true,"effort":["low","high"],"default":"high","mandatory":true}}},
+              {"id":"disabled-with-efforts",
+               "capabilities":{"reasoning":{"supported":false,"effort":["low","high"]}}},
+              {"id":"bool-true","capabilities":{"reasoning":true}},
+              {"id":"bool-false","capabilities":{"reasoning":false}},
+              {"id":"empty-object","capabilities":{"reasoning":{}}},
+              {"id":"top-level-disabled","reasoning":false,
+               "capabilities":{"reasoning":{"supported":true,"effort":["high"]}}}
+            ]}""",
+        ).associateBy { it.modelId }
+
+        val deepseek = models.getValue("deepseek-v4.1-flash")
+        assertEquals(true, deepseek.reasoning)
+        assertEquals(
+            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            deepseek.reasoningCapabilities?.supportedEfforts,
+        )
+        assertEquals(true, deepseek.reasoningCapabilities?.canDisable)
+        assertEquals(
+            listOf(
+                ReasoningEffort.OFF,
+                ReasoningEffort.DEFAULT,
+                ReasoningEffort.LOW,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.MAX,
+            ),
+            deepseek.reasoningCapabilities?.selectableEfforts,
+        )
+
+        val mandatory = models.getValue("mandatory-default")
+        assertEquals(true, mandatory.reasoning)
+        assertEquals(ReasoningEffort.HIGH, mandatory.reasoningCapabilities?.defaultEffort)
+        assertEquals(true, mandatory.reasoningCapabilities?.mandatory)
+        assertEquals(false, mandatory.reasoningCapabilities?.canDisable)
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            mandatory.reasoningCapabilities?.selectableEfforts,
+        )
+
+        val disabledWithEfforts = models.getValue("disabled-with-efforts")
+        assertEquals(false, disabledWithEfforts.reasoning)
+        assertEquals(null, disabledWithEfforts.reasoningCapabilities)
+
+        val boolTrue = models.getValue("bool-true")
+        assertEquals(true, boolTrue.reasoning)
+        assertEquals(null, boolTrue.reasoningCapabilities)
+
+        val boolFalse = models.getValue("bool-false")
+        assertEquals(false, boolFalse.reasoning)
+        assertEquals(null, boolFalse.reasoningCapabilities)
+
+        val emptyObject = models.getValue("empty-object")
+        assertEquals(null, emptyObject.reasoning)
+        assertEquals(null, emptyObject.reasoningCapabilities)
+
+        val topLevelDisabled = models.getValue("top-level-disabled")
+        assertEquals(false, topLevelDisabled.reasoning)
+        assertEquals(null, topLevelDisabled.reasoningCapabilities)
+    }
+
+    @Test
+    fun anthropicModelsPreserveCapabilitiesReasoningWhenNativeFieldsAbsent() {
+        val model = RemoteModelFetcher.parseAnthropicModels(
+            """{"data":[{"id":"proxy-claude","capabilities":{"reasoning":{"supported":true,"effort":["low","max"]}}}]}""",
+        ).single()
+
+        assertEquals(true, model.reasoning)
+        assertEquals(
+            listOf(ReasoningEffort.LOW, ReasoningEffort.MAX),
+            model.reasoningCapabilities?.supportedEfforts,
+        )
+    }
+
     private fun modelWithId(modelId: String): Model =
         Model(id = modelId, modelId = modelId, displayName = modelId)
 }
