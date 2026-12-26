@@ -35,7 +35,9 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.ui.components.chat.resolveHomeGreetingRes
 import io.github.mangi.eta.ui.components.pane.ConversationSidePaneScaffold
+import java.util.Calendar
 import io.github.mangi.eta.ui.components.pane.rememberConversationPaneState
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
 import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
@@ -251,7 +253,9 @@ class TabletAdaptiveLayoutTest {
             pumpFrames(activity, frameClock, frames = 12)
 
             val settingsRouteLabel = activity.getString(R.string.route_settings)
-            val homePromptLabel = activity.getString(R.string.ui_how_can_i_help_you_e75391)
+            val homePromptLabel = activity.getString(
+                resolveHomeGreetingRes(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)),
+            )
             assertNotNull("Tablet Home docked sidebar should expose Settings button", findNodeWithLabel(activity, settingsRouteLabel))
             assertNotNull("Tablet Home chat stage should render simultaneously", findNodeWithText(activity, homePromptLabel))
 

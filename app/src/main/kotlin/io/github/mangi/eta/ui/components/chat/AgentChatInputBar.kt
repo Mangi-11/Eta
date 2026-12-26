@@ -147,10 +147,12 @@ private val StopIconSize = 13.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentChatInputBar(
+    conversationKey: String? = null,
     input: String,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
+    hasMessages: Boolean = showContextUsage,
     isStreaming: Boolean,
     reasoningEffort: ReasoningEffort,
     availableReasoningEfforts: List<ReasoningEffort>,
@@ -224,6 +226,16 @@ internal fun AgentChatInputBar(
             dictationState.phase != io.github.mangi.eta.agent.voice.ui.EtaSpeechPhase.RECOGNIZING
     LaunchedEffect(isHoldingSpeech) {
         if (!isHoldingSpeech) holdCancelling = false
+    }
+    var syncedConversationKey by remember { mutableStateOf(conversationKey) }
+    LaunchedEffect(conversationKey) {
+        if (conversationKey != syncedConversationKey) {
+            syncedConversationKey = conversationKey
+            dictation.cancel()
+            if (textFieldState.text.toString() != input) {
+                textFieldState.setTextAndPlaceCursorAtEnd(input)
+            }
+        }
     }
     LaunchedEffect(isEditingMessage, recognitionEnabled) { dictation.cancel() }
     var wasEditingMessage by remember { mutableStateOf(isEditingMessage) }
@@ -448,6 +460,7 @@ internal fun AgentChatInputBar(
                                 character != null -> stringResource(R.string.chat_character_input_hint, character.characterName)
                                 isStreaming -> stringResource(R.string.chat_eta_working)
                                 !placeholderOverride.isNullOrBlank() -> placeholderOverride
+                                hasMessages -> stringResource(R.string.chat_input_reply_hint)
                                 else -> stringResource(R.string.chat_input_hint)
                             },
                             style = inputTextStyle,

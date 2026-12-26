@@ -536,7 +536,7 @@ private fun QuietDeskNoteCard(
     }
 }
 
-/** 无未读留笺但存在活跃关注课题时，在空态问候语下方展示的一行淡色提示。 */
+/** 无未读留笺但存在活跃关注课题时，在空态问候语下方展示的轻量静案状态胶囊。 */
 @Composable
 internal fun QuietDeskFocusSubtitle(
     activeCount: Int,
@@ -545,24 +545,47 @@ internal fun QuietDeskFocusSubtitle(
 ) {
     if (activeCount <= 0) return
     val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val ink = colors.onSurface.copy(alpha = 1f)
+    val fill = ink.copy(alpha = if (isDark) 0.05f else 0.032f)
+    val border = ink.copy(alpha = if (isDark) 0.095f else 0.065f)
+    val interactionSource = remember { MutableInteractionSource() }
+
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(percent = 50))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .glassPress(interactionSource)
+            .clip(CircleShape)
+            .background(fill)
+            .border(0.5.dp, border, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(start = 12.dp, end = 9.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(colors.primary.copy(alpha = 0.85f)),
+        )
+        Spacer(modifier = Modifier.width(7.dp))
         Text(
             text = stringResource(R.string.mind_quiet_desk_focus_line, activeCount),
             style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
             color = colors.onSurfaceVariantSummary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(modifier = Modifier.width(3.dp))
         Icon(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
             contentDescription = null,
-            modifier = Modifier.size(12.dp),
-            tint = colors.onSurfaceVariantActions,
+            modifier = Modifier.size(11.dp),
+            tint = colors.onSurfaceVariantActions.copy(alpha = 0.72f),
         )
     }
 }

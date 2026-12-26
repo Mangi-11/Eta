@@ -370,7 +370,6 @@
   <string name="ui_about_bed172">关于</string>
   <string name="ui_built_in_09ceea">内置</string>
   <string name="ui_built_in_skills_1ceedf">内置</string>
-  <string name="ui_analyze_current_screen_ebf08f">分析当前屏幕</string>
   <string name="ui_delete_3755f5">删除</string>
   <string name="ui_remove_provider_9f848f">删除提供商</string>
   <string name="ui_delete_model_cf24da">删除模型</string>
@@ -404,7 +403,6 @@
   <string name="ui_manually_fill_in_the_display_name_and_model_id_077a7b">手动填写展示名称与 Model ID</string>
   <string name="ui_long_press_on_the_gesture_bar_triggers_a_circle_to_s_b80117">手势条长按</string>
   <string name="ui_open_current_browser_58358e">打开当前浏览器</string>
-  <string name="ui_open_wechat_6b2c28">打开微信</string>
   <string name="ui_search_provider_74e049">搜索提供商</string>
   <string name="ui_search_model_df5586">搜索模型</string>
   <string name="ui_support_anthropic_claude_official_or_compatible_api_de3f80">支持 Anthropic Claude 官方或兼容 API</string>
@@ -417,7 +415,12 @@
   <string name="ui_accessibility_enhancement_tools_8fd257">无障碍服务</string>
   <string name="ui_no_skills_installed_yet_4e960f">尚未安装任何 Skill</string>
   <string name="ui_replace_user_skills_250e98">替换 Skill？</string>
-  <string name="ui_how_can_i_help_you_e75391">有什么可以帮你？</string>
+  <string name="home_greeting_early_morning">早上好，新的一天开始了</string>
+  <string name="home_greeting_morning">上午好，有事尽管叫我</string>
+  <string name="home_greeting_noon">中午好，记得好好歇会儿</string>
+  <string name="home_greeting_afternoon">下午好，想聊什么都可以</string>
+  <string name="home_greeting_evening">晚上好，辛苦忙了一天</string>
+  <string name="home_greeting_late_night">夜深了，我随时都在</string>
   <string name="ui_server_side_web_search_ddb8e0">Provider 托管网页搜索</string>
   <string name="ui_permissions_560165">权限</string>
   <string name="permissions_group_core">基础运行</string>
@@ -434,11 +437,9 @@
   <string name="permission_microphone_summary">用于语音输入与浮窗语音对话</string>
   <string name="permission_app_list_summary">识别并打开设备上已安装的应用</string>
   <string name="ui_permission_health_3048bb">权限管理</string>
-  <string name="ui_check_memory_pressure_2d9600">查看内存压力</string>
   <string name="ui_model_provider_e8c7f5">模型提供商</string>
   <string name="ui_model_management_183414">模型管理</string>
   <string name="ui_test_connection_10b7d8">测试连接</string>
-  <string name="ui_browse_the_web_da7afb">浏览网页</string>
   <string name="ui_add_custom_model_a5ddc0">添加自定义模型</string>
   <string name="ui_add_attachment_dba9e8">添加附件</string>
   <string name="ui_about_github_star_title">源代码</string>
@@ -711,7 +712,6 @@
   <string name="page_help_me_open_wechat_65c265">帮我打开微信</string>
   <string name="page_hide_bb0e7e">隐藏</string>
   <string name="page_kernelsu_needs_to_enable_metamodule_support_first_5d29de">KernelSU 需先启用 metamodule 支持</string>
-  <string name="page_leave_it_to_eta_to_finish_3d378f">交给 Eta 去完成</string>
   <string name="page_magisk_or_kernelsu_not_detected_ae18c5">未检测到 Magisk 或 KernelSU</string>
   <string name="page_missing_2fe9b7">缺失</string>
   <string name="page_model_98fd0c">模型</string>
@@ -1154,7 +1154,8 @@
   <string name="chat_edit_replace_later">发送后将替换此消息及之后内容</string>
   <string name="chat_edit_replace_message">发送后将替换此消息</string>
   <string name="chat_eta_working">Eta 正在执行…</string>
-  <string name="chat_input_hint">交给 Eta 去完成</string>
+  <string name="chat_input_hint">和 Eta 聊聊</string>
+  <string name="chat_input_reply_hint">回复 Eta</string>
   <string name="chat_stop">停止</string>
   <string name="chat_send">发送</string>
   <string name="chat_reasoning_effort">思考强度，当前为 %1$s</string>
@@ -1164,10 +1165,6 @@
   <string name="attachment_folder">文件夹</string>
   <string name="attachment_enter_path">输入路径</string>
   <string name="attachment_add">添加</string>
-  <string name="suggestion_analyze_screen_prompt">截图并描述当前屏幕</string>
-  <string name="suggestion_open_wechat_prompt">帮我打开微信</string>
-  <string name="suggestion_browse_web_prompt">打开 Agent 浏览器，搜索并总结今天的科技新闻要点</string>
-  <string name="suggestion_memory_pressure_prompt">读取 /proc/meminfo 和 /proc/pressure/，重点分析 PSI（Pressure Stall Information）指标，总结当前内存压力和系统状态</string>
   <string name="route_mcp_server_detail">MCP 服务器</string>
   <string name="mcp_add_server">添加服务器</string>
   <string name="mcp_group_external_servers">外部服务器</string>

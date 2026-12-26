@@ -364,7 +364,6 @@
   <string name="ui_about_bed172">About</string>
   <string name="ui_built_in_09ceea">built-in</string>
   <string name="ui_built_in_skills_1ceedf">Built-in</string>
-  <string name="ui_analyze_current_screen_ebf08f">Analyze current screen</string>
   <string name="ui_delete_3755f5">delete</string>
   <string name="ui_remove_provider_9f848f">Remove provider</string>
   <string name="ui_delete_model_cf24da">Delete model</string>
@@ -398,7 +397,6 @@
   <string name="ui_manually_fill_in_the_display_name_and_model_id_077a7b">Manually fill in the display name and Model ID</string>
   <string name="ui_long_press_on_the_gesture_bar_triggers_a_circle_to_s_b80117">Touch and hold gesture bar</string>
   <string name="ui_open_current_browser_58358e">Open current browser</string>
-  <string name="ui_open_wechat_6b2c28">Open WeChat</string>
   <string name="ui_search_provider_74e049">Search provider</string>
   <string name="ui_search_model_df5586">Search model</string>
   <string name="ui_support_anthropic_claude_official_or_compatible_api_de3f80">Support Anthropic Claude official or compatible API</string>
@@ -411,7 +409,12 @@
   <string name="ui_accessibility_enhancement_tools_8fd257">Accessibility service</string>
   <string name="ui_no_skills_installed_yet_4e960f">No Skills installed yet</string>
   <string name="ui_replace_user_skills_250e98">Replace Skill?</string>
-  <string name="ui_how_can_i_help_you_e75391">How can I help you?</string>
+  <string name="home_greeting_early_morning">Good morning, a fresh day begins</string>
+  <string name="home_greeting_morning">Good morning, here whenever you need</string>
+  <string name="home_greeting_noon">Good afternoon, take a breather</string>
+  <string name="home_greeting_afternoon">Good afternoon, always up for a chat</string>
+  <string name="home_greeting_evening">Good evening, hope today went well</string>
+  <string name="home_greeting_late_night">Late night, I’m right here</string>
   <string name="ui_server_side_web_search_ddb8e0">Provider-hosted web search</string>
   <string name="ui_permissions_560165">Permissions</string>
   <string name="permissions_group_core">Core</string>
@@ -428,11 +431,9 @@
   <string name="permission_microphone_summary">Voice input and floating voice assistant</string>
   <string name="permission_app_list_summary">Find and open installed apps</string>
   <string name="ui_permission_health_3048bb">Permissions</string>
-  <string name="ui_check_memory_pressure_2d9600">Check memory pressure</string>
   <string name="ui_model_provider_e8c7f5">Model providers</string>
   <string name="ui_model_management_183414">Model management</string>
   <string name="ui_test_connection_10b7d8">test connection</string>
-  <string name="ui_browse_the_web_da7afb">Browse the web</string>
   <string name="ui_add_custom_model_a5ddc0">Add custom model</string>
   <string name="ui_add_attachment_dba9e8">Add attachment</string>
   <string name="ui_about_github_star_title">Source code</string>
@@ -714,7 +715,6 @@
   <string name="page_help_me_open_wechat_65c265">Help me open WeChat</string>
   <string name="page_hide_bb0e7e">hide</string>
   <string name="page_kernelsu_needs_to_enable_metamodule_support_first_5d29de">KernelSU needs to enable metamodule support first</string>
-  <string name="page_leave_it_to_eta_to_finish_3d378f">Leave it to Eta to finish.</string>
   <string name="page_magisk_or_kernelsu_not_detected_ae18c5">Magisk or KernelSU not detected</string>
   <string name="page_missing_2fe9b7">Missing</string>
   <string name="page_model_98fd0c">Model</string>
@@ -1161,7 +1161,8 @@
   <string name="chat_edit_replace_later">Sending will replace this message and everything after it</string>
   <string name="chat_edit_replace_message">Sending will replace this message</string>
   <string name="chat_eta_working">Eta is working…</string>
-  <string name="chat_input_hint">Ask Eta to do something</string>
+  <string name="chat_input_hint">Talk to Eta</string>
+  <string name="chat_input_reply_hint">Reply to Eta</string>
   <string name="chat_stop">Stop</string>
   <string name="chat_send">Send</string>
   <string name="chat_reasoning_effort">Reasoning effort: %1$s</string>
@@ -1171,10 +1172,6 @@
   <string name="attachment_folder">Folder</string>
   <string name="attachment_enter_path">Enter path</string>
   <string name="attachment_add">Add</string>
-  <string name="suggestion_analyze_screen_prompt">Take a screenshot and describe the current screen</string>
-  <string name="suggestion_open_wechat_prompt">Open WeChat</string>
-  <string name="suggestion_browse_web_prompt">Open Agent Browser, then search for and summarize today’s top technology news</string>
-  <string name="suggestion_memory_pressure_prompt">Read /proc/meminfo and /proc/pressure/, focus on PSI (Pressure Stall Information), and summarize current memory pressure and system status</string>
   <string name="route_mcp_servers" translatable="false">MCP</string>
   <string name="route_mcp_server_detail">MCP server</string>
   <string name="mcp_add_server">Add server</string>
