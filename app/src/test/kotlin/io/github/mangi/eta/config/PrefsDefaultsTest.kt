@@ -26,6 +26,9 @@ class PrefsDefaultsTest {
                 Prefs.Keys.AGENT_SUBAGENT_ENABLED to true,
                 Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED to true,
                 Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED to true,
+                Prefs.Keys.AGENT_MIND_ENABLED to true,
+                Prefs.Keys.AGENT_MIND_MULTI_SOURCE_ENABLED to true,
+                Prefs.Keys.AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED to true,
             ),
             Prefs.Keys.BOOLEAN_DEFAULTS,
         )
@@ -47,6 +50,9 @@ class PrefsDefaultsTest {
                 Prefs.Keys.AGENT_SUBAGENT_ENABLED,
                 Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED,
                 Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED,
+                Prefs.Keys.AGENT_MIND_ENABLED,
+                Prefs.Keys.AGENT_MIND_MULTI_SOURCE_ENABLED,
+                Prefs.Keys.AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED,
             ),
             Prefs.Keys.LOCAL_AGENT_KEYS,
         )

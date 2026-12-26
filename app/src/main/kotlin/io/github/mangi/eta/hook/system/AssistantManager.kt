@@ -1297,13 +1297,13 @@ internal object AssistantManager {
     }
 
     private fun resolveTrustedEtaUid(context: Context): Int? {
-        val directBootFlags = PackageManager.MATCH_DIRECT_BOOT_AWARE or
-            PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+        val directBootFlags = PackageManager.MATCH_DIRECT_BOOT_AWARE.toLong() or
+            PackageManager.MATCH_DIRECT_BOOT_UNAWARE.toLong()
         val appInfo = runCatching {
-            context.packageManager.getApplicationInfo(
+            context.packageManager.getPackageInfo(
                 ModuleConfig.ETA_PACKAGE,
-                PackageManager.ApplicationInfoFlags.of(directBootFlags.toLong()),
-            )
+                PackageManager.PackageInfoFlags.of(directBootFlags),
+            ).applicationInfo
         }.getOrNull() ?: return null
         return appInfo.uid.takeIf { appInfo.enabled }
     }

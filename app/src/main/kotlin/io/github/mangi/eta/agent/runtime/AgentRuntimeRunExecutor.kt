@@ -749,19 +749,13 @@ internal class AgentRuntimeRunExecutor(
             isolatedProactiveBrowser?.let { sessionToDispose ->
                 proactiveBrowserDisposeRequested.set(true)
                 runCatching {
-                    val mainLooper = Looper.getMainLooper()
-                    val disposeOnMain = {
+                    Handler(Looper.getMainLooper()).post {
                         runCatching {
                             if (sessionToDispose.releaseIdlePage(dispose = true)) {
                                 io.github.mangi.eta.agent.browser.BrowserWebViewController
                                     .clearIsolatedProfileData(ProactiveActionGate.ISOLATED_BROWSER_PROFILE)
                             }
                         }
-                    }
-                    if (Looper.myLooper() == mainLooper) {
-                        disposeOnMain()
-                    } else {
-                        Handler(mainLooper).post { disposeOnMain() }
                     }
                 }
             }
