@@ -10,6 +10,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import okhttp3.MediaType.Companion.toMediaType
@@ -112,24 +113,43 @@ class AgentHttpClientTest {
     fun doesNotSilentlyRetrySlowDropAfterStaleResponseWindowOnPooledConnection() {
         val connections = AtomicInteger(0)
         val clockNanos = AtomicLong(1_000_000_000L)
+        val awaitingSecondRequestEnd = AtomicBoolean(false)
+        val secondRequestEndRecorded = CountDownLatch(1)
+        val nanoTime: () -> Long = {
+            val now = clockNanos.get()
+            if (awaitingSecondRequestEnd.compareAndSet(true, false)) {
+                secondRequestEndRecorded.countDown()
+            }
+            now
+        }
         withRawServer(
-            onConnection = { _, socket ->
+            onConnection = { index, socket ->
                 connections.incrementAndGet()
-                readHttpRequest(socket)
-                writeKeepAliveOk(socket, "first")
-                readHttpRequest(socket)
-                clockNanos.addAndGet(TimeUnit.SECONDS.toNanos(5))
-                socket.close()
+                if (index == 0) {
+                    readHttpRequest(socket)
+                    writeKeepAliveOk(socket, "first")
+                    readHttpRequest(socket)
+                    // 等客户端 requestBodyEnd 记录起算时间后再推进时钟并断连，避免线程调度竞态。
+                    if (secondRequestEndRecorded.await(5, TimeUnit.SECONDS)) {
+                        clockNanos.addAndGet(TimeUnit.SECONDS.toNanos(5))
+                    }
+                    socket.close()
+                } else {
+                    readHttpRequest(socket)
+                    socket.close()
+                }
             },
         ) { baseUrl ->
             val client = AgentHttpClient.createModelClient(
                 stalePoolResponseWindowMs = 2_000L,
-                nanoTime = clockNanos::get,
+                nanoTime = nanoTime,
             )
             assertEquals("first", postJson(client, baseUrl, """{"turn":1}"""))
+            awaitingSecondRequestEnd.set(true)
             assertThrows(IOException::class.java) {
                 postJson(client, baseUrl, """{"turn":2}""")
             }
+            assertEquals(0L, secondRequestEndRecorded.count)
             assertEquals(1, connections.get())
         }
     }
