@@ -98,6 +98,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -166,6 +167,7 @@ internal fun ConversationPanePanel(
     onConversationTogglePin: (ConversationSummaryUi) -> Unit,
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
+    onConversationCopyId: (ConversationSummaryUi) -> Unit = {},
     onConversationDelete: (ConversationSummaryUi) -> Unit,
     onConversationsDelete: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onCreateProject: () -> Unit = {},
@@ -458,6 +460,7 @@ internal fun ConversationPanePanel(
                                             onMoveToProject = { onConversationMoveToProject(conversation) },
                                             onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                             onExport = { onConversationExport(conversation) },
+                                            onCopyId = { onConversationCopyId(conversation) },
                                             onEnterSelectionMode = {
                                                 selectionMode = true
                                                 selectedIds = setOf(conversation.id)
@@ -600,6 +603,7 @@ internal fun ConversationPanePanel(
                                                             onMoveToProject = { onConversationMoveToProject(conversation) },
                                                             onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                                             onExport = { onConversationExport(conversation) },
+                                                            onCopyId = { onConversationCopyId(conversation) },
                                                             onEnterSelectionMode = {
                                                                 selectionMode = true
                                                                 selectedIds = setOf(conversation.id)
@@ -673,6 +677,7 @@ internal fun ConversationPanePanel(
                                         onMoveToProject = { onConversationMoveToProject(conversation) },
                                         onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                         onExport = { onConversationExport(conversation) },
+                                        onCopyId = { onConversationCopyId(conversation) },
                                         onEnterSelectionMode = {
                                             selectionMode = true
                                             selectedIds = setOf(conversation.id)
@@ -1412,6 +1417,7 @@ private fun ConversationHistoryRow(
     onMoveToProject: () -> Unit,
     onRemoveFromProject: () -> Unit,
     onExport: () -> Unit,
+    onCopyId: () -> Unit,
     onEnterSelectionMode: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1640,6 +1646,7 @@ private fun ConversationHistoryRow(
         val moveText = stringResource(R.string.project_move_action)
         val removeFromProjectText = stringResource(R.string.project_remove_action)
         val exportText = stringResource(R.string.action_export)
+        val copyIdText = stringResource(R.string.action_copy_conversation_id)
         val multiSelectText = stringResource(R.string.action_multi_select)
         val deleteText = stringResource(R.string.action_delete)
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
@@ -1678,6 +1685,14 @@ private fun ConversationHistoryRow(
                     },
                 )
             }
+            GlassPopupItem(
+                text = copyIdText,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Copy),
+                onClick = {
+                    showActionMenu = false
+                    onCopyId()
+                },
+            )
             GlassPopupItem(
                 text = exportText,
                 icon = rememberSymbolVector(MiuixIcons.Symbol.Download),

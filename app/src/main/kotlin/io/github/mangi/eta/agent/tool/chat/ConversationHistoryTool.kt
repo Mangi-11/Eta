@@ -1,27 +1,52 @@
 package io.github.mangi.eta.agent.tool.chat
 
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.hasUnsupportedControlCharacter
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** loader 由 Runtime 绑定当前会话；分页与检索只限制返回内容，不修改持久历史。 */
+/**
+ * 会话历史分页与关键词检索工具。
+ *
+ * - 省略 `conversation_id` 或传入当前会话 ID 时，通过 [loader] 读取当前会话；
+ * - 传入其他历史 `conversation_id` 时，通过 [conversationLoader] 只读加载并按 ID 隔离快照缓存；
+ * - 所有读取只限制返回内容，绝不修改持久历史。
+ */
 internal class ConversationHistoryTool(
+    private val currentConversationId: String? = null,
+    private val conversationLoader: ((String) -> List<AgentModelClient.ConversationMessage>?)? = null,
     private val loader: () -> List<AgentModelClient.ConversationMessage>,
 ) : AgentModelClient.ToolExecutor {
-    private var readSnapshot: List<AgentModelClient.ConversationMessage>? = null
+    private val snapshotLock = Any()
+    private val readSnapshots = LinkedHashMap<String, List<AgentModelClient.ConversationMessage>>()
 
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
         val args = JSONObject(toolCall.argumentsJson)
+        val rawConversationId = args.optString("conversation_id").trim()
+        val requestedConversationId = rawConversationId.takeIf { it.isNotEmpty() }
+        if (
+            requestedConversationId != null &&
+            (requestedConversationId.length > MAX_CONVERSATION_ID_CHARS ||
+                requestedConversationId.hasUnsupportedControlCharacter())
+        ) {
+            return notFoundResult(requestedConversationId.take(MAX_CONVERSATION_ID_CHARS))
+        }
         val query = args.optString("query")
         require(query.length <= 500)
         var index = args.optInt("message_index", 0)
         var offset = args.optInt("offset", 0)
         var remaining = args.optInt("max_chars", MAX_PAGE_CHARS)
         require(index >= 0 && offset >= 0 && remaining in MIN_PAGE_CHARS..MAX_PAGE_CHARS)
-        // 续读固定同一份历史，不能追着本工具新产生的日志无限读取；从零开始可刷新以包含最新轮次。
-        if (readSnapshot == null || (index == 0 && offset == 0)) readSnapshot = loader()
-        val history = checkNotNull(readSnapshot)
+
+        val normalizedCurrentId = currentConversationId?.trim()?.takeIf { it.isNotEmpty() }
+        val isExternalConversation = requestedConversationId != null &&
+            requestedConversationId != normalizedCurrentId
+        val history = resolveHistorySnapshot(
+            externalConversationId = requestedConversationId.takeIf { isExternalConversation },
+            shouldRefresh = index == 0 && offset == 0,
+        ) ?: return notFoundResult(requestedConversationId.orEmpty())
+
         require(index <= history.size)
         val entries = JSONArray()
         while (index < history.size && remaining > 0 && entries.length() < MAX_ENTRIES_PER_PAGE) {
@@ -119,6 +144,11 @@ internal class ConversationHistoryTool(
         return AgentModelClient.ToolResult(
             JSONObject()
                 .put("ok", true)
+                .apply {
+                    if (requestedConversationId != null) {
+                        put("conversation_id", requestedConversationId)
+                    }
+                }
                 .put("total_messages", history.size)
                 .put("entries", entries)
                 .put("has_more", index < history.size)
@@ -127,6 +157,46 @@ internal class ConversationHistoryTool(
                 .toString(),
         )
     }
+
+    private fun resolveHistorySnapshot(
+        externalConversationId: String?,
+        shouldRefresh: Boolean,
+    ): List<AgentModelClient.ConversationMessage>? {
+        val cacheKey = externalConversationId?.let { "ext:$it" } ?: CURRENT_SNAPSHOT_KEY
+        synchronized(snapshotLock) {
+            if (!shouldRefresh) {
+                readSnapshots[cacheKey]?.let { return it }
+            }
+        }
+        val loaded = if (externalConversationId == null) {
+            loader()
+        } else {
+            conversationLoader?.invoke(externalConversationId)
+        }
+        synchronized(snapshotLock) {
+            if (loaded == null) {
+                readSnapshots.remove(cacheKey)
+                return null
+            }
+            readSnapshots.remove(cacheKey)
+            readSnapshots[cacheKey] = loaded
+            while (readSnapshots.size > MAX_CACHED_CONVERSATIONS) {
+                val oldestKey = readSnapshots.entries.firstOrNull()?.key ?: break
+                readSnapshots.remove(oldestKey)
+            }
+            return loaded
+        }
+    }
+
+    private fun notFoundResult(conversationId: String): AgentModelClient.ToolResult =
+        AgentModelClient.ToolResult(
+            JSONObject()
+                .put("ok", false)
+                .put("error", ERROR_CONVERSATION_NOT_FOUND)
+                .put("conversation_id", conversationId)
+                .put("message", "未找到指定的历史会话，请确认会话 ID 是否正确或会话是否已被删除。")
+                .toString(),
+        )
 
     private fun buildEntry(
         index: Int,
@@ -154,6 +224,10 @@ internal class ConversationHistoryTool(
             }
 
     private companion object {
+        const val CURRENT_SNAPSHOT_KEY = ""
+        const val ERROR_CONVERSATION_NOT_FOUND = "conversation_not_found"
+        const val MAX_CONVERSATION_ID_CHARS = 128
+        const val MAX_CACHED_CONVERSATIONS = 8
         const val MIN_PAGE_CHARS = 256
         const val MAX_PAGE_CHARS = 8_000
         const val MAX_ENTRIES_PER_PAGE = 20

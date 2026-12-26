@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
+import io.github.mangi.eta.agent.model.AgentComposerDirectivesCodec
+import io.github.mangi.eta.agent.model.AgentContextReference
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -7,6 +9,8 @@ internal data class AgentUiHandoffPayload(
     val conversationId: String,
     val promptSupplement: Supplement? = null,
     val supplements: List<Supplement> = emptyList(),
+    val explicitSkillIds: List<String> = emptyList(),
+    val contextReferences: List<AgentContextReference> = emptyList(),
 ) {
     val lastSupplementIndex: Int
         get() = (listOfNotNull(promptSupplement?.index) + supplements.map { it.index }).maxOrNull() ?: 0
@@ -20,8 +24,10 @@ internal data class AgentUiHandoffPayload(
         val createdAt: Long,
     )
 
-    fun toJson(): String =
-        JSONObject()
+    fun toJson(): String {
+        val normalizedSkills = AgentComposerDirectivesCodec.normalizeSkillIds(explicitSkillIds)
+        val normalizedRefs = AgentComposerDirectivesCodec.normalizeContextReferences(contextReferences)
+        return JSONObject()
             .put("type", TYPE)
             .put("version", VERSION)
             .put("conversationId", conversationId)
@@ -38,7 +44,22 @@ internal data class AgentUiHandoffPayload(
                     }
                 }
             )
+            .also { json ->
+                if (normalizedSkills.isNotEmpty()) {
+                    json.put(
+                        "explicitSkillIds",
+                        JSONArray().also { array -> normalizedSkills.forEach(array::put) },
+                    )
+                }
+                if (normalizedRefs.isNotEmpty()) {
+                    json.put(
+                        "contextReferences",
+                        JSONArray(AgentComposerDirectivesCodec.encodeContextReferencesJson(normalizedRefs)),
+                    )
+                }
+            }
             .toString()
+    }
 
     companion object {
         private const val TYPE = "agent_ui_handoff"
@@ -55,13 +76,23 @@ internal data class AgentUiHandoffPayload(
                     return@runCatching AgentUiHandoffPayload(conversationId = trimmed)
                 }
                 val supplementsJson = json.optJSONArray("supplements") ?: JSONArray()
+                val explicitSkills = json.optJSONArray("explicitSkillIds")
+                    ?.toString()
+                    ?.let(AgentComposerDirectivesCodec::decodeSkillIdsJson)
+                    .orEmpty()
+                val contextReferences = json.optJSONArray("contextReferences")
+                    ?.toString()
+                    ?.let(AgentComposerDirectivesCodec::decodeContextReferencesJson)
+                    .orEmpty()
                 AgentUiHandoffPayload(
                     conversationId = json.optString("conversationId"),
                     promptSupplement = json.optJSONObject("promptSupplement")
                         ?.toSupplement(defaultIndex = 1),
                     supplements = (0 until supplementsJson.length()).mapNotNull { index ->
                         supplementsJson.optJSONObject(index)?.toSupplement(index + 1)
-                    }
+                    },
+                    explicitSkillIds = explicitSkills,
+                    contextReferences = contextReferences,
                 )
             }.getOrDefault(AgentUiHandoffPayload(conversationId = trimmed))
         }

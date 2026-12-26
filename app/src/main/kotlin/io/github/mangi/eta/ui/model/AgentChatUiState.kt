@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
+import io.github.mangi.eta.agent.model.AgentContextReference
+import io.github.mangi.eta.agent.model.AgentExplicitSkillInvocation
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
@@ -49,6 +51,8 @@ internal data class AgentChatUiState(
     val quietDeskDispatches: List<ProactiveDispatchUi> = emptyList(),
     val focusOverview: QuietDeskFocusOverviewUi = QuietDeskFocusOverviewUi(),
     val proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
+    val composerState: ComposerUiState = ComposerUiState(),
+    val composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
 ) {
     val canCompactContext: Boolean get() = !isStreaming && messageEdit == null && history.any {
         !it.contextSummary && (it.role == "assistant" || it.role == "tool")
@@ -267,6 +271,8 @@ internal data class QueuedMessageUi(
     val pendingImages: List<PendingImageUi> = emptyList(),
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
     val immediateInterrupt: Boolean = false,
+    val explicitSkills: List<AgentExplicitSkillInvocation> = emptyList(),
+    val contextReferences: List<AgentContextReference> = emptyList(),
 )
 
 @Immutable
@@ -277,6 +283,7 @@ data class MessageEditUiState(
     val previousFileReferences: List<PendingFileReferenceUi>,
     val hasLaterTurns: Boolean,
     val preserveFollowingMessages: Boolean = false,
+    val previousInlineTokens: List<ComposerInlineToken> = emptyList(),
 )
 
 /** 角色对话在界面上的身份投影；普通对话返回 null。 */

@@ -3,6 +3,8 @@ package io.github.mangi.eta.ui.app
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -506,6 +509,41 @@ fun AgentAppRoot(
         context.startActivity(AgentBrowserActivity.createIntent(context, sessionKey))
     }
 
+    fun copyConversationId(conversationId: String) {
+        val id = conversationId.trim()
+        if (id.isEmpty()) return
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("conversation_id", id))
+        Toast.makeText(
+            context,
+            resources.getString(R.string.toast_conversation_id_copied),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    SideEffect {
+        agentState.composerHostBridge = AgentAppState.ComposerHostBridge(
+            onOpenTerminal = { openTerminal(agentState.currentConversationProject) },
+            onOpenBrowser = { openConversationBrowser() },
+            onExportCurrentConversation = {
+                val currentId = agentState.conversationPaneState.selectedConversationId
+                    ?: return@ComposerHostBridge
+                val conversation = agentState.conversationPaneState.conversations
+                    .firstOrNull { it.id == currentId } ?: return@ComposerHostBridge
+                conversationExportTarget = conversation
+                conversationExportLauncher.launch(
+                    ConversationMarkdownExporter.defaultFileName(
+                        title = conversation.title.ifBlank { conversation.preview },
+                        fallback = resources.getString(R.string.conversation_export_default_name),
+                    ),
+                )
+            },
+        )
+    }
+    DisposableEffect(agentState) {
+        onDispose { agentState.composerHostBridge = AgentAppState.ComposerHostBridge() }
+    }
+
     @Composable
     fun RoutedShell(
         route: AppRoute,
@@ -543,6 +581,9 @@ fun AgentAppRoot(
                         fallback = resources.getString(R.string.conversation_export_default_name),
                     ),
                 )
+            },
+            onConversationCopyId = { conversation ->
+                copyConversationId(conversation.id)
             },
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation

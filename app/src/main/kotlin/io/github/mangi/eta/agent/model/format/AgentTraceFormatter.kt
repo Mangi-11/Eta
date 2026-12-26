@@ -117,7 +117,7 @@ internal class AgentTraceFormatter {
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
-                AppStrings.get(R.string.trace_arg_read_history, "读取当前会话历史")
+                AppStrings.get(R.string.trace_arg_read_history, "读取会话历史")
             in AgentPersonalResultFormatter.MEMORY_AND_MIND_TOOLS ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")

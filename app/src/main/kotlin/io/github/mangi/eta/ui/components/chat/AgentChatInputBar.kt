@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,6 +69,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -75,6 +77,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -90,7 +93,16 @@ import io.github.mangi.eta.ui.model.PendingImageUi
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
+import io.github.mangi.eta.ui.components.chat.composer.ComposerGhostArgumentHint
+import io.github.mangi.eta.ui.components.chat.composer.ComposerTextFieldSyncEffect
+import io.github.mangi.eta.ui.components.chat.composer.composerHardwareKeyHandler
+import io.github.mangi.eta.ui.components.chat.composer.drawComposerInlineTokenPills
+import io.github.mangi.eta.ui.components.chat.composer.rememberComposerInputTransformation
+import io.github.mangi.eta.ui.components.chat.composer.rememberComposerOutputTransformation
 import io.github.mangi.eta.ui.components.rememberSpeechInput
+import io.github.mangi.eta.ui.model.ComposerCallbacks
+import io.github.mangi.eta.ui.model.ComposerTriggerKind
+import io.github.mangi.eta.ui.model.ComposerUiState
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -166,6 +178,9 @@ internal fun AgentChatInputBar(
     onAttachFilePath: (String) -> Unit,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
+    composerState: ComposerUiState = ComposerUiState(),
+    composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
+    onInputBarHeightChanged: ((Int) -> Unit)? = null,
     glassBackdrop: Backdrop? = null,
     placeholderOverride: String? = null,
     modifier: Modifier = Modifier,
@@ -232,9 +247,18 @@ internal fun AgentChatInputBar(
         syncedVersion = inputSyncVersion
     }
 
+    ComposerTextFieldSyncEffect(
+        textFieldState = textFieldState,
+        composerState = composerState,
+        callbacks = composerCallbacks,
+    )
+
     Column(
         modifier = modifier
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .onSizeChanged { size ->
+                onInputBarHeightChanged?.invoke(size.height)
+            },
     ) {
         if (recognitionEnabled) SpeechInputFeedback(dictation, holdCancelling = holdCancelling)
         AnimatedVisibility(
@@ -430,11 +454,40 @@ internal fun AgentChatInputBar(
                             color = hintColor,
                         )
                     }
+                    val textScrollState = rememberScrollState()
+                    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    val composerInputTransformation = rememberComposerInputTransformation(
+                        textFieldState = textFieldState,
+                        tokens = composerState.inlineTokens,
+                        armedTokenId = composerState.armedTokenId,
+                        onSyncInlineTokens = composerCallbacks.onSyncInlineTokens,
+                    )
+                    val composerOutputTransformation = rememberComposerOutputTransformation(
+                        tokens = composerState.inlineTokens,
+                        armedTokenId = composerState.armedTokenId,
+                    )
                     BasicTextField(
                         state = textFieldState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(focusRequester),
+                            .focusRequester(focusRequester)
+                            .composerHardwareKeyHandler(
+                                isPopupVisible = composerState.isPopupVisible,
+                                isComposing = { textFieldState.composition != null },
+                                callbacks = composerCallbacks,
+                            )
+                            .drawComposerInlineTokenPills(
+                                textLayoutResultProvider = { textLayoutResult },
+                                scrollState = textScrollState,
+                                tokens = composerState.inlineTokens,
+                                armedTokenId = composerState.armedTokenId,
+                                primaryColor = MiuixTheme.colorScheme.primary,
+                                isDark = isDark,
+                            ),
+                        inputTransformation = composerInputTransformation,
+                        outputTransformation = composerOutputTransformation,
+                        scrollState = textScrollState,
+                        onTextLayout = { getResult -> textLayoutResult = getResult() },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                         textStyle = inputTextStyle.copy(color = MiuixTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
@@ -442,6 +495,13 @@ internal fun AgentChatInputBar(
                             minHeightInLines = 1,
                             maxHeightInLines = 6,
                         ),
+                    )
+                    ComposerGhostArgumentHint(
+                        hint = composerState.ghostArgumentHint,
+                        leadingCommandToken = composerState.claimedCommandToken,
+                        textLayoutResult = textLayoutResult,
+                        scrollState = textScrollState,
+                        textStyle = inputTextStyle,
                     )
                 }
 
@@ -463,6 +523,11 @@ internal fun AgentChatInputBar(
                                 )
                             }
                         } else {
+                            val triggerFromShortcut: (ComposerTriggerKind) -> Unit = { kind ->
+                                focusRequester.requestFocus()
+                                keyboard?.show()
+                                composerCallbacks.onTriggerShortcut(kind)
+                            }
                             AgentAttachmentPickerButton(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
@@ -470,6 +535,8 @@ internal fun AgentChatInputBar(
                                 onAttachFiles = onAttachFiles,
                                 onAttachFolder = onAttachFolder,
                                 onAttachFilePath = onAttachFilePath,
+                                onTriggerReference = { triggerFromShortcut(ComposerTriggerKind.AT) },
+                                onTriggerCommand = { triggerFromShortcut(ComposerTriggerKind.SLASH) },
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))
@@ -512,6 +579,9 @@ internal fun AgentChatInputBar(
                         val submitCurrentDraft: (Boolean) -> Unit = { interrupt ->
                             if (canSend) {
                                 dictation.cancel()
+                                if (composerState.isPopupVisible) {
+                                    composerCallbacks.onDismissPopup()
+                                }
                                 val submittedText = textFieldState.text.toString()
                                 textFieldState.clearText()
                                 if (interrupt) {

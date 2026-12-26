@@ -135,6 +135,8 @@ internal fun AgentHomeScreen(
                     isDrawerOpen = isDrawerOpen,
                     emptyContent = emptyContent,
                     inputPlaceholderOverride = resolvedPlaceholder,
+                    composerState = state.composerState,
+                    composerCallbacks = state.composerCallbacks,
                     modifier = modifier,
                 )
             }

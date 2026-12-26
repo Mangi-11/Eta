@@ -44,6 +44,8 @@
   <string name="action_unpin_conversation">Unpin</string>
   <string name="action_rename">Rename</string>
   <string name="action_export">Export</string>
+  <string name="action_copy_conversation_id">Copy conversation ID</string>
+  <string name="toast_conversation_id_copied">Conversation ID copied</string>
   <string name="action_done">Done</string>
   <string name="action_add">Add</string>
   <string name="action_remove">Remove</string>

@@ -49,7 +49,7 @@
     <string name="trace_arg_fetch_url">讀取網頁</string>
     <string name="trace_arg_fetch_continue">繼續讀取網頁</string>
     <string name="trace_arg_terminal_async">背景</string>
-    <string name="trace_arg_read_history">讀取目前對話記錄</string>
+    <string name="trace_arg_read_history">讀取對話記錄</string>
     <string name="trace_arg_memory_fallback">記憶</string>
     <string name="trace_arg_skills_list">檢視技能列表</string>
     <string name="trace_arg_skills_read">讀取技能</string>

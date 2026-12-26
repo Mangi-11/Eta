@@ -49,7 +49,7 @@
     <string name="trace_arg_fetch_url">读取网页</string>
     <string name="trace_arg_fetch_continue">继续读取网页</string>
     <string name="trace_arg_terminal_async">后台</string>
-    <string name="trace_arg_read_history">读取当前会话历史</string>
+    <string name="trace_arg_read_history">读取会话历史</string>
     <string name="trace_arg_memory_fallback">记忆</string>
     <string name="trace_arg_skills_list">查看技能列表</string>
     <string name="trace_arg_skills_read">读取技能</string>

@@ -62,6 +62,8 @@
   <string name="action_pin_conversation">釘選對話</string>
   <string name="action_unpin_conversation">取消釘選</string>
   <string name="action_rename">重新命名</string>
+  <string name="action_copy_conversation_id">複製對話 ID</string>
+  <string name="toast_conversation_id_copied">已複製對話 ID</string>
   <string name="action_done">完成</string>
   <string name="action_add">新增</string>
   <string name="action_remove">移除</string>
