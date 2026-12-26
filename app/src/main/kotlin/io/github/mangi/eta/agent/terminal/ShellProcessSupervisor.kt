@@ -6,6 +6,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.terminal.linux.AndroidBusyBox
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.LinuxLaunchDiagnostics
@@ -89,7 +90,7 @@ internal class ShellProcessSupervisor(
         }
         val process = runCatching {
             val builder = if (identity == "root") {
-                ProcessBuilder("su", "-c", launcher)
+                RootAccess.processBuilder(launcher)
             } else {
                 ProcessBuilder("sh", "-c", launcher)
             }
@@ -544,7 +545,7 @@ internal class ShellProcessSupervisor(
         }
         val process = runCatching {
             val builder = if (metadata.identity == "root") {
-                ProcessBuilder("su", "-c", guardedCommand)
+                RootAccess.processBuilder(guardedCommand)
             } else {
                 ProcessBuilder("sh", "-c", guardedCommand)
             }

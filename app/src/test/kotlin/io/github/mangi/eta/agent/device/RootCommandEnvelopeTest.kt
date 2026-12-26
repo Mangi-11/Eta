@@ -29,12 +29,9 @@ class RootCommandEnvelopeTest {
     }
 
     @Test
-    fun originalCommandIsQuotedInsideSeparateShellAndEscapesIsolatedMountNamespace() {
+    fun originalCommandIsQuotedInsideSeparateShell() {
         val envelope = RootCommandEnvelope("printf '%s' 'hello'; exit 1", token = "test")
-        val expectedQuoted = "'printf '\\''%s'\\'' '\\''hello'\\''; exit 1'"
-        assertTrue(envelope.script.contains("readlink /proc/self/ns/mnt"))
-        assertTrue(envelope.script.contains("readlink /proc/1/ns/mnt"))
-        assertTrue(envelope.script.contains("exec nsenter -m -t 1 -- /system/bin/sh -c $expectedQuoted"))
-        assertTrue(envelope.script.endsWith("else exec /system/bin/sh -c $expectedQuoted; fi"))
+        assertTrue(envelope.script.endsWith("exec /system/bin/sh -c 'printf '\\''%s'\\'' '\\''hello'\\''; exit 1'"))
+        assertFalse(envelope.script.contains("nsenter"))
     }
 }

@@ -17,6 +17,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class BoundedRootCommandExecutor(
     private val logger: AgentLogger,
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    private val onRootDenied: () -> Unit = RootAccess::markDenied,
+    private val processStarter: (String) -> Process = { script ->
+        RootAccess.processBuilder(script)
+            .redirectErrorStream(false)
+            .start()
+    },
 ) : AutoCloseable {
     private val activeProcesses = ConcurrentHashMap.newKeySet<Process>()
     private val closed = AtomicBoolean(false)
@@ -32,9 +38,7 @@ internal class BoundedRootCommandExecutor(
         if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
         val envelope = RootCommandEnvelope(command)
         val process = runCatching {
-            ProcessBuilder("su", "-c", envelope.script)
-                .redirectErrorStream(false)
-                .start()
+            processStarter(envelope.script)
         }.getOrElse {
             return Result.failed("ROOT_UNAVAILABLE")
         }
@@ -71,7 +75,7 @@ internal class BoundedRootCommandExecutor(
             val rootOutput = envelope.inspect(stderr.text)
             val inputWritten = inputFuture == null || runCatching { inputFuture.get(IO_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.isSuccess
             if (stderrRead != null && rootOutput.denied(completed)) {
-                RootAccess.markDenied()
+                onRootDenied()
                 logger.warn("Agent root access outcome=denied code=ROOT_REQUIRED")
                 return Result.failed("ROOT_REQUIRED")
             }
@@ -86,6 +90,7 @@ internal class BoundedRootCommandExecutor(
                     stdoutRead == null || stderrRead == null -> "ROOT_OUTPUT_FAILED"
                     else -> ""
                 },
+                rootGranted = rootOutput.granted,
             )
         } finally {
             activeProcesses.remove(process)
@@ -143,6 +148,7 @@ internal class BoundedRootCommandExecutor(
         val timedOut: Boolean,
         val truncated: Boolean,
         val errorCode: String = "",
+        val rootGranted: Boolean = false,
     ) {
         val ok: Boolean get() = exitCode == 0 && !timedOut && errorCode.isBlank()
 
