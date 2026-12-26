@@ -27,6 +27,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.text.input.TextFieldState
@@ -39,6 +40,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -116,6 +119,16 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private val playback by lazy {
         SpeechPlaybackController(this, scope, beforePlayback = speechForeground::playback, afterPlayback = speechForeground::stop)
     }
+    private val overlayUriHandler = AssistantOverlayUriHandler(
+        startActivity = ::startActivity,
+        onOpened = ::dismissAndStop,
+        onFailed = { throwable ->
+            AndroidAgentLogger.warnThrottled("eta_assistant_overlay_open_uri_failed") {
+                "Eta assistant overlay openUri failed: type=${throwable.javaClass.simpleName}"
+            }
+            Toast.makeText(this, getString(R.string.chat_sources_open_failed), Toast.LENGTH_SHORT).show()
+        },
+    )
     private val speechInput by lazy {
         SpeechInputController(
             context = this,
@@ -365,9 +378,12 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             ) {
                 // ColorOS 在 Overlay 窗口切换期间可能短暂使用软件画布；RuntimeShader
                 // 无法在该画布绘制，因此浮窗统一使用 Miuix 的圆角回退路径。
-                CompositionLocalProvider(LocalSquircleEnabled provides false,
+                CompositionLocalProvider(
+                    LocalSquircleEnabled provides false,
                     LocalSpeechPlayback provides playback,
-                    LocalSpeechPlaybackEnabled provides (speechSettings?.let { it.tts != TtsProvider.NONE } == true)) {
+                    LocalSpeechPlaybackEnabled provides (speechSettings?.let { it.tts != TtsProvider.NONE } == true),
+                    LocalUriHandler provides overlayUriHandler,
+                ) {
                     SpeechPlaybackErrors(playback)
                     EtaVoicePanel(
                         state = uiState,
@@ -1045,5 +1061,34 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     .setAction(ACTION_HANDOFF_READY),
             )
         }
+    }
+}
+
+/** 仅允许浮窗内的外部网页链接跳转，并显式附加 `FLAG_ACTIVITY_NEW_TASK` 适配 Service Context。 */
+internal fun buildOverlayWebUriIntent(rawUri: String): Intent? {
+    val normalized = rawUri.trim()
+    if (normalized.isEmpty()) return null
+    val uri = runCatching { Uri.parse(normalized) }.getOrNull() ?: return null
+    val scheme = uri.scheme.orEmpty()
+    if (!scheme.equals("https", ignoreCase = true) && !scheme.equals("http", ignoreCase = true)) {
+        return null
+    }
+    if (uri.host.isNullOrBlank()) return null
+    return Intent(Intent.ACTION_VIEW, uri).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+internal class AssistantOverlayUriHandler(
+    private val startActivity: (Intent) -> Unit,
+    private val onOpened: () -> Unit,
+    private val onFailed: (Throwable) -> Unit = {},
+) : UriHandler {
+    override fun openUri(uri: String) {
+        val intent = buildOverlayWebUriIntent(uri) ?: return
+        runCatching { startActivity(intent) }
+            .onSuccess { onOpened() }
+            .onFailure(onFailed)
     }
 }

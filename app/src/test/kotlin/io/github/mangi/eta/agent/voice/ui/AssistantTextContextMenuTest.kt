@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.contextmenu.data.ProcessTextKey
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuComponent
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
@@ -78,6 +79,34 @@ class AssistantTextContextMenuTest {
         assertEquals(AssistantTextMenuEntry.Divider, entries[2])
         assertEquals(pasteItem, (entries[3] as AssistantTextMenuEntry.Action).item)
     }
+
+    @Test
+    fun filterEntriesDropsProcessTextItemsAndOrphanSeparators() {
+        val copyItem = TextContextMenuItem(key = TextContextMenuKeys.CopyKey, label = "复制") {}
+        val selectAllItem = TextContextMenuItem(key = TextContextMenuKeys.SelectAllKey, label = "全选") {}
+        val processTextItemA = TextContextMenuItem(key = newProcessTextKey(0), label = "朗读") {}
+        val processTextItemB = TextContextMenuItem(key = newProcessTextKey(1), label = "搜索") {}
+        val components: List<TextContextMenuComponent> = listOf(
+            copyItem,
+            selectAllItem,
+            TextContextMenuSeparator,
+            processTextItemA,
+            processTextItemB,
+            TextContextMenuSeparator,
+        )
+
+        val entries = filterAssistantTextMenuEntries(components)
+
+        assertEquals(2, entries.size)
+        assertEquals(copyItem, (entries[0] as AssistantTextMenuEntry.Action).item)
+        assertEquals(selectAllItem, (entries[1] as AssistantTextMenuEntry.Action).item)
+    }
+
+    private fun newProcessTextKey(id: Int): ProcessTextKey =
+        ProcessTextKey::class.java
+            .getDeclaredConstructor(Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+            .newInstance(id)
 
     @Test
     fun offsetPrefersCenteredAboveSelectionWhenSpaceAllows() {

@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.contextmenu.data.ProcessTextKey
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuComponent
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSeparator
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.Composable
@@ -250,7 +252,21 @@ internal sealed interface AssistantTextMenuEntry {
     data object Divider : AssistantTextMenuEntry
 }
 
-/** 仅保留可交互的 [TextContextMenuItem]，并去除首尾或连续分隔符。 */
+private val assistantTextContextMenuFilter: (TextContextMenuComponent) -> Boolean = { component ->
+    component.key !is ProcessTextKey
+}
+
+/**
+ * 过滤浮窗内无法安全执行的文本菜单项。
+ *
+ * `ACTION_PROCESS_TEXT` 菜单项由 Compose Foundation 直接使用 `LocalContext.startActivity` 启动且不带
+ * `FLAG_ACTIVITY_NEW_TASK`，在 Service 承载的 `TYPE_APPLICATION_OVERLAY` 窗口中点击会直接抛出
+ * `AndroidRuntimeException`。
+ */
+internal fun Modifier.filterAssistantTextContextMenuComponents(): Modifier =
+    filterTextContextMenuComponents(assistantTextContextMenuFilter)
+
+/** 仅保留浮窗内可安全交互的 [TextContextMenuItem]，并去除首尾或连续分隔符。 */
 internal fun filterAssistantTextMenuEntries(data: TextContextMenuData): List<AssistantTextMenuEntry> =
     filterAssistantTextMenuEntries(data.components)
 
@@ -262,6 +278,7 @@ internal fun filterAssistantTextMenuEntries(
     for (component in components) {
         when (component) {
             is TextContextMenuItem -> {
+                if (!assistantTextContextMenuFilter(component)) continue
                 if (pendingDivider && result.isNotEmpty()) {
                     result += AssistantTextMenuEntry.Divider
                 }

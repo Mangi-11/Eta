@@ -185,6 +185,7 @@ internal fun EtaVoicePanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .filterAssistantTextContextMenuComponents()
                 .onGloballyPositioned { rootCoordinates = it }
                 .drawBehind {
                     val baseScrim = lerp(colors.idleScrim, colors.cardScrim, cardScrimMix)
