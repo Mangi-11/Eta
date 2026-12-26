@@ -74,7 +74,7 @@ internal data class UserTerminalUiState(
     val cwd: String = "",
     val running: Boolean = false,
     val linuxReady: Boolean = false,
-    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.DEBIAN,
+    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.ALPINE,
     val daemonTasks: List<DaemonTaskUi> = emptyList(),
     val failMessage: String? = null,
 )

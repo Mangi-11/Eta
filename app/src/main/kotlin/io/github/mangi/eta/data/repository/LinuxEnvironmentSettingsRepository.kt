@@ -72,13 +72,17 @@ internal object LinuxEnvironmentSettingsRepository {
     private fun decode(value: String?): LinuxDistribution? =
         LinuxDistribution.entries.firstOrNull { distribution -> distribution.wireName == value }
 
-    private fun defaultSelection(context: Context): LinuxDistribution {
-        val alpineReady = LinuxEnvironmentPaths.rootfsReady(
+    private fun defaultSelection(context: Context): LinuxDistribution = resolveDefaultDistribution(
+        alpineReady = LinuxEnvironmentPaths.rootfsReady(
             LinuxEnvironmentPaths.rootfsDir(context, LinuxDistribution.ALPINE).absolutePath,
-        )
-        val debianReady = LinuxEnvironmentPaths.rootfsReady(
+        ),
+        debianReady = LinuxEnvironmentPaths.rootfsReady(
             LinuxEnvironmentPaths.rootfsDir(context, LinuxDistribution.DEBIAN).absolutePath,
-        )
-        return if (alpineReady && !debianReady) LinuxDistribution.ALPINE else LinuxDistribution.DEBIAN
-    }
+        ),
+    )
+
+    internal fun resolveDefaultDistribution(
+        alpineReady: Boolean,
+        debianReady: Boolean,
+    ): LinuxDistribution = if (debianReady && !alpineReady) LinuxDistribution.DEBIAN else LinuxDistribution.ALPINE
 }

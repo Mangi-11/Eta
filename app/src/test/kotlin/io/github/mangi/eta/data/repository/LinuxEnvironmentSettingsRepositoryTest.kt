@@ -65,4 +65,39 @@ class LinuxEnvironmentSettingsRepositoryTest {
             LinuxEnvironmentSettingsRepository.initialize(context)
         }
     }
+
+    @Test
+    fun resolveDefaultDistributionPrefersAlpineOnFreshInstallAndPreservesExistingDebian() {
+        assertEquals(
+            LinuxDistribution.ALPINE,
+            LinuxEnvironmentSettingsRepository.resolveDefaultDistribution(alpineReady = false, debianReady = false),
+        )
+        assertEquals(
+            LinuxDistribution.DEBIAN,
+            LinuxEnvironmentSettingsRepository.resolveDefaultDistribution(alpineReady = false, debianReady = true),
+        )
+        assertEquals(
+            LinuxDistribution.ALPINE,
+            LinuxEnvironmentSettingsRepository.resolveDefaultDistribution(alpineReady = true, debianReady = false),
+        )
+        assertEquals(
+            LinuxDistribution.ALPINE,
+            LinuxEnvironmentSettingsRepository.resolveDefaultDistribution(alpineReady = true, debianReady = true),
+        )
+    }
+
+    @Test
+    fun freshInstallDefaultsToAlpineWhenUnset() = runBlocking {
+        val context = RuntimeEnvironment.getApplication().applicationContext as Context
+        val before = SettingsDataStore.linuxDistributionFlow().first()
+        try {
+            SettingsDataStore.setLinuxDistribution(null)
+            LinuxEnvironmentSettingsRepository.initialize(context)
+            assertEquals(LinuxDistribution.ALPINE, LinuxEnvironmentSettingsRepository.selectedFlow(context).first())
+            assertEquals(LinuxDistribution.ALPINE, LinuxEnvironmentSettingsRepository.current(context))
+        } finally {
+            SettingsDataStore.setLinuxDistribution(before)
+            LinuxEnvironmentSettingsRepository.initialize(context)
+        }
+    }
 }

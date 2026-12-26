@@ -54,8 +54,8 @@ internal data class ConsoleUiState(
     val sessions: List<ConsoleSessionUi> = emptyList(),
     val activeSessionId: String? = null,
     /** 环境 tab 的选择；与当前会话环境一致，无会话时表示新建会话的目标环境。 */
-    val environment: TerminalEnvironment = TerminalEnvironment.DEBIAN,
-    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.DEBIAN,
+    val environment: TerminalEnvironment = TerminalEnvironment.ALPINE,
+    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.ALPINE,
     val connected: Boolean = false,
     val exited: Boolean = false,
     /** null = 探测中；false 时入口回退到块式终端。 */
