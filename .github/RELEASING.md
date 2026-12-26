@@ -39,11 +39,11 @@ gh secret set ETA_RELEASE_KEY_PASSWORD
 以下情况会在同一次工作流中生成 Debug APK 和经过签名验证的 Release APK，
 并作为两个可直接下载的 Actions Artifact 保存 14 天：
 
-- 向 `main` 推送提交
+- 向 `main` 推送提交（仅改文档、`LICENSE` 或单独更新 `version.properties` 时不触发）
 - 推送 `v*` 标签
 - 在 GitHub 的 `Actions > Eta Build` 中手动运行
 
-同一工作流会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但推送标签时不会创建
+推送 `v*` 标签时，工作流还会并行执行 Lint 与单元测试。检查失败不影响 APK 上传，但不会创建
 Release 草稿。
 
 非标签构建会在版本名后追加 SemVer 构建元数据 `+<短提交号>`，例如 `Eta-v3.2.0+a1b2c3d.apk`，
@@ -53,10 +53,10 @@ Release 草稿。
 推送 `v*` 标签时，工作流还会创建一个只附带 Release APK 的 GitHub Release 草稿，
 说明预填自动生成的变更列表。草稿不会被应用内更新检查读到，发布始终由维护者手动完成。
 
-正式发布前先更新 `versionCode` 和 `versionName`，然后创建与
-`versionName` 对应的标签。`versionCode` 使用 `yyyyMMdd` 加两位当日序号，
-只能递增，否则已安装用户无法覆盖升级。推送标签时，工作流会校验标签与 `versionName`
-一致，不一致时构建失败。例如发布 `2.2.2`：
+正式发布前先更新根目录 `version.properties` 中的 `versionCode` 和 `versionName`
+（单独提交该文件不会触发 `main` 分支构建），然后创建与 `versionName` 对应的标签。
+`versionCode` 使用 `yyyyMMdd` 加两位当日序号，只能递增，否则已安装用户无法覆盖升级。
+推送标签时，工作流会校验标签与 `versionName` 一致，不一致时构建失败。例如发布 `2.2.2`：
 
 ```bash
 git tag v2.2.2

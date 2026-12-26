@@ -10,11 +10,10 @@ runs:
         distribution: temurin
         java-version: "25"
 
-    # setup-gradle 默认执行 Gradle Wrapper 校验，无需单独的校验步骤
+    # setup-gradle 默认执行 Gradle Wrapper 校验，并使用增强缓存按条目独立存取，
+    # 避免 basic 模式下多 job 共享 key 导致测试与 Lint 依赖反复回源限流。
     - name: 配置 Gradle
       uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
-      with:
-        cache-provider: basic
 
     - name: 配置 Android SDK 工具
       uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4

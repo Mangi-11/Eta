@@ -15,6 +15,18 @@ val localProperties = Properties().apply {
         ?.let { load(StringReader(it)) }
 }
 
+val versionProperties = Properties().apply {
+    val content = providers.fileContents(rootProject.layout.projectDirectory.file("version.properties"))
+        .asText
+        .orNull
+        ?: error("缺少根目录 version.properties")
+    load(StringReader(content))
+}
+val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toIntOrNull()
+    ?: error("version.properties 缺少有效的整数 versionCode")
+val appVersionName = versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("version.properties 缺少有效的 versionName")
+
 fun signingOption(name: String): String? =
     providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
         ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
@@ -56,9 +68,9 @@ android {
         applicationId = "io.github.mangi.eta"
         minSdk = 34
         targetSdk = 37
-        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026121601
-        versionName = "4.0.2"
+        // 版本号维护在根目录 version.properties，单独提交版本号更新不触发 main 分支 CI 构建。
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。

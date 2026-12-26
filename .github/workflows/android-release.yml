@@ -6,6 +6,15 @@ on:
       - main
     tags:
       - "v*"
+    # 仅作用于分支推送，GitHub Actions 对 v* 标签推送会自动忽略 paths-ignore；
+    # 不使用通配 "**.md"，避免误伤打包进 APK 的内置技能文档（app/src/main/assets/.../SKILL.md）。
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - ".github/*.md"
+      - "scripts/**/README.md"
+      - "LICENSE"
+      - "version.properties"
   workflow_dispatch:
 
 permissions:
@@ -13,12 +22,13 @@ permissions:
 
 concurrency:
   group: android-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
-  # 与打包并行且不接触签名 Secrets；失败不影响 APK 上传，但会阻止发版草稿
+  # 仅发版标签运行，与打包并行且不接触签名 Secrets；失败不影响 APK 上传，但会阻止发版草稿
   verify:
     name: Lint 与单元测试
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -33,7 +43,7 @@ jobs:
 
       - name: Lint 与单元测试
         run: >-
-          ./gradlew --no-daemon --no-configuration-cache --continue
+          ./gradlew --no-configuration-cache --continue
           :app:lintDebug :app:testDebugUnitTest
 
       - name: 上传检查报告
@@ -55,6 +65,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: 配置构建环境
         uses: ./.github/actions/setup-build
@@ -89,7 +101,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
           fi
-          ./gradlew --no-daemon --no-configuration-cache "${metadata_arg[@]}" \
+          ./gradlew --no-configuration-cache "${metadata_arg[@]}" \
             :app:assembleDebug :app:assembleRelease
 
       - name: 验证并整理 APK
