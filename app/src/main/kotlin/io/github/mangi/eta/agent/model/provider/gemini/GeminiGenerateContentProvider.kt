@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider.gemini
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
@@ -61,33 +62,29 @@ internal object GeminiGenerateContentProvider : AgentProviderClient {
             .headers(headers)
             .post(payload.toRequestBody(jsonMediaType))
             .build()
-        val call = AgentHttpClient.modelClient(request.purpose).newCall(httpRequest)
-        val binding = runController.register(call::cancel)
-        try {
-            runController.throwIfCancelled()
-            onEvent(ProviderEvent.RequestStarted)
-            call.execute().use { response ->
-                runController.throwIfCancelled()
-                onEvent(ProviderEvent.ResponseHeaders(response.code))
-                if (!response.isSuccessful) {
-                    throw AgentModelFailure.http(
-                        response.code,
-                        response.peekBody(16_384).string(),
-                        includeParameterDetails = true,
-                    )
-                }
-                val assistant = VertexGenerateContentStream(
-                    onEvent = onEvent,
-                    origin = ProtocolCompat.replayOrigin(EndpointKind.GEMINI_GENERATE_CONTENT, config),
-                ).read(response.body.byteStream(), runController)
-                onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
-                return ProviderResponse(assistant)
+        runController.throwIfCancelled()
+        onEvent(ProviderEvent.RequestStarted)
+        return ProviderHttp.execute(
+            client = AgentHttpClient.modelClient(request.purpose),
+            providerId = config.providerId,
+            authMode = config.authMode,
+            request = httpRequest,
+            controller = runController,
+        ) { response ->
+            onEvent(ProviderEvent.ResponseHeaders(response.code))
+            if (!response.isSuccessful) {
+                throw AgentModelFailure.http(
+                    response.code,
+                    response.peekBody(16_384).string(),
+                    includeParameterDetails = true,
+                )
             }
-        } catch (failure: Exception) {
-            runController.throwIfCancelled()
-            throw failure
-        } finally {
-            binding.close()
+            val assistant = VertexGenerateContentStream(
+                onEvent = onEvent,
+                origin = ProtocolCompat.replayOrigin(EndpointKind.GEMINI_GENERATE_CONTENT, config),
+            ).read(response.body.byteStream(), runController)
+            onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
+            ProviderResponse(assistant)
         }
     }
 }

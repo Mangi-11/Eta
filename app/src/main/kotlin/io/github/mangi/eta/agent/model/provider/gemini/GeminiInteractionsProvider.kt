@@ -8,6 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
@@ -44,29 +45,25 @@ internal object GeminiInteractionsProvider : AgentProviderClient {
             .post(GeminiInteractionsRequest.build(config, request.messages, request.effectiveTools, request.purpose)
                 .toString().toRequestBody(jsonMediaType))
             .build()
-        val call = AgentHttpClient.modelClient(request.purpose).newCall(httpRequest)
-        val binding = runController.register { call.cancel() }
-        try {
-            runController.throwIfCancelled()
-            onEvent(ProviderEvent.RequestStarted)
-            call.execute().use { response ->
-                onEvent(ProviderEvent.ResponseHeaders(response.code))
-                runController.throwIfCancelled()
-                if (!response.isSuccessful) throw AgentModelFailure.http(
-                    response.code, response.peekBody(16_384).string(), includeParameterDetails = true,
-                )
-                val assistant = GeminiInteractionsStream(
-                    onEvent = onEvent,
-                    origin = ProtocolCompat.replayOrigin(EndpointKind.GEMINI_INTERACTIONS, config),
-                ).read(response.body.byteStream(), runController)
-                onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
-                return ProviderResponse(assistant)
-            }
-        } catch (failure: Throwable) {
-            runController.throwIfCancelled()
-            throw failure
-        } finally {
-            binding.close()
+        runController.throwIfCancelled()
+        onEvent(ProviderEvent.RequestStarted)
+        return ProviderHttp.execute(
+            client = AgentHttpClient.modelClient(request.purpose),
+            providerId = config.providerId,
+            authMode = config.authMode,
+            request = httpRequest,
+            controller = runController,
+        ) { response ->
+            onEvent(ProviderEvent.ResponseHeaders(response.code))
+            if (!response.isSuccessful) throw AgentModelFailure.http(
+                response.code, response.peekBody(16_384).string(), includeParameterDetails = true,
+            )
+            val assistant = GeminiInteractionsStream(
+                onEvent = onEvent,
+                origin = ProtocolCompat.replayOrigin(EndpointKind.GEMINI_INTERACTIONS, config),
+            ).read(response.body.byteStream(), runController)
+            onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
+            ProviderResponse(assistant)
         }
     }
 }

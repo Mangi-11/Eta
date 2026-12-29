@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
@@ -63,35 +64,30 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
             .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        val call = AgentHttpClient.modelClient(request.purpose).newCall(httpRequest)
-        val binding = runController.register { call.cancel() }
-        try {
-            runController.throwIfCancelled()
-            onEvent(ProviderEvent.RequestStarted)
-            call.execute().use { response ->
-                onEvent(ProviderEvent.ResponseHeaders(response.code))
-                runController.throwIfCancelled()
-                if (!response.isSuccessful) {
-                    val errorBody = response.peekBody(16_384).string()
-                    throw AgentModelFailure.http(response.code, errorBody)
-                }
-                val compat = ProtocolCompat.anthropic(config)
-                val assistant = AnthropicMessagesStream.read(
-                    stream = response.body.byteStream(),
-                    runController = runController,
-                    origin = ProtocolCompat.replayOrigin(EndpointKind.ANTHROPIC_MESSAGES, config),
-                    requireThinkingSignature = compat.requiresThinkingSignatureOnToolTurn,
-                    onEvent = onEvent,
-                )
-                onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
-                return ProviderResponse(assistant)
+        runController.throwIfCancelled()
+        onEvent(ProviderEvent.RequestStarted)
+        return ProviderHttp.execute(
+            client = AgentHttpClient.modelClient(request.purpose),
+            providerId = config.providerId,
+            authMode = config.authMode,
+            request = httpRequest,
+            controller = runController,
+        ) { response ->
+            onEvent(ProviderEvent.ResponseHeaders(response.code))
+            if (!response.isSuccessful) {
+                val errorBody = response.peekBody(16_384).string()
+                throw AgentModelFailure.http(response.code, errorBody)
             }
-        } catch (throwable: Throwable) {
-            runCatching { runController.throwIfCancelled() }
-                .getOrElse { interruption -> throw interruption }
-            throw throwable
-        } finally {
-            binding.close()
+            val compat = ProtocolCompat.anthropic(config)
+            val assistant = AnthropicMessagesStream.read(
+                stream = response.body.byteStream(),
+                runController = runController,
+                origin = ProtocolCompat.replayOrigin(EndpointKind.ANTHROPIC_MESSAGES, config),
+                requireThinkingSignature = compat.requiresThinkingSignatureOnToolTurn,
+                onEvent = onEvent,
+            )
+            onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
+            ProviderResponse(assistant)
         }
     }
 

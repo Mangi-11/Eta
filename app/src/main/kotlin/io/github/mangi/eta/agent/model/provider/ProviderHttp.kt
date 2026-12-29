@@ -12,8 +12,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-/** 凭据仅在请求发送前解析；401 恢复止于响应头，不重放已经开始的模型流。 */
-internal object AuthorizedProviderHttp {
+/** 统一执行模型服务商 HTTP 请求；凭据仅在请求发送前解析，401 恢复止于响应头，不重放已经开始的模型流。 */
+internal object ProviderHttp {
     fun <T> execute(
         client: OkHttpClient,
         providerId: String,
