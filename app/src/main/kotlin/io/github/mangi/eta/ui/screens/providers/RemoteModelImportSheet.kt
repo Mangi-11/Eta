@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -232,8 +231,8 @@ private fun RemoteModelRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         Checkbox(
-            state = if (checked) ToggleableState.On else ToggleableState.Off,
-            onClick = onToggle,
+            checked = checked,
+            onCheckedChange = { onToggle() },
         )
     }
 }

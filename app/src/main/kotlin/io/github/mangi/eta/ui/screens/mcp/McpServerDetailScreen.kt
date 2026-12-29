@@ -55,7 +55,6 @@ import io.github.mangi.eta.data.model.McpToolDefinition
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.FooterHint
-import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -73,12 +72,12 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.CollapseList
 import top.yukonga.miuix.kmp.icon.symbol.ExpandList
@@ -489,9 +488,9 @@ internal fun McpServerDetailScreen(
                 McpAuthorizationType.OAUTH,
             )
             val authLabels = listOf(
-                DropdownItem(text = stringResource(R.string.mcp_auth_mode_none)),
-                DropdownItem(text = stringResource(R.string.mcp_auth_mode_bearer)),
-                DropdownItem(text = stringResource(R.string.mcp_auth_mode_oauth)),
+                stringResource(R.string.mcp_auth_mode_none),
+                stringResource(R.string.mcp_auth_mode_bearer),
+                stringResource(R.string.mcp_auth_mode_oauth),
             )
             val selectedAuthIndex = authModes.indexOf(server.authorizationType).coerceAtLeast(0)
             SmallTitle(stringResource(R.string.mcp_server_settings))
@@ -506,10 +505,11 @@ internal fun McpServerDetailScreen(
                     checked = optimisticServerEnabled,
                     onCheckedChange = onToggleServerEnabled,
                 )
-                GlassSpinnerPreference(
+                GlassDropdownPreference(
                     title = stringResource(R.string.mcp_auth_method),
                     items = authLabels,
                     selectedIndex = selectedAuthIndex,
+                    backdrop = currentGlassOverlayBackdrop(),
                     enabled = !working && !authorizing,
                     onSelectedIndexChange = { index ->
                         authModes.getOrNull(index)?.let(onSwitchAuthMode)
