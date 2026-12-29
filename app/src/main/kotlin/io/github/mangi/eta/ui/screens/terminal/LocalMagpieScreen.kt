@@ -211,6 +211,7 @@ internal fun LocalMagpieScreen(
                     MagpieActionResult.Success -> context.getString(R.string.magpie_msg_started)
                     is MagpieActionResult.Failed -> when (result.code) {
                         "EXITED_EARLY" -> context.getString(R.string.magpie_msg_start_exited_early)
+                        "STARTUP_TIMEOUT" -> context.getString(R.string.magpie_msg_start_timeout)
                         "BACKGROUND_START_NOT_ALLOWED" -> context.getString(R.string.capability_background_failed)
                         else -> result.message?.takeIf { it.isNotBlank() }
                             ?: context.getString(R.string.magpie_msg_start_failed)

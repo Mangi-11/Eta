@@ -2,11 +2,13 @@ package io.github.mangi.eta.agent.model.provider
 
 import com.sun.net.httpserver.HttpServer
 import io.github.mangi.eta.agent.auth.CodexOAuthFixture
+import io.github.mangi.eta.agent.magpie.MagpieActionResult
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import java.io.IOException
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -18,6 +20,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -185,6 +188,183 @@ class ProviderHttpTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun localMagpieConnectFailureAutoStartsAndRetriesOnce() {
+        val attempts = AtomicInteger()
+        val starts = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            if (attempts.incrementAndGet() == 1) {
+                throw ConnectException("Connection refused")
+            }
+            response(chain.request(), 200)
+        }.build()
+
+        val status = ProviderHttp.execute(
+            client = client,
+            providerId = "local-magpie",
+            authMode = ProviderAuthModes.API_KEY,
+            request = magpieRequest(),
+            controller = AgentRunController(),
+            ensureLocalMagpieStarted = {
+                starts.incrementAndGet()
+                MagpieActionResult.Success
+            },
+        ) { it.code }
+
+        assertEquals(200, status)
+        assertEquals(2, attempts.get())
+        assertEquals(1, starts.get())
+    }
+
+    @Test
+    fun localMagpieSecondConnectFailureStopsAfterSingleAutoStart() {
+        val attempts = AtomicInteger()
+        val starts = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor {
+            attempts.incrementAndGet()
+            throw ConnectException("Connection refused")
+        }.build()
+
+        val failure = runCatching {
+            ProviderHttp.execute(
+                client = client,
+                providerId = "local-magpie",
+                authMode = ProviderAuthModes.API_KEY,
+                request = magpieRequest(),
+                controller = AgentRunController(),
+                ensureLocalMagpieStarted = {
+                    starts.incrementAndGet()
+                    MagpieActionResult.Success
+                },
+            ) { error("连接失败不应进入消费分支") }
+        }.exceptionOrNull() as AgentModelFailure
+
+        assertEquals("LOCAL_MAGPIE_UNAVAILABLE", failure.code)
+        assertFalse(failure.retryable)
+        assertEquals(2, attempts.get())
+        assertEquals(1, starts.get())
+    }
+
+    @Test
+    fun localMagpieAutoStartFailureMapsActionableReasonWithoutRetry() {
+        val cases = listOf(
+            "NOT_INSTALLED" to "未运行",
+            "ENVIRONMENT_NOT_READY" to "Linux 基础环境",
+            "ROOT_REQUIRED" to "Root",
+            "BACKGROUND_START_NOT_ALLOWED" to "后台",
+            "EXITED_EARLY" to "提前退出",
+            "STARTUP_TIMEOUT" to "超时",
+            "MAX_TASKS_REACHED" to "上限",
+            "OTHER_ERROR" to "自动启动本机 Magpie 网关失败",
+        )
+        cases.forEach { (code, expectedHint) ->
+            val attempts = AtomicInteger()
+            val client = OkHttpClient.Builder().addInterceptor {
+                attempts.incrementAndGet()
+                throw ConnectException("Connection refused")
+            }.build()
+            val failure = runCatching {
+                ProviderHttp.execute(
+                    client = client,
+                    providerId = "local-magpie",
+                    authMode = ProviderAuthModes.API_KEY,
+                    request = magpieRequest(),
+                    controller = AgentRunController(),
+                    ensureLocalMagpieStarted = { MagpieActionResult.Failed(code) },
+                ) { error("拉起失败不应进入消费分支") }
+            }.exceptionOrNull() as AgentModelFailure
+
+            assertEquals(code, "LOCAL_MAGPIE_UNAVAILABLE", failure.code)
+            assertFalse(code, failure.retryable)
+            assertTrue("$code: ${failure.message}", failure.message.orEmpty().contains(expectedHint))
+            assertEquals(code, 1, attempts.get())
+        }
+    }
+
+    @Test
+    fun nonMagpieConnectExceptionNeverTriggersLocalMagpieAutoStart() {
+        val starts = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor {
+            throw ConnectException("Connection refused")
+        }.build()
+
+        val failure = runCatching {
+            ProviderHttp.execute(
+                client = client,
+                providerId = "other",
+                authMode = ProviderAuthModes.API_KEY,
+                request = Request.Builder().url("http://127.0.0.1:8080/v1/chat/completions").build(),
+                controller = AgentRunController(),
+                ensureLocalMagpieStarted = {
+                    starts.incrementAndGet()
+                    MagpieActionResult.Success
+                },
+            ) { it.code }
+        }.exceptionOrNull()
+
+        assertTrue(failure is ConnectException)
+        assertEquals(0, starts.get())
+    }
+
+    @Test
+    fun connectExceptionAfterHeadersNeverTriggersLocalMagpieAutoStart() {
+        val starts = AtomicInteger()
+        val attempts = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            attempts.incrementAndGet()
+            response(chain.request(), 200)
+        }.build()
+
+        val failure = runCatching {
+            ProviderHttp.execute(
+                client = client,
+                providerId = "local-magpie",
+                authMode = ProviderAuthModes.API_KEY,
+                request = magpieRequest(),
+                controller = AgentRunController(),
+                ensureLocalMagpieStarted = {
+                    starts.incrementAndGet()
+                    MagpieActionResult.Success
+                },
+            ) { throw ConnectException("downstream-connect-failure") }
+        }.exceptionOrNull()
+
+        assertTrue(failure is ConnectException)
+        assertEquals(1, attempts.get())
+        assertEquals(0, starts.get())
+    }
+
+    @Test
+    fun cancellationDuringLocalMagpieAutoStartPropagatesWithoutRetry() {
+        val attempts = AtomicInteger()
+        val controller = AgentRunController()
+        val client = OkHttpClient.Builder().addInterceptor {
+            attempts.incrementAndGet()
+            throw ConnectException("Connection refused")
+        }.build()
+
+        val failure = runCatching {
+            ProviderHttp.execute(
+                client = client,
+                providerId = "local-magpie",
+                authMode = ProviderAuthModes.API_KEY,
+                request = magpieRequest(),
+                controller = controller,
+                ensureLocalMagpieStarted = { run ->
+                    run.cancel()
+                    run.throwIfCancelled()
+                    MagpieActionResult.Success
+                },
+            ) { it.code }
+        }.exceptionOrNull()
+
+        assertTrue(failure is AgentRunCancelledException)
+        assertEquals(1, attempts.get())
+    }
+
+    private fun magpieRequest() = Request.Builder()
+        .url("http://127.0.0.1:3425/v1/responses").build()
 
     private fun request() = Request.Builder()
         .url(ProviderConnectionProfile.OPENAI_CODEX.inferenceUrl).build()

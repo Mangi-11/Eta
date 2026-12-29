@@ -1824,8 +1824,12 @@
   <string name="magpie_msg_check_update_failed">检查 Magpie 更新失败</string>
   <string name="magpie_msg_start_failed">启动本机 Magpie 网关失败</string>
   <string name="magpie_msg_start_exited_early">Magpie 启动后提前退出，请查看运行日志排查原因。</string>
+  <string name="magpie_msg_start_timeout">Magpie 启动超时，网关端口暂未就绪，请稍后重试或查看运行日志。</string>
   <string name="magpie_msg_stop_failed">停止本机 Magpie 网关失败</string>
   <string name="magpie_msg_open_web_failed">无法打开 Magpie 管理页</string>
   <string name="magpie_msg_install_failed">安装失败：%1$s</string>
   <string name="magpie_err_gateway_not_running">本机 Magpie 网关未运行，请在 Linux 工具环境 → Magpie 中启动。</string>
+  <string name="magpie_err_background_start_not_allowed">当前处于后台，系统限制无法自动启动本机 Magpie 网关，请返回 Eta 后重试。</string>
+  <string name="magpie_err_max_tasks_reached">后台守护任务数量已达上限，无法自动启动本机 Magpie 网关，请先停止部分后台任务。</string>
+  <string name="magpie_err_auto_start_failed">自动启动本机 Magpie 网关失败，请在 Linux 工具环境 → Magpie 中查看状态与日志。</string>
 </resources>

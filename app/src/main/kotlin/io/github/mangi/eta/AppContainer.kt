@@ -2,6 +2,7 @@ package io.github.mangi.eta
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
@@ -47,6 +48,7 @@ internal class AppContainer(
      */
     fun initialize() {
         TerminalRuntime.initialize(appContext)
+        MagpieGatewayHost.initialize(appContext)
         RootAccess.initialize(appContext)
         SettingsDataStore.init(appContext)
 

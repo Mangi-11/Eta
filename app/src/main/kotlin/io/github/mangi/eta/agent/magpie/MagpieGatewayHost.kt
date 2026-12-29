@@ -16,6 +16,9 @@ import io.github.mangi.eta.agent.terminal.linux.InstallerShellRunner
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.agent.terminal.terminalEnvironment
+import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
@@ -29,12 +32,19 @@ import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import java.io.File
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -96,8 +106,35 @@ internal object MagpieGatewayHost {
 
     private val lifecycleMutex = Mutex()
     private val secureRandom = SecureRandom()
+    private val startCoordinator = MagpieStartCoordinator()
+    @Volatile
+    private var appContext: Context? = null
     private val _snapshot = MutableStateFlow(MagpieHostSnapshot())
     val snapshot: StateFlow<MagpieHostSnapshot> = _snapshot.asStateFlow()
+
+    fun initialize(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /**
+     * 请求命中的本机 Magpie 网关未监听时按需拉起；并发请求共享同一轮启动，
+     * 并在等待期间响应 [controller] 的取消信号，避免阻塞停止操作。
+     */
+    fun ensureStartedForRequest(controller: AgentRunController): MagpieActionResult {
+        controller.throwIfCancelled()
+        val app = appContext ?: return MagpieActionResult.Failed("HOST_UNINITIALIZED")
+        return startCoordinator.awaitStart(controller) {
+            AndroidAgentLogger.info("Magpie host action=auto_start outcome=requested")
+            val result = start(app)
+            when (result) {
+                MagpieActionResult.Success ->
+                    AndroidAgentLogger.info("Magpie host action=auto_start outcome=ready")
+                is MagpieActionResult.Failed ->
+                    AndroidAgentLogger.warn("Magpie host action=auto_start outcome=failed code=${result.code}")
+            }
+            result
+        }
+    }
 
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -114,6 +151,7 @@ internal object MagpieGatewayHost {
 
     suspend fun refresh(context: Context): MagpieHostSnapshot = withContext(Dispatchers.IO) {
         val app = context.applicationContext
+        appContext = app
         val distribution = LinuxEnvironmentSettingsRepository.current(app)
         val backend = LinuxEnvironmentSettingsRepository.backend(app, distribution)
         val rootGranted = RootAccess.isGranted
@@ -156,11 +194,30 @@ internal object MagpieGatewayHost {
     suspend fun start(context: Context): MagpieActionResult = lifecycleMutex.withLock {
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
+            appContext = app
+            try {
+                LinuxEnvironmentSettingsRepository.initialize(app)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 偏好存储尚未就绪时退回默认环境探测。
+            }
+            val configuredDistribution = LinuxEnvironmentSettingsRepository.current(app)
+            val configuredBackend = LinuxEnvironmentSettingsRepository.backend(app, configuredDistribution)
+            if (configuredBackend == LinuxExecutionBackend.CHROOT && !RootAccess.isGranted) {
+                RootAccess.awaitOrRetryIfPreviouslyGranted(app)
+            }
             val current = refresh(app)
-            if (current.runState == MagpieRunState.RUNNING_MANAGED ||
-                current.runState == MagpieRunState.RUNNING_EXTERNAL
-            ) {
+            if (current.gatewayReachable) {
                 return@withContext MagpieActionResult.Success
+            }
+            if (current.runState == MagpieRunState.RUNNING_MANAGED) {
+                return@withContext awaitGatewayReady(
+                    app = app,
+                    taskId = current.managedTaskId,
+                    distribution = current.runningDistribution ?: current.distribution,
+                    backend = current.runningBackend ?: current.backend,
+                )
             }
             if (current.requiresRoot) {
                 return@withContext MagpieActionResult.Failed("ROOT_REQUIRED")
@@ -177,42 +234,73 @@ internal object MagpieGatewayHost {
             }
 
             _snapshot.value = current.copy(runState = MagpieRunState.STARTING)
-            val result = supervisor(app).start(
-                command = MagpieInstaller.SERVE_WRAPPER_PATH,
-                cwd = TerminalRuntime.LINUX_WORKSPACE_PATH,
-                identity = identity,
-                environment = current.distribution.terminalEnvironment,
-                description = DAEMON_DESCRIPTION,
-            )
-            val task = when (result) {
-                is DaemonStartResult.Started -> result.task
-                is DaemonStartResult.Failed -> {
-                    AndroidAgentLogger.warn("Magpie host action=start outcome=failed code=${result.code}")
-                    refresh(app)
-                    return@withContext MagpieActionResult.Failed(result.code, result.message)
+            try {
+                val result = supervisor(app).start(
+                    command = MagpieInstaller.SERVE_WRAPPER_PATH,
+                    cwd = TerminalRuntime.LINUX_WORKSPACE_PATH,
+                    identity = identity,
+                    environment = current.distribution.terminalEnvironment,
+                    description = DAEMON_DESCRIPTION,
+                )
+                val task = when (result) {
+                    is DaemonStartResult.Started -> result.task
+                    is DaemonStartResult.Failed -> {
+                        AndroidAgentLogger.warn("Magpie host action=start outcome=failed code=${result.code}")
+                        refresh(app)
+                        return@withContext MagpieActionResult.Failed(result.code, result.message)
+                    }
                 }
+                awaitGatewayReady(
+                    app = app,
+                    taskId = task.id,
+                    distribution = current.distribution,
+                    backend = current.backend,
+                )
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { refresh(app) }
+                throw cancelled
             }
+        }
+    }
 
-            // 等待网关端口就绪或提前退出，避免 UI 立即打开 Web 页出现连接拒绝。
-            repeat(STARTUP_PROBE_ATTEMPTS) {
-                if (probeGatewayReachable()) {
-                    AndroidAgentLogger.info(
-                        "Magpie host action=start outcome=ready distribution=${current.distribution.wireName} backend=${current.backend.wireName}",
-                    )
-                    refresh(app)
-                    return@withContext MagpieActionResult.Success
-                }
-                val stillAlive = supervisor(app).list().any { it.task.id == task.id && it.running }
+    private suspend fun awaitGatewayReady(
+        app: Context,
+        taskId: String?,
+        distribution: LinuxDistribution,
+        backend: LinuxExecutionBackend,
+    ): MagpieActionResult {
+        // 等待网关端口就绪或提前退出，避免 UI 或自动重放立即命中连接拒绝。
+        repeat(STARTUP_PROBE_ATTEMPTS) {
+            if (probeGatewayReachable()) {
+                AndroidAgentLogger.info(
+                    "Magpie host action=start outcome=ready distribution=${distribution.wireName} backend=${backend.wireName}",
+                )
+                refresh(app)
+                return MagpieActionResult.Success
+            }
+            if (taskId != null) {
+                val stillAlive = supervisor(app).list().any { it.task.id == taskId && it.running }
                 if (!stillAlive) {
                     AndroidAgentLogger.warn("Magpie host action=start outcome=exited_early")
                     refresh(app)
-                    return@withContext MagpieActionResult.Failed("EXITED_EARLY")
+                    return MagpieActionResult.Failed("EXITED_EARLY")
                 }
-                delay(STARTUP_PROBE_INTERVAL_MS)
             }
-            refresh(app)
-            MagpieActionResult.Success
+            delay(STARTUP_PROBE_INTERVAL_MS)
         }
+        val finalSnapshot = refresh(app)
+        if (finalSnapshot.gatewayReachable) {
+            AndroidAgentLogger.info(
+                "Magpie host action=start outcome=ready distribution=${distribution.wireName} backend=${backend.wireName}",
+            )
+            return MagpieActionResult.Success
+        }
+        if (taskId != null && finalSnapshot.managedTaskId != taskId && finalSnapshot.runState == MagpieRunState.STOPPED) {
+            AndroidAgentLogger.warn("Magpie host action=start outcome=exited_early")
+            return MagpieActionResult.Failed("EXITED_EARLY")
+        }
+        AndroidAgentLogger.warn("Magpie host action=start outcome=startup_timeout")
+        return MagpieActionResult.Failed("STARTUP_TIMEOUT")
     }
 
     suspend fun stop(context: Context): MagpieActionResult = lifecycleMutex.withLock {
@@ -419,4 +507,69 @@ internal object MagpieGatewayHost {
             distributionOf(env)?.let { LinuxEnvironmentPaths.rootfsDir(context, it).absolutePath }
         },
     )
+}
+
+/**
+ * 合并并发的按需拉起请求：同一时间仅运行一轮启动，
+ * 单个调用方取消时立即解除阻塞而不中断其他仍在等待的请求。
+ */
+internal class MagpieStartCoordinator(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val logger: AgentLogger = AndroidAgentLogger,
+) {
+    private val lock = Any()
+    private var inFlight: CompletableFuture<MagpieActionResult>? = null
+
+    fun awaitStart(
+        controller: AgentRunController,
+        starter: suspend () -> MagpieActionResult,
+    ): MagpieActionResult {
+        controller.throwIfCancelled()
+        val future = synchronized(lock) {
+            inFlight?.takeIf { !it.isDone } ?: launchStartLocked(starter)
+        }
+        val latch = CountDownLatch(1)
+        future.whenComplete { _, _ -> latch.countDown() }
+        val cancelBinding = controller.register { latch.countDown() }
+        try {
+            controller.throwIfCancelled()
+            latch.await()
+            controller.throwIfCancelled()
+            return future.getNow(MagpieActionResult.Failed("START_FAILED"))
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw AgentRunCancelledException()
+        } finally {
+            cancelBinding.close()
+        }
+    }
+
+    private fun launchStartLocked(
+        starter: suspend () -> MagpieActionResult,
+    ): CompletableFuture<MagpieActionResult> {
+        val future = CompletableFuture<MagpieActionResult>()
+        inFlight = future
+        val job = scope.launch {
+            val outcome = try {
+                starter()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                logger.warn(
+                    "Magpie host action=auto_start outcome=failed errorType=${throwable.safeLogType()}",
+                )
+                MagpieActionResult.Failed("START_FAILED")
+            }
+            future.complete(outcome)
+        }
+        job.invokeOnCompletion {
+            if (!future.isDone) {
+                future.complete(MagpieActionResult.Failed("START_FAILED"))
+            }
+            synchronized(lock) {
+                if (inFlight === future) inFlight = null
+            }
+        }
+        return future
+    }
 }

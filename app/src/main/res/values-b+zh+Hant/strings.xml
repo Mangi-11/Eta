@@ -1721,8 +1721,12 @@
   <string name="magpie_msg_check_update_failed">檢查 Magpie 更新失敗</string>
   <string name="magpie_msg_start_failed">啟動本機 Magpie 閘道失敗</string>
   <string name="magpie_msg_start_exited_early">Magpie 啟動後提前結束，請檢視執行日誌排查原因。</string>
+  <string name="magpie_msg_start_timeout">Magpie 啟動逾時，閘道連接埠尚未就緒，請稍後重試或檢視執行日誌。</string>
   <string name="magpie_msg_stop_failed">停止本機 Magpie 閘道失敗</string>
   <string name="magpie_msg_open_web_failed">無法開啟 Magpie 管理頁</string>
   <string name="magpie_msg_install_failed">安裝失敗：%1$s</string>
   <string name="magpie_err_gateway_not_running">本機 Magpie 閘道未執行，請於 Linux 工具環境 → Magpie 中啟動。</string>
+  <string name="magpie_err_background_start_not_allowed">目前處於背景，系統限制無法自動啟動本機 Magpie 閘道，請返回 Eta 後重試。</string>
+  <string name="magpie_err_max_tasks_reached">背景守護任務數量已達上限，無法自動啟動本機 Magpie 閘道，請先停止部分背景任務。</string>
+  <string name="magpie_err_auto_start_failed">自動啟動本機 Magpie 閘道失敗，請於 Linux 工具環境 → Magpie 中檢視狀態與日誌。</string>
 </resources>
