@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.core.util.AtomicFile
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.media.ToolImageStore
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
@@ -331,7 +332,7 @@ internal object GeneratedImageStore {
         val rawPath = source.removePrefix("file://")
         if (!source.startsWith("data:", ignoreCase = true)) {
             val file = File(rawPath)
-            if (isManagedGeneratedFile(context, file)) {
+            if (isManagedGeneratedFile(context, file) || ToolImageStore.isManagedToolImageFile(context, file)) {
                 return file.canonicalFile to mimeForExtension(file.extension)
             }
         }
@@ -384,6 +385,10 @@ internal object GeneratedImageStore {
         if (bytes.size >= 3 &&
             bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
         ) return "image/jpeg"
+        if (bytes.size >= 6 &&
+            bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte()
+        ) return "image/gif"
         if (bytes.size >= 12 &&
             bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
             bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
@@ -396,12 +401,14 @@ internal object GeneratedImageStore {
     private fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
         "image/jpeg", "image/jpg" -> "jpg"
         "image/webp" -> "webp"
+        "image/gif" -> "gif"
         else -> "png"
     }
 
     private fun mimeForExtension(ext: String): String = when (ext.lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
+        "gif" -> "image/gif"
         else -> "image/png"
     }
 

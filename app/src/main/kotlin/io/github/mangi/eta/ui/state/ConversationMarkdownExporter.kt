@@ -116,6 +116,8 @@ internal object ConversationMarkdownExporter {
             command?.takeIf { it.isNotBlank() }?.let { raw ->
                 val formatted = io.github.mangi.eta.agent.terminal.files.FileActivityPayload
                     .decode(raw)?.toMarkdownBlock()
+                    ?: io.github.mangi.eta.agent.media.ToolImageActivityPayload
+                        .decode(raw)?.toMarkdownSummary()
                     ?: raw
                 if (formatted.isNotBlank()) add(formatted)
             }

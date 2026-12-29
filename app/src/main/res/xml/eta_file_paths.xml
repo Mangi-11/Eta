@@ -3,6 +3,9 @@
     <files-path
         name="generated_images"
         path="generated_images/" />
+    <files-path
+        name="mcp_tool_images"
+        path="mcp_tool_images/" />
     <cache-path
         name="shared_images"
         path="shared_images/" />

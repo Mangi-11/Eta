@@ -14,6 +14,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
@@ -999,9 +1000,11 @@ internal object AgentRuntimeWire {
                         event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
                             io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                                 ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        ToolImageActivityPayload.isEncoded(raw) ->
+                            ToolImageActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                         else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
-                    putString("command", safeCommand)
+                    if (safeCommand != null) putString("command", safeCommand)
                 }
             }
 

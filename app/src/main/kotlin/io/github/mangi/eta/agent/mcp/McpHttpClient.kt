@@ -92,6 +92,7 @@ internal class McpHttpClient(
                     protocolVersion = version,
                     sessionId = sessionId,
                     additionalHeaders = parameterHeaders,
+                    maxResponseBytes = MAX_TOOL_CALL_RESPONSE_BYTES,
                 ).json,
             ) { AppStrings.get(R.string.mcp_err_tool_empty, "MCP 工具返回为空") },
         )
@@ -300,6 +301,7 @@ internal class McpHttpClient(
         sessionId: String?,
         name: String? = null,
         additionalHeaders: Map<String, String> = emptyMap(),
+        maxResponseBytes: Long = MAX_RESPONSE_BYTES,
     ): WireResponse {
         val id = requestIds.getAndIncrement()
         val decoratedParams = JSONObject(params.toString())
@@ -344,7 +346,12 @@ internal class McpHttpClient(
             }
             .applyAuthorization()
             .build()
-        return execute(httpRequest, expectsBody = true, expectedId = id)
+        return execute(
+            request = httpRequest,
+            expectsBody = true,
+            expectedId = id,
+            maxResponseBytes = maxResponseBytes,
+        )
     }
 
     private fun notification(
@@ -373,6 +380,7 @@ internal class McpHttpClient(
         expectsBody: Boolean,
         expectedId: Long?,
         allowAuthRetry: Boolean = true,
+        maxResponseBytes: Long = MAX_RESPONSE_BYTES,
     ): WireResponse {
         val sentToken = currentToken
         val call = AgentHttpClient.client.newCall(request)
@@ -387,9 +395,9 @@ internal class McpHttpClient(
                 val sessionId = response.header(HEADER_SESSION_ID)
                 if (response.isSuccessful && !expectsBody) return WireResponse(null, sessionId)
                 val json = if (response.isSuccessful) {
-                    response.readWireJson(expectedId)
+                    response.readWireJson(expectedId, maxResponseBytes)
                 } else {
-                    runCatching { response.readWireJson(expectedId) }.getOrNull()
+                    runCatching { response.readWireJson(expectedId, MAX_RESPONSE_BYTES) }.getOrNull()
                 }
                 if (!response.isSuccessful) {
                     if (response.code == 401 && allowAuthRetry && onUnauthorizedRefresh != null) {
@@ -433,7 +441,13 @@ internal class McpHttpClient(
         val retriedRequest = request.newBuilder()
             .header("Authorization", "Bearer $refreshedToken")
             .build()
-        return execute(retriedRequest, expectsBody = expectsBody, expectedId = expectedId, allowAuthRetry = false)
+        return execute(
+            request = retriedRequest,
+            expectsBody = expectsBody,
+            expectedId = expectedId,
+            allowAuthRetry = false,
+            maxResponseBytes = maxResponseBytes,
+        )
     }
 
     private fun releaseLegacySession(sessionId: String, protocolVersion: String) {
@@ -464,26 +478,26 @@ internal class McpHttpClient(
     private fun unwrapResult(response: JSONObject): JSONObject =
         response.optJSONObject("result") ?: error(AppStrings.get(R.string.mcp_err_missing_result, "MCP 响应缺少 result"))
 
-    private fun Response.readWireJson(expectedId: Long?): JSONObject? =
+    private fun Response.readWireJson(expectedId: Long?, maxResponseBytes: Long): JSONObject? =
         if (header("Content-Type").orEmpty().contains("text/event-stream", ignoreCase = true)) {
-            readSseJson(expectedId)
+            readSseJson(expectedId, maxResponseBytes)
         } else {
-            readBoundedBody().takeIf(String::isNotBlank)?.let(::JSONObject)
+            readBoundedBody(maxResponseBytes).takeIf(String::isNotBlank)?.let(::JSONObject)
         }
 
-    private fun Response.readBoundedBody(): String {
+    private fun Response.readBoundedBody(maxResponseBytes: Long): String {
         val bytes = body.source().use { source ->
             val buffer = Buffer()
-            while (buffer.size <= MAX_RESPONSE_BYTES) {
+            while (buffer.size <= maxResponseBytes) {
                 val read = source.read(
                     buffer,
-                    minOf(8_192L, MAX_RESPONSE_BYTES + 1L - buffer.size),
+                    minOf(8_192L, maxResponseBytes + 1L - buffer.size),
                 )
                 if (read == -1L) break
             }
             buffer.readByteArray()
         }
-        require(bytes.size <= MAX_RESPONSE_BYTES) {
+        require(bytes.size <= maxResponseBytes) {
             AppStrings.get(R.string.mcp_err_response_too_large, "MCP 响应超过大小限制")
         }
         return bytes.toString(Charsets.UTF_8)
@@ -492,7 +506,7 @@ internal class McpHttpClient(
     private fun Response.safeErrorSummary(): String =
         message.take(MAX_ERROR_CHARS).ifBlank { "HTTP $code" }
 
-    private fun Response.readSseJson(expectedId: Long?): JSONObject? {
+    private fun Response.readSseJson(expectedId: Long?, maxResponseBytes: Long): JSONObject? {
         val source = body.source()
         val dataLines = mutableListOf<String>()
         var totalBytes = 0L
@@ -507,9 +521,9 @@ internal class McpHttpClient(
         }
 
         while (true) {
-            val line = source.readBoundedSseLine(MAX_RESPONSE_BYTES - totalBytes) ?: break
+            val line = source.readBoundedSseLine(maxResponseBytes - totalBytes) ?: break
             totalBytes += line.toByteArray().size + 1L
-            require(totalBytes <= MAX_RESPONSE_BYTES) {
+            require(totalBytes <= maxResponseBytes) {
                 AppStrings.get(R.string.mcp_err_response_too_large, "MCP 响应超过大小限制")
             }
             when {
@@ -553,6 +567,7 @@ internal class McpHttpClient(
         const val HEADER_NAME = "Mcp-Name"
         const val HEADER_SESSION_ID = "Mcp-Session-Id"
         const val MAX_RESPONSE_BYTES = 1_048_576L
+        const val MAX_TOOL_CALL_RESPONSE_BYTES = 12L * 1024L * 1024L
         const val MAX_ERROR_CHARS = 200
         const val MAX_TITLE_CHARS = 160
         const val MAX_DESCRIPTION_CHARS = 2_000

@@ -85,6 +85,7 @@ import io.github.mangi.eta.ui.components.chat.AgentWorkProcess
 import io.github.mangi.eta.ui.components.chat.AnswerActionButton
 import io.github.mangi.eta.ui.components.chat.ChatActionIcons
 import io.github.mangi.eta.ui.components.chat.GeneratedImageMessageCard
+import io.github.mangi.eta.ui.components.chat.ToolImageMessageCard
 import io.github.mangi.eta.ui.components.chat.MessageSourcesPill
 import io.github.mangi.eta.ui.components.chat.rememberModelRetryStatusText
 import io.github.mangi.eta.ui.components.chat.toTimelineEntries
@@ -506,7 +507,11 @@ internal fun AssistantReplyCard(
     val workStreamingStates = remember { mutableStateMapOf<String, StreamingMarkdownState>() }
     val timelineEntries = remember(messages) { messages.toTimelineEntries() }
     val activeWorkProcessKey = if (isStreaming) {
-        (timelineEntries.lastOrNull() as? AgentTimelineEntry.WorkProcess)?.key
+        timelineEntries
+            .dropLastWhile { it is AgentTimelineEntry.ToolMedia }
+            .lastOrNull()
+            .let { it as? AgentTimelineEntry.WorkProcess }
+            ?.key
     } else {
         null
     }
@@ -807,6 +812,14 @@ private fun AssistantReplyScrollBody(
                             onOpenBrowser = {},
                             currentBrowserMessageId = null,
                             retainedStreamingStates = workStreamingStates,
+                        )
+                    }
+                    is AgentTimelineEntry.ToolMedia -> {
+                        ToolImageMessageCard(
+                            messageId = entry.message.id,
+                            payload = entry.payload,
+                            assistantOverlay = true,
+                            onAttachImage = null,
                         )
                     }
                     is AgentTimelineEntry.Message -> {

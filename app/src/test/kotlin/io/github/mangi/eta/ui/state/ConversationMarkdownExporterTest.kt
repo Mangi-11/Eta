@@ -261,6 +261,38 @@ class ConversationMarkdownExporterTest {
     }
 
     @Test
+    fun exportFormatsToolImageActivityPayloadInsteadOfRawJson() {
+        val payload = io.github.mangi.eta.agent.media.ToolImageActivityPayload(
+            serverName = "PlaywrightMCP",
+            toolName = "screenshot",
+            toolTitle = "网页截图",
+            images = listOf(
+                io.github.mangi.eta.agent.media.ToolImageActivityPayload.ToolImageItem(
+                    id = "mcpimg_1",
+                    filePath = "/files/mcp_tool_images/mcpimg_1.png",
+                    width = 1280,
+                    height = 720,
+                ),
+            ),
+        )
+        val message = ToolActivityMessageUi(
+            id = "mcp-img-1",
+            toolName = "mcp_pw_screenshot",
+            status = ToolActivityStatusUi.Success,
+            argumentsSummary = "调用 MCP 工具",
+            command = payload.encode(),
+            resultSummary = "1 张图片",
+            imageCount = 1,
+        )
+
+        val exported = ConversationMarkdownExporter.export("t", listOf(message), labels)
+
+        assertTrue(exported.contains("PlaywrightMCP · 网页截图 · 1 image"))
+        assertFalse(exported.contains(io.github.mangi.eta.agent.media.ToolImageActivityPayload.SCHEMA_V1))
+        assertFalse(exported.contains("mcp_tool_images"))
+    }
+
+    @Test
     fun exportOmitsRecoveredModelRetryNotice() {
         val messages = listOf(
             UserMessageUi(id = "u1", content = "你好"),

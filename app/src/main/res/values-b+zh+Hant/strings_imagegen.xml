@@ -168,6 +168,12 @@
     <string name="imagegen_card_edit_loaded_hint">已載入輸入框，可直接描述修改需求</string>
     <string name="imagegen_card_prompt_label">提示詞</string>
     <string name="imagegen_card_image_missing">本機圖片已被清理</string>
+    <string name="tool_image_card_desc">工具傳回的圖片</string>
+    <string name="tool_image_card_badge_tall">長圖</string>
+    <string name="tool_image_card_badge_wide">寬圖</string>
+    <string name="tool_image_card_action_attach">引用</string>
+    <string name="tool_image_card_attach_viewer_label">引用追問</string>
+    <string name="tool_image_card_attach_loaded_hint">已加入輸入框，可直接追問或編輯</string>
 
     <!-- Repository & storage errors -->
     <string name="imagegen_error_credentials_unavailable">AI 生圖憑據暫時無法使用，請重新填寫並儲存</string>

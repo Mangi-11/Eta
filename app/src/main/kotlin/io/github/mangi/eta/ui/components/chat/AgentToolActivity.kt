@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.ui.components.browser.BrowserReceiptStrip
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
@@ -160,6 +161,9 @@ internal fun ToolActivityRow(
     }
     val filePayload = remember(message.command) { FileActivityPayload.decode(message.command) }
     val isEncodedFilePayload = remember(message.command) { FileActivityPayload.isEncoded(message.command) }
+    val toolImagePayload = remember(message.command) { ToolImageActivityPayload.decode(message.command) }
+    val isEncodedStructuredPayload = isEncodedFilePayload ||
+        remember(message.command) { ToolImageActivityPayload.isEncoded(message.command) }
     val filePresentation = filePayload?.let { payload ->
         rememberFileActivityRowPresentation(
             payload = payload,
@@ -178,6 +182,8 @@ internal fun ToolActivityRow(
     }
     val title = when {
         filePresentation != null -> filePresentation.title
+        toolImagePayload != null -> toolImagePayload.displaySourceLabel()
+            .ifBlank { message.argumentsSummary.ifBlank { toolDisplayName(message.toolName) } }
         terminalFirstCmd != null -> {
             val baseLabel = toolDisplayName(message.toolName)
             if (message.argumentsSummary.contains("Linux", ignoreCase = true)) {
@@ -207,7 +213,7 @@ internal fun ToolActivityRow(
         filePayload != null -> filePayload.hasExpandableBody ||
             (failed && (!outcome.isNullOrBlank() || resultDetail != null)) ||
             showBrowserShortcut
-        else -> (!message.command.isNullOrBlank() && !isEncodedFilePayload) ||
+        else -> (!message.command.isNullOrBlank() && !isEncodedStructuredPayload) ||
             resultDetail != null ||
             showBrowserShortcut
     }
@@ -453,7 +459,11 @@ private fun ToolActivityDetail(
             .padding(top = 2.dp, bottom = 8.dp, end = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (!message.command.isNullOrBlank() && !FileActivityPayload.isEncoded(message.command)) {
+        if (
+            !message.command.isNullOrBlank() &&
+            !FileActivityPayload.isEncoded(message.command) &&
+            !ToolImageActivityPayload.isEncoded(message.command)
+        ) {
             ToolCommandBlock(command = message.command, context = message.argumentsSummary)
         }
         val result = message.resultSummary?.takeIf(String::isNotBlank)

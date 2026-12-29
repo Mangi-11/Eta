@@ -172,6 +172,12 @@
     <string name="imagegen_card_edit_loaded_hint">Attached to input. Describe the changes you want.</string>
     <string name="imagegen_card_prompt_label">Prompt</string>
     <string name="imagegen_card_image_missing">Local image was cleared</string>
+    <string name="tool_image_card_desc">Image returned by tool</string>
+    <string name="tool_image_card_badge_tall">Long</string>
+    <string name="tool_image_card_badge_wide">Wide</string>
+    <string name="tool_image_card_action_attach">Attach</string>
+    <string name="tool_image_card_attach_viewer_label">Attach to chat</string>
+    <string name="tool_image_card_attach_loaded_hint">Attached to input for follow-up or editing</string>
 
     <!-- Repository & storage errors -->
     <string name="imagegen_error_credentials_unavailable">AI image generation credentials are temporarily unavailable. Please re-enter and save.</string>
