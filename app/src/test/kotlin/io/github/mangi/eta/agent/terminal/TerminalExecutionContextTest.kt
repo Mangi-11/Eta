@@ -90,12 +90,16 @@ class TerminalExecutionContextTest {
         File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).writeText("toolset=${AlpineEnvironmentPaths.TOOLSET_REVISION}\n")
         File(rootfs, AlpineEnvironmentPaths.PYTHON_TOOLS_MARKER).writeText("profile=${AlpineEnvironmentPaths.PYTHON_TOOLS_REVISION}\n")
         File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).writeText("profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}\n")
+        File(rootfs, AlpineEnvironmentPaths.ANDROID_BUILD_MARKER).writeText("profile=${AlpineEnvironmentPaths.ANDROID_BUILD_REVISION}\n")
         assertTrue(context.linuxCommonToolsReady)
-        assertEquals(listOf("python", "apk_analysis"), context.linuxInstalledProfiles)
+        assertEquals(listOf("python", "apk_analysis", "android_build"), context.linuxInstalledProfiles)
         assertTrue(
             context.description(rootAvailable = false)
-                .contains("ready=true, common_tools=true, profiles=python/apk_analysis"),
+                .contains("ready=true, common_tools=true, profiles=python/apk_analysis/android_build"),
         )
+
+        val alpineContext = TerminalExecutionContext(TerminalEnvironment.ALPINE, rootfs.path, workspace)
+        assertEquals(listOf("python", "apk_analysis"), alpineContext.linuxInstalledProfiles)
     }
 
     @Test fun descriptionIncludesConfiguredSharedFolderMappings() {

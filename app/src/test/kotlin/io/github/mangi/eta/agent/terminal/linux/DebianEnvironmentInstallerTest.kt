@@ -69,6 +69,11 @@ class DebianEnvironmentInstallerTest {
         )
         val script = DebianEnvironmentInstaller.aptMirrorScript()
         assertTrue(script.contains("apt-get -o Acquire::Retries=2"))
+        assertTrue(script.contains("-o Acquire::http::Timeout=30"))
+        assertTrue(script.contains("-o Acquire::https::Timeout=30"))
+        assertTrue(script.contains("-o Acquire::ForceIPv4=true"))
+        assertTrue(DebianEnvironmentInstaller.APT_NETWORK_CONFIG.contains("Acquire::http::Timeout \"30\";"))
+        assertTrue(DebianEnvironmentInstaller.APT_NETWORK_CONFIG.contains("Acquire::ForceIPv4 \"true\";"))
         assertFalse(script.contains("mirrors.ustc.edu.cn"))
         assertFalse(script.contains("mirrors.aliyun.com"))
     }

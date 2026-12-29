@@ -616,7 +616,6 @@
   <string name="page_agent_can_work_in_workspace_through_terminal_environ_9b7e2d">Agent can work in /workspace through terminal environment=linux using the selected distribution</string>
   <string name="page_agent_browser_a66bd5">Agent browser</string>
   <string name="page_jadx_apktool_smali_and_baksmali_are_installed_d7201c">JADX, Apktool, smali and baksmali are installed</string>
-  <string name="page_jadx_apktool_smali_and_baksmali_are_ready_apktool_do_14eaf8">JADX, Apktool, smali and baksmali are ready; Apktool does not support back compilation yet</string>
   <string name="page_linux_tool_environment_is_ready_9b845b">Linux tool environment is ready</string>
   <string name="page_root_environment_is_missing_available_busybox_or_nec_76f454">Root environment is missing available BusyBox or necessary applets</string>
   <string name="page_ready_7cca0c">} Ready</string>
@@ -1018,8 +1017,8 @@
   <string name="linux_checking">Checking</string>
   <string name="linux_repair">Repair</string>
   <string name="linux_check">Check</string>
-  <string name="linux_apk_tools_ready">JADX, Apktool, smali, and baksmali are ready. Apktool rebuilding is not yet supported</string>
-  <string name="linux_apk_tools_summary">Install stable OpenJDK 25 and the latest stable JADX, Apktool, smali, and baksmali; requires 768 MB of free space</string>
+  <string name="linux_apk_tools_ready">JADX, Apktool, smali, baksmali, and AAPT2 are ready for decoding and rebuilding</string>
+  <string name="linux_apk_tools_summary">Install stable OpenJDK 25, JADX, Apktool, smali, baksmali, and ARM64 AAPT2; requires 768 MB of free space</string>
   <string name="linux_python_tools">Python / uv environment</string>
   <string name="linux_python_tools_summary">Install the latest stable uv; uv downloads and manages Python versions and project environments as needed</string>
   <string name="linux_python_tools_ready">uv and the latest stable Python are ready</string>
@@ -1086,7 +1085,7 @@
   <string name="linux_apk_analysis_ready">APK analysis tools are ready</string>
   <string name="linux_base_required">Install the selected Linux base environment first</string>
   <string name="linux_insufficient_space">Not enough space: %1$s required, %2$s available</string>
-  <string name="linux_apk_analysis_installed">JADX, Apktool, smali, and baksmali installed</string>
+  <string name="linux_apk_analysis_installed">JADX, Apktool, smali, baksmali, and AAPT2 installed</string>
   <string name="linux_apk_stage_failed">%1$s failed. Try again later</string>
   <string name="linux_stage_checking">Checking Root and BusyBox</string>
   <string name="linux_stage_downloading">Downloading the Linux base environment</string>
@@ -1100,6 +1099,18 @@
   <string name="linux_apk_stage_activating">Activating APK analysis tools</string>
   <string name="linux_apk_stage_verifying">Verifying analysis commands</string>
   <string name="linux_apk_stage_complete">APK analysis tools ready</string>
+  <string name="linux_android_build_title">Android build</string>
+  <string name="linux_android_build_summary">Install OpenJDK 25, official Android CLI, SDK 37.2, and Build-Tools 36.0.0; requires 1.5 GB of free space</string>
+  <string name="linux_android_build_ready">OpenJDK 25, Android CLI, and SDK 37.2 are ready</string>
+  <string name="linux_android_build_debian_only_summary">Requires the Debian environment (glibc)</string>
+  <string name="linux_debian_only">Debian only</string>
+  <string name="linux_android_build_already_ready">Android build environment is ready</string>
+  <string name="linux_android_build_installed">OpenJDK 25, Android CLI, and SDK 37.2 installed</string>
+  <string name="linux_android_build_stage_downloading">Downloading Android CLI</string>
+  <string name="linux_android_build_stage_activating">Activating Android CLI</string>
+  <string name="linux_android_build_stage_installing_sdk">Installing Android SDK and configuring Gradle</string>
+  <string name="linux_android_build_stage_verifying">Verifying build environment</string>
+  <string name="linux_android_build_stage_complete">Android build environment ready</string>
   <string name="status_cancelled">Cancelled</string>
   <string name="status_ready">Ready</string>
   <string name="status_needs_attention">Needs attention</string>

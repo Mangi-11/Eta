@@ -409,7 +409,7 @@ internal class AlpineEnvironmentInstaller(
             "https://dl-cdn.alpinelinux.org/alpine",
         )
 
-        /** 逐个尝试镜像并把成功者写回 repositories，后续 profile 安装会复用它。 */
+        /** 逐个尝试镜像并把成功者写回 repositories，后续可选工具安装会复用它。 */
         internal fun apkMirrorScript(): String = "#!/bin/sh\n${apkMirrorScriptBody()}"
 
         private fun apkMirrorScriptBody(): String = buildString {
@@ -418,11 +418,11 @@ internal class AlpineEnvironmentInstaller(
             append("install) shift; [ \"${'$'}#\" -gt 0 ] || exit 64; ")
             append("for eta_apk_mirror in ${APK_MIRROR_BASE_URLS.joinToString(" ")}; do ")
             append("printf '%s\\n' \"${'$'}eta_apk_mirror/v3.24/main\" \"${'$'}eta_apk_mirror/v3.24/community\" > /etc/apk/repositories || exit 65; ")
-            append("if apk update && apk add --no-cache \"${'$'}@\"; then exit 0; fi; ")
+            append("if apk add --no-cache --timeout 30 \"${'$'}@\"; then exit 0; fi; ")
             append("done; exit 1;; ")
             append("update) for eta_apk_mirror in ${APK_MIRROR_BASE_URLS.joinToString(" ")}; do ")
             append("printf '%s\\n' \"${'$'}eta_apk_mirror/v3.24/main\" \"${'$'}eta_apk_mirror/v3.24/community\" > /etc/apk/repositories || exit 65; ")
-            append("apk update && exit 0; done; exit 1;; ")
+            append("apk update --timeout 30 && exit 0; done; exit 1;; ")
             append("*) echo \"usage: eta-apk install PACKAGE... | update\" >&2; exit 64;; esac")
         }
 

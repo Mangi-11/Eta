@@ -141,7 +141,7 @@ OpenAI、Anthropic、Claude、阿里云百炼、Qwen、DeepSeek、Kimi、Xiaomi 
 
 ## 可选语言运行时
 
-Eta 不把 uv 或 Node.js 打包进 APK。用户主动安装对应 profile 时，Eta 下载当前固定的最新正式版制品；Debian 使用 Node.js 官方 Linux glibc 发行包，Alpine 使用其稳定仓库中的 `nodejs-current`，uv 按所选发行版下载官方 glibc 或 musl 制品。
+Eta 不把 uv 或 Node.js 打包进 APK。用户主动安装对应工具时，Eta 下载当前固定的最新正式版制品；Debian 使用 Node.js 官方 Linux glibc 发行包，Alpine 使用其稳定仓库中的 `nodejs-current`，uv 按所选发行版下载官方 glibc 或 musl 制品。
 
 | 工具 | 来源 | 许可证 |
 | --- | --- | --- |
@@ -157,10 +157,15 @@ Eta 不把下列工具打包进 APK。用户在 Linux 工具环境页面主动�
 | JADX | [skylot/jadx](https://github.com/skylot/jadx) | Apache License 2.0 |
 | Apktool | [iBotPeaches/Apktool](https://github.com/iBotPeaches/Apktool) | Apache License 2.0 |
 | smali / baksmali | [baksmali/smali](https://github.com/baksmali/smali) | BSD 3-Clause License |
+| AAPT2 | Google Maven `com.android.tools.build:aapt2`（`linux_arm64`） | Apache License 2.0（及制品内 `NOTICE`） |
 
-JADX 的发行包许可证会随所需 CLI 文件一并保留；Apktool、smali 与 baksmali 的许可证和第三方声明保留在各自 JAR 制品中。Eta 仅提供经过校验的安装、命令入口和能力边界，不对这些工具重新授权。
+JADX 与 AAPT2 的许可证 / `NOTICE` 会随所需 CLI 文件一并保留；Apktool、smali 与 baksmali 的许可证和第三方声明保留在各自 JAR 制品中。Eta 仅提供经过校验的安装、命令入口和能力边界，不对这些工具重新授权。
 
-GitHub 的实际制品域名不可达或较慢时，安装器可能通过 `gh-proxy.com` 请求同一个公开 Release URL；Node.js 制品可能先通过 `cdn.npmmirror.com` 请求。下载入口会获知用户的网络地址及所请求的公开制品；Eta 不向其发送账号、Cookie、API Key 或其他 Eta 数据，并在落盘前继续校验内置的官方制品大小与 SHA-256。不希望使用下载入口的用户可以不安装对应可选档案。
+GitHub 的实际制品域名不可达或较慢时，安装器可能通过 `gh-proxy.com` 请求同一个公开 Release URL；Node.js 制品可能先通过 `cdn.npmmirror.com` 请求。下载入口会获知用户的网络地址及所请求的公开制品；Eta 不向其发送账号、Cookie、API Key 或其他 Eta 数据，并在落盘前继续校验内置的官方制品大小与 SHA-256。不希望使用下载入口的用户可以不安装对应可选工具。
+
+## 可选 Android 构建工具
+
+Eta 不把 Android CLI 或 Android SDK 打包进 APK。用户在 Debian 环境中主动安装“Android 构建”时，Eta 从 Google 官方发布地址（`dl.google.com`）下载并校验固定版本的 Linux ARM64 Android CLI，随后通过该 CLI 安装所选 Android SDK 平台与 Build-Tools，并复用 Debian 仓库中的 OpenJDK 25。这些组件保存在用户本机的 Debian 环境中，适用 [Android Software Development Kit 许可协议](https://developer.android.com/studio/terms)。
 
 ## Magpie（可选本机网关与图标）
 

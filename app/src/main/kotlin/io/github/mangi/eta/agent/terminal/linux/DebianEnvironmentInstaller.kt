@@ -238,11 +238,7 @@ internal class DebianEnvironmentInstaller(
             nameserver 1.1.1.1
             ETA_RESOLV_EOF
             "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary/etc/apt/apt.conf.d" "${'$'}eta_temporary/usr/local/bin"
-            cat > "${'$'}eta_temporary/etc/apt/apt.conf.d/99eta-network" <<'ETA_APT_CONFIG_EOF'
-            Acquire::Retries "2";
-            Acquire::http::Pipeline-Depth "0";
-            Acquire::https::Pipeline-Depth "0";
-            ETA_APT_CONFIG_EOF
+            printf '%s\n' ${shellQuote(APT_NETWORK_CONFIG)} > "${'$'}eta_temporary/etc/apt/apt.conf.d/99eta-network" || exit 67
             printf '%s\n' \
               ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie main")} \
               ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie-updates main")} \
@@ -379,6 +375,14 @@ internal class DebianEnvironmentInstaller(
             ),
         )
 
+        internal const val APT_NETWORK_CONFIG =
+            "Acquire::Retries \"2\";\n" +
+                "Acquire::http::Pipeline-Depth \"0\";\n" +
+                "Acquire::https::Pipeline-Depth \"0\";\n" +
+                "Acquire::http::Timeout \"30\";\n" +
+                "Acquire::https::Timeout \"30\";\n" +
+                "Acquire::ForceIPv4 \"true\";"
+
         /** 逐个尝试镜像并把成功者写回 sources.list，后续 apt 操作复用它。 */
         internal fun aptMirrorScript(): String = "#!/bin/sh\n${aptMirrorScriptBody()}"
 
@@ -394,7 +398,7 @@ internal class DebianEnvironmentInstaller(
                 set -u
                 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
                 eta_apt() {
-                  apt-get -o Acquire::Retries=2 -o Acquire::http::Pipeline-Depth=0 "${'$'}@"
+                  apt-get -o Acquire::Retries=2 -o Acquire::http::Pipeline-Depth=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::ForceIPv4=true "${'$'}@"
                 }
                 eta_apt_write_sources() {
                   case "${'$'}1" in

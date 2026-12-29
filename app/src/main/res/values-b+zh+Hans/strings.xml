@@ -612,7 +612,6 @@
   <string name="page_agent_can_work_in_workspace_through_terminal_environ_9b7e2d">Agent 通过 terminal 的 environment=linux 使用当前选中的发行版在 /workspace 工作</string>
   <string name="page_agent_browser_a66bd5">Agent 浏览器</string>
   <string name="page_jadx_apktool_smali_and_baksmali_are_installed_d7201c">JADX、Apktool、smali 与 baksmali 安装完成</string>
-  <string name="page_jadx_apktool_smali_and_baksmali_are_ready_apktool_do_14eaf8">JADX、Apktool、smali 与 baksmali 已就绪；Apktool 暂不支持回编译</string>
   <string name="page_linux_tool_environment_is_ready_9b845b">Linux 工具环境已经就绪</string>
   <string name="page_root_environment_is_missing_available_busybox_or_nec_76f454">Root 环境缺少可用的 BusyBox 或必要 applet</string>
   <string name="page_ready_7cca0c">} 已就绪</string>
@@ -1011,8 +1010,8 @@
   <string name="linux_checking">检查中</string>
   <string name="linux_repair">修复</string>
   <string name="linux_check">检查</string>
-  <string name="linux_apk_tools_ready">JADX、Apktool、smali 与 baksmali 已就绪；Apktool 暂不支持回编译</string>
-  <string name="linux_apk_tools_summary">安装正式版 OpenJDK 25，以及最新正式版 JADX、Apktool、smali 与 baksmali；需预留 768 MB</string>
+  <string name="linux_apk_tools_ready">JADX、Apktool、smali、baksmali 与 AAPT2 已就绪，支持解码与回编译</string>
+  <string name="linux_apk_tools_summary">安装正式版 OpenJDK 25，以及 JADX、Apktool、smali、baksmali 与 ARM64 AAPT2；需预留 768 MB</string>
   <string name="linux_python_tools">Python / uv 环境</string>
   <string name="linux_python_tools_summary">安装最新正式版 uv；Python 版本和项目环境由 uv 按需下载与管理</string>
   <string name="linux_python_tools_ready">uv 与最新正式版 Python 已就绪</string>
@@ -1078,7 +1077,7 @@
   <string name="linux_apk_analysis_ready">APK 分析工具已经就绪</string>
   <string name="linux_base_required">请先安装当前选中的 Linux 基础环境</string>
   <string name="linux_insufficient_space">空间不足：至少需要 %1$s，当前剩余 %2$s</string>
-  <string name="linux_apk_analysis_installed">JADX、Apktool、smali 与 baksmali 安装完成</string>
+  <string name="linux_apk_analysis_installed">JADX、Apktool、smali、baksmali 与 AAPT2 安装完成</string>
   <string name="linux_apk_stage_failed">%1$s失败，可以稍后重试</string>
   <string name="linux_stage_checking">检查 Root 与 BusyBox</string>
   <string name="linux_stage_downloading">下载 Linux 基础环境</string>
@@ -1092,6 +1091,18 @@
   <string name="linux_apk_stage_activating">启用 APK 分析工具</string>
   <string name="linux_apk_stage_verifying">验证分析命令</string>
   <string name="linux_apk_stage_complete">APK 分析工具已就绪</string>
+  <string name="linux_android_build_title">Android 构建</string>
+  <string name="linux_android_build_summary">安装 OpenJDK 25、官方 Android CLI、SDK 37.2 与 Build-Tools 36.0.0；需预留 1.5 GB</string>
+  <string name="linux_android_build_ready">OpenJDK 25、Android CLI 与 SDK 37.2 已就绪</string>
+  <string name="linux_android_build_debian_only_summary">仅支持 Debian 环境（依赖 glibc）</string>
+  <string name="linux_debian_only">仅 Debian</string>
+  <string name="linux_android_build_already_ready">Android 构建环境已经就绪</string>
+  <string name="linux_android_build_installed">OpenJDK 25、Android CLI 与 SDK 37.2 安装完成</string>
+  <string name="linux_android_build_stage_downloading">下载 Android CLI</string>
+  <string name="linux_android_build_stage_activating">启用 Android CLI</string>
+  <string name="linux_android_build_stage_installing_sdk">安装 Android SDK 与配置 Gradle</string>
+  <string name="linux_android_build_stage_verifying">验证构建环境</string>
+  <string name="linux_android_build_stage_complete">Android 构建环境已就绪</string>
   <string name="status_cancelled">已取消</string>
   <string name="status_ready">已就绪</string>
   <string name="status_needs_attention">需注意</string>

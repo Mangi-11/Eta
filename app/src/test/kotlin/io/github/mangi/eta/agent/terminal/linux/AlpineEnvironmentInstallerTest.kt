@@ -87,7 +87,9 @@ class AlpineEnvironmentInstallerTest {
         assertTrue(script.indexOf("mirrors.aliyun.com") < script.indexOf("dl-cdn.alpinelinux.org"))
         assertFalse(script.contains("mirrors.ustc.edu.cn"))
         assertFalse(script.contains("mirrors.tuna.tsinghua.edu.cn"))
-        assertTrue(script.contains("apk update && apk add --no-cache"))
+        assertTrue(script.contains("apk add --no-cache --timeout 30"))
+        assertTrue(script.contains("apk update --timeout 30"))
+        assertFalse(script.contains("apk update && apk add --no-cache"))
     }
 
     @Test
@@ -97,6 +99,31 @@ class AlpineEnvironmentInstallerTest {
             output.write(AlpineEnvironmentInstaller.apkMirrorScript().toByteArray())
         }
         assertEquals(0, process.waitFor())
+    }
+
+    @Test
+    fun ensurePackagesCommandSkipsAlreadyInstalledPackagesAndRefreshesHelperWhenMissing() {
+        val alpineScript = linuxEnsurePackagesCommand(LinuxDistribution.ALPINE, listOf("openssh"))
+        val debianScript = linuxEnsurePackagesCommand(
+            LinuxDistribution.DEBIAN,
+            listOf("openssh-client", "openssh-server"),
+        )
+        listOf(alpineScript, debianScript).forEach { script ->
+            val syntax = ProcessBuilder("sh", "-n").start()
+            syntax.outputStream.use { it.write(script.toByteArray()) }
+            assertEquals(0, syntax.waitFor())
+        }
+
+        // 用伪造 apk 验证：包已安装时不触发网络安装，直接以 0 返回。
+        val fakeBin = temporaryFolder.newFolder("fake-apk-bin")
+        File(fakeBin, "apk").apply {
+            writeText("#!/bin/sh\nif [ \"\$1\" = info ] && [ \"\$2\" = -e ] && [ \"\$3\" = openssh ]; then exit 0; fi\nexit 99\n")
+            setExecutable(true)
+        }
+        val runInstalled = ProcessBuilder("sh", "-c", alpineScript).apply {
+            environment()["PATH"] = "${fakeBin.absolutePath}:${System.getenv("PATH")}"
+        }.start()
+        assertEquals(0, runInstalled.waitFor())
     }
 
     @Test
