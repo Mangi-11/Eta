@@ -13,11 +13,9 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.provider.SpeechVoiceCatalog
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SettingsTextField
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 
 @Composable
@@ -38,6 +36,11 @@ internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
     val change: (String) -> Unit = { next ->
         store.edit(SpeechModelCatalog.withVoice(settings, settings.tts, next))
     }
+    val onSelectIndex: (Int) -> Unit = { index ->
+        val preset = presets.getOrNull(index)
+        editingCustom = preset == null
+        if (preset != null) change(preset.id) else if (!custom) change("")
+    }
     val customLabel = stringResource(
         if (settings.tts == TtsProvider.MIMO) R.string.speech_voice_manual else R.string.speech_voice_custom,
     )
@@ -45,29 +48,16 @@ internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
     Column {
         SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
             if (presets.isNotEmpty()) {
-                GlassDropdownPreference(
+                GlassSpinnerPreference(
                     title = stringResource(R.string.speech_voice),
-                    backdrop = currentGlassOverlayBackdrop(),
-                    entry = DropdownEntry(
-                        presets.mapIndexed { index, preset ->
-                            DropdownItem(
-                                text = stringResource(preset.name),
-                                summary = preset.summary?.let { stringResource(it) },
-                                selected = !custom && index == presetIndex,
-                                onClick = {
-                                    editingCustom = false
-                                    change(preset.id)
-                                },
-                            )
-                        } + DropdownItem(
-                            text = customLabel,
-                            selected = custom,
-                            onClick = {
-                                editingCustom = true
-                                if (!custom) change("")
-                            },
-                        ),
-                    ),
+                    items = presets.map { preset ->
+                        DropdownItem(
+                            text = stringResource(preset.name),
+                            summary = preset.summary?.let { stringResource(it) },
+                        )
+                    } + DropdownItem(text = customLabel),
+                    selectedIndex = if (custom) presets.size else presetIndex,
+                    onSelectedIndexChange = onSelectIndex,
                 )
             }
             AnimatedVisibility(visible = custom) {

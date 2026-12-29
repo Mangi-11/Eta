@@ -21,14 +21,14 @@ import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.provider.allowedProtocols
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SecureTextField
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Show
@@ -87,13 +87,12 @@ internal fun ProviderConnectionFields(
         )
     }
     if (!oauth) {
-        GlassDropdownPreference(
+        GlassSpinnerPreference(
             title = stringResource(R.string.provider_i18n_api_protocol),
             items = remember(protocolOptions) {
-                protocolOptions.map { it.displayName }
+                protocolOptions.map { DropdownItem(text = it.displayName) }
             },
             selectedIndex = selectedProtocolIndex,
-            backdrop = currentGlassOverlayBackdrop(),
             enabled = enabled,
             summary = protocolSummaryText(draft.protocol),
             onSelectedIndexChange = { index ->
@@ -104,11 +103,10 @@ internal fun ProviderConnectionFields(
         )
     }
     if (accountMode != null) {
-        GlassDropdownPreference(
+        GlassSpinnerPreference(
             title = authMethodTitle,
-            items = listOf("API Key", accountLoginLabel),
+            items = listOf(DropdownItem(text = "API Key"), DropdownItem(text = accountLoginLabel)),
             selectedIndex = if (oauth) 1 else 0,
-            backdrop = currentGlassOverlayBackdrop(),
             enabled = enabled,
             onSelectedIndexChange = { index ->
                 onDraftChange(draft.withAuthMode(if (index == 0) ProviderAuthModes.API_KEY else accountMode, provider))

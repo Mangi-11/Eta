@@ -14,16 +14,14 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -102,47 +100,41 @@ internal fun LinuxEnvironmentConfiguration(
             .padding(horizontal = 12.dp)
             .padding(bottom = 12.dp),
     ) {
-        GlassDropdownPreference(
+        GlassSpinnerPreference(
             title = stringResource(R.string.linux_distribution_title),
-            backdrop = currentGlassOverlayBackdrop(),
-            entry = DropdownEntry(
-                distributions.map { item ->
-                    DropdownItem(
-                        text = item.displayName(),
-                        summary = stringResource(
-                            when (item) {
-                                LinuxDistribution.ALPINE -> R.string.linux_distribution_alpine_summary
-                                LinuxDistribution.DEBIAN -> R.string.linux_distribution_debian_summary
-                            },
-                        ),
-                        selected = item == distribution,
-                        onClick = { onDistributionSelected(item) },
-                    )
-                },
-            ),
+            items = distributions.map {
+                DropdownItem(
+                    text = it.displayName(),
+                    summary = stringResource(
+                        when (it) {
+                            LinuxDistribution.ALPINE -> R.string.linux_distribution_alpine_summary
+                            LinuxDistribution.DEBIAN -> R.string.linux_distribution_debian_summary
+                        },
+                    ),
+                )
+            },
+            selectedIndex = distributions.indexOf(distribution),
             enabled = enabled,
+            onSelectedIndexChange = { onDistributionSelected(distributions[it]) },
         )
         if (rootGranted || backend == LinuxExecutionBackend.CHROOT) {
-            GlassDropdownPreference(
+            GlassSpinnerPreference(
                 title = stringResource(R.string.capability_linux_backend),
-                backdrop = currentGlassOverlayBackdrop(),
-                entry = DropdownEntry(
-                    backends.map { item ->
-                        DropdownItem(
-                            text = item.displayName(),
-                            summary = stringResource(
-                                when (item) {
-                                    LinuxExecutionBackend.PROOT -> R.string.capability_linux_proot_summary
-                                    LinuxExecutionBackend.CHROOT -> R.string.capability_linux_chroot_summary
-                                },
-                            ),
-                            enabled = item == LinuxExecutionBackend.PROOT || rootGranted,
-                            selected = item == backend,
-                            onClick = { onBackendSelected(item) },
-                        )
-                    },
-                ),
+                items = backends.map {
+                    DropdownItem(
+                        text = it.displayName(),
+                        summary = stringResource(
+                            when (it) {
+                                LinuxExecutionBackend.PROOT -> R.string.capability_linux_proot_summary
+                                LinuxExecutionBackend.CHROOT -> R.string.capability_linux_chroot_summary
+                            },
+                        ),
+                        enabled = it == LinuxExecutionBackend.PROOT || rootGranted,
+                    )
+                },
+                selectedIndex = backends.indexOf(backend),
                 enabled = enabled,
+                onSelectedIndexChange = { onBackendSelected(backends[it]) },
             )
         } else {
             BasicComponent(

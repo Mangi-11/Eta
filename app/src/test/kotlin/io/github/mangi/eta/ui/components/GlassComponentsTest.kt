@@ -69,11 +69,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
-import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
@@ -122,7 +120,7 @@ class GlassComponentsTest {
     }
 
     @Test
-    fun glassDropdownPreference_displaysSummaryRespectsDisabledOptionAndUpdatesSelection() {
+    fun glassSpinnerPreference_displaysSummaryRespectsDisabledOptionAndUpdatesSelection() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val frameClock = BroadcastFrameClock()
@@ -138,34 +136,15 @@ class GlassComponentsTest {
                     provideGlassHost = true,
                 ) {
                     Column {
-                        GlassDropdownPreference(
+                        GlassSpinnerPreference(
                             title = "运行方式",
-                            backdrop = currentGlassOverlayBackdrop(),
-                            entry = DropdownEntry(
-                                listOf(
-                                    DropdownItem(
-                                        text = "PRoot",
-                                        summary = "无需 Root",
-                                        enabled = true,
-                                        selected = selectedIndex == 0,
-                                        onClick = { selectedIndex = 0 },
-                                    ),
-                                    DropdownItem(
-                                        text = "Chroot",
-                                        summary = "需要 Root",
-                                        enabled = false,
-                                        selected = selectedIndex == 1,
-                                        onClick = { selectedIndex = 1 },
-                                    ),
-                                    DropdownItem(
-                                        text = "Direct",
-                                        summary = "原生终端",
-                                        enabled = true,
-                                        selected = selectedIndex == 2,
-                                        onClick = { selectedIndex = 2 },
-                                    ),
-                                ),
+                            items = listOf(
+                                DropdownItem(text = "PRoot", summary = "无需 Root", enabled = true),
+                                DropdownItem(text = "Chroot", summary = "需要 Root", enabled = false),
+                                DropdownItem(text = "Direct", summary = "原生终端", enabled = true),
                             ),
+                            selectedIndex = selectedIndex,
+                            onSelectedIndexChange = { selectedIndex = it },
                         )
                     }
                 }
@@ -199,7 +178,7 @@ class GlassComponentsTest {
     }
 
     @Test
-    fun glassDropdownPreference_worksInStandaloneScaffoldPopupHost() {
+    fun glassSpinnerPreference_worksInStandaloneScaffoldPopupLayoutFallback() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val frameClock = BroadcastFrameClock()
@@ -212,25 +191,14 @@ class GlassComponentsTest {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
                     Scaffold {
-                        GlassDropdownPreference(
+                        GlassSpinnerPreference(
                             title = "音色",
-                            backdrop = currentGlassOverlayBackdrop(),
-                            entry = DropdownEntry(
-                                listOf(
-                                    DropdownItem(
-                                        text = "Cherry",
-                                        summary = "清澈女声",
-                                        selected = selectedIndex == 0,
-                                        onClick = { selectedIndex = 0 },
-                                    ),
-                                    DropdownItem(
-                                        text = "Ethan",
-                                        summary = "沉稳男声",
-                                        selected = selectedIndex == 1,
-                                        onClick = { selectedIndex = 1 },
-                                    ),
-                                ),
+                            items = listOf(
+                                DropdownItem(text = "Cherry", summary = "清澈女声"),
+                                DropdownItem(text = "Ethan", summary = "沉稳男声"),
                             ),
+                            selectedIndex = selectedIndex,
+                            onSelectedIndexChange = { selectedIndex = it },
                         )
                     }
                 }
