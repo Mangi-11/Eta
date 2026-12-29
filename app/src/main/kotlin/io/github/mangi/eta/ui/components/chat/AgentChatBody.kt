@@ -732,8 +732,7 @@ private fun AgentChatScaffold(
                                         0
                                     } else {
                                         visibleMessages.toTimelineEntries().size +
-                                            (if (hasEarlierMessages) 1 else 0) +
-                                            (if (proactiveLead != null) 1 else 0)
+                                            (if (proactiveLead != null && !hasEarlierMessages) 1 else 0)
                                     }
                                 }
                                 val scrollState = rememberLazyListState(
@@ -858,9 +857,6 @@ internal fun AgentConversationMessages(
                 if (unused.isNotEmpty()) streamingMarkdownCache.discardUnused(streamingMessageIds)
             }
     }
-    val earlierMessagesItemCount = if (hasEarlierMessages) 1 else 0
-    val proactiveHeaderItemCount = if (!assistantOverlay && proactiveLead != null) 1 else 0
-    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount + proactiveHeaderItemCount
     val openingProactiveReplyId = remember(visibleMessages, proactiveLead, isStreaming, hasEarlierMessages, assistantOverlay) {
         if (assistantOverlay || proactiveLead == null || hasEarlierMessages) {
             null
@@ -973,6 +969,12 @@ internal fun AgentConversationMessages(
         onLoadEarlier = onLoadEarlierMessages,
         onViewportChanged = onHistoryViewportChanged,
     )
+    val showProactiveOriginMarker = !assistantOverlay &&
+        proactiveLead != null &&
+        !hasEarlierMessages &&
+        !historyPaging.hasPendingPrefix
+    val proactiveHeaderItemCount = if (showProactiveOriginMarker) 1 else 0
+    val bottomItemIndex = historyPaging.visibleEntries.size + proactiveHeaderItemCount
 
     val shouldFollowBottom by rememberUpdatedState(
         resolveBottomFollowEnabled(
@@ -1138,16 +1140,7 @@ internal fun AgentConversationMessages(
                 ),
                 overscrollEffect = null,
             ) {
-                if (hasEarlierMessages) {
-                    item(key = ChatHistoryBoundaryKey) {
-                        AgentHistoryLoadStatus(
-                            state = historyLoadState,
-                            enabled = editTargetMessageId == null,
-                            onRetry = historyPaging.retry,
-                        )
-                    }
-                }
-                if (!assistantOverlay && proactiveLead != null) {
+                if (showProactiveOriginMarker) {
                     item(key = "proactive_origin_marker") {
                         ProactiveOriginMarker(
                             lead = proactiveLead,
@@ -1160,7 +1153,7 @@ internal fun AgentConversationMessages(
                     }
                 }
                 items(
-                    items = timelineEntries,
+                    items = historyPaging.visibleEntries,
                     key = { it.key },
                     contentType = { it.contentType() },
                 ) { entry ->
@@ -1238,6 +1231,30 @@ internal fun AgentConversationMessages(
                             .height(1.dp),
                     )
                 }
+            }
+
+            val isNearHistoryTop by remember(scrollState) {
+                derivedStateOf {
+                    scrollState.firstVisibleItemIndex <= 1 || !scrollState.canScrollBackward
+                }
+            }
+            val showHistoryLoadStatus = hasEarlierMessages && (
+                historyLoadState == ConversationHistoryLoadState.Loading ||
+                    (historyLoadState == ConversationHistoryLoadState.Failed && isNearHistoryTop)
+                )
+            AnimatedVisibility(
+                visible = showHistoryLoadStatus,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topInset + 10.dp),
+            ) {
+                AgentHistoryLoadStatus(
+                    state = historyLoadState,
+                    enabled = editTargetMessageId == null,
+                    onRetry = historyPaging.retry,
+                )
             }
 
             val showScrollToBottom = !keepBottomAnchored && !isAtBottom
