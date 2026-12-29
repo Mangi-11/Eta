@@ -48,7 +48,7 @@ class AgentToolRequirementsTest {
         }
         assertTrue(required.isNotEmpty())
         assertTrue(required.none { it in projected.names() })
-        assertTrue(setOf("terminal", "terminal_job", "terminal_daemon", "read_file", "read_image", "observe_screen", "browser_use").all {
+        assertTrue(setOf("terminal", "terminal_job", "terminal_daemon", "read_file", "read_image", "show_image", "observe_screen", "browser_use").all {
             it in projected.names()
         })
         assertEquals("[\"user\"]", projected.properties("terminal").getJSONObject("identity").getJSONArray("enum").toString())
@@ -56,6 +56,7 @@ class AgentToolRequirementsTest {
         assertFalse(projected.properties("press_key").getJSONObject("button").getJSONArray("enum").toString().contains("PASTE"))
         assertFalse(projected.toString().contains("/data/local/tmp/eta"))
         assertFalse(projected.properties("read_image").getJSONObject("path").toString().contains("Root"))
+        assertFalse(projected.properties("show_image").getJSONObject("path").toString().contains("Root"))
     }
 
     @Test

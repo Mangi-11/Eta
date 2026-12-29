@@ -10,15 +10,23 @@ class AgentFileVisionToolCatalogTest {
     fun readImageFollowsFileToolsInsteadOfPersonalDataReads() {
         assertFalse("read_image" in names(terminalTools = false, sensitiveReads = true))
         assertTrue("read_image" in names(terminalTools = true, sensitiveReads = false))
-        assertTrue(readImageDescription().contains("同一轮最多调用一次"))
-        assertTrue(readImageDescription().contains("下一轮读取下一张"))
+        assertFalse("show_image" in names(terminalTools = false, sensitiveReads = true))
+        assertTrue("show_image" in names(terminalTools = true, sensitiveReads = false))
+        val readDescription = toolDescription("read_image")
+        assertTrue(readDescription.contains("同一轮最多调用一次"))
+        assertTrue(readDescription.contains("下一轮读取下一张"))
+        assertTrue(readDescription.contains("不会在用户聊天界面显示"))
+        assertTrue(readDescription.contains("show_image"))
+        val showDescription = toolDescription("show_image")
+        assertTrue(showDescription.contains("直接展示在用户聊天界面中"))
+        assertTrue(showDescription.contains("read_image"))
     }
 
-    private fun readImageDescription(): String {
+    private fun toolDescription(name: String): String {
         val tools = AgentToolCatalog.build(terminalTools = true, browserTools = false)
         return (0 until tools.length())
             .map(tools::getJSONObject)
-            .first { it.getJSONObject("function").getString("name") == "read_image" }
+            .first { it.getJSONObject("function").getString("name") == name }
             .getJSONObject("function")
             .getString("description")
     }

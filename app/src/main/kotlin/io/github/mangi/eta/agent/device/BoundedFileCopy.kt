@@ -81,11 +81,13 @@ internal object BoundedFileCopy {
         output: OutputStream,
         targetDirectory: File,
         declaredBytes: Long = -1L,
+        maxBytes: Long? = null,
         policy: StorageReservePolicy = StorageReservePolicy(),
     ): Long = copyWithStorageReserve(
         input = input,
         output = output,
         declaredBytes = declaredBytes,
+        maxBytes = maxBytes,
         policy = policy,
         storageProbe = { probeStorage(targetDirectory) },
     )
@@ -94,9 +96,14 @@ internal object BoundedFileCopy {
         input: InputStream,
         output: OutputStream,
         declaredBytes: Long = -1L,
+        maxBytes: Long? = null,
         policy: StorageReservePolicy = StorageReservePolicy(),
         storageProbe: () -> StorageSpace,
     ): Long {
+        if (maxBytes != null) {
+            require(maxBytes >= 0L)
+            if (declaredBytes > maxBytes) throw TooLargeException()
+        }
         val initialSpace = storageProbe()
         if (initialSpace.isMeasurable()) {
             val reserve = policy.requiredReserveBytes(initialSpace.totalBytes)
@@ -114,6 +121,9 @@ internal object BoundedFileCopy {
             if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
             val read = input.read(buffer)
             if (read < 0) return copied
+            if (maxBytes != null && copied + read > maxBytes) {
+                throw TooLargeException()
+            }
             output.write(buffer, 0, read)
             copied += read
             bytesSinceCheck += read

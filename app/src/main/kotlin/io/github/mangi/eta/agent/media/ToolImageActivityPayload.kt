@@ -35,7 +35,9 @@ internal data class ToolImageActivityPayload(
 
     fun displaySourceLabel(): String {
         val server = serverName.trim()
-        val tool = toolTitle.trim().ifBlank { toolName.trim() }
+        val tool = toolTitle.trim().ifBlank {
+            if (sourceKind == SOURCE_LOCAL) "" else toolName.trim()
+        }
         return when {
             server.isNotEmpty() && tool.isNotEmpty() -> "$server · $tool"
             tool.isNotEmpty() -> tool
@@ -60,6 +62,7 @@ internal data class ToolImageActivityPayload(
     companion object {
         const val SCHEMA_V1 = "eta_tool_images_v1"
         const val SOURCE_MCP = "mcp"
+        const val SOURCE_LOCAL = "local"
         private val json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true

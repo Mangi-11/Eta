@@ -499,6 +499,7 @@ internal object Prefs {
             migratedDisabled += AgentTerminalToolCatalog.names
             migratedDisabled += AgentFileToolCatalog.names
             migratedDisabled += "read_image"
+            migratedDisabled += "show_image"
         }
         if (Keys.AGENT_DEVICE_DIRECT_TOOLS in disabledLegacyGroups) {
             migratedDisabled += AgentPhoneToolCatalog.direct

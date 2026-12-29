@@ -53,6 +53,7 @@ internal object SubagentToolGuard {
         addAll(ScheduledTaskToolCatalog.manageNames)
         addAll(ScheduledTaskToolCatalog.selfRunNames)
         addAll(ImageGenToolCatalog.names)
+        add("show_image")
     }
 
     fun evaluate(

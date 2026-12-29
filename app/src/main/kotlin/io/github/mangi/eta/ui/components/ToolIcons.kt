@@ -91,7 +91,7 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "present_to_user" -> MiuixIcons.Symbol.Forward
     "press_key" -> MiuixIcons.Symbol.Keyboard
     "open_system_panel" -> MiuixIcons.Symbol.SmallWindow
-    "read_image" -> MiuixIcons.Symbol.Image
+    "read_image", "show_image" -> MiuixIcons.Symbol.Image
     "skills_list", "skills_read", "skills_read_resource",
     "skills_list_curated", "skills_inspect_github", "skills_install_from_github",
         -> MiuixIcons.Symbol.Widget

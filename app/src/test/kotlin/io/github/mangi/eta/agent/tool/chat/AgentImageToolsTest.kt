@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
+import io.github.mangi.eta.agent.media.ToolImageStore
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -65,6 +67,8 @@ class AgentImageToolsTest {
             val payload = JSONObject(toolResult.content)
 
             assertTrue("allowance=$allowance 应读取成功，实际：${toolResult.content}", payload.getBoolean("ok"))
+            assertFalse("read_image 应明确标注不对用户展示", payload.getBoolean("user_visible"))
+            assertTrue(payload.getString("display_note").contains("show_image"))
             assertEquals(1, toolResult.images.size)
             assertEquals(2, commands.size)
             commands.forEach { cmd ->
@@ -270,6 +274,166 @@ class AgentImageToolsTest {
             assertShellSyntaxValid(command)
         }
         assertTrue(commands[0].contains("'/storage/emulated/0/a b'\\''\"\$(touch pwn)`id`\n-leading.png'"))
+    }
+
+    @Test
+    fun showImagePersistsLocalImageAndEmitsDisplayPayloadWithoutModelAttachment() {
+        val context = RuntimeEnvironment.getApplication()
+        val imageFile = temporaryFolder.newFile("wolf-1.png").apply {
+            writeBytes(createPngBytes())
+        }
+        val tools = AgentImageTools(
+            context = context,
+            executeRoot = { error("直接可读文件不应走 Root") },
+            rootAvailable = { false },
+        )
+
+        val result = tools.showImage(JSONObject().put("path", "file://${imageFile.absolutePath}"))
+        val json = JSONObject(result.content)
+        val payload = ToolImageActivityPayload.decode(result.command)
+
+        assertTrue(json.getBoolean("ok"))
+        assertTrue(json.getBoolean("user_visible"))
+        assertEquals(1, json.getInt("count"))
+        assertTrue("show_image 不应回传视觉附件给模型", result.images.isEmpty())
+        assertEquals(ToolImageActivityPayload.SOURCE_LOCAL, payload?.sourceKind)
+        assertEquals("wolf-1.png", payload?.toolTitle)
+        assertEquals(1, payload?.images?.size)
+        val savedFile = File(payload!!.images.single().filePath)
+        assertTrue(ToolImageStore.isManagedToolImageFile(context, savedFile))
+    }
+
+    @Test
+    fun showImageRejectsOversizedLocalAndRootFiles() {
+        val context = RuntimeEnvironment.getApplication()
+        val tooLargeBytes = ToolImageStore.MAX_SINGLE_IMAGE_BYTES + 1
+        val oversizedFile = temporaryFolder.newFile("huge.png").apply {
+            writeBytes(ByteArray(tooLargeBytes))
+        }
+        val directTools = AgentImageTools(
+            context = context,
+            executeRoot = { error("直接可读文件不应走 Root") },
+            rootAvailable = { false },
+        )
+        val directPayload = JSONObject(
+            directTools.showImage(JSONObject().put("path", oversizedFile.absolutePath)).content,
+        )
+        assertFalse(directPayload.getBoolean("ok"))
+        assertEquals("IMAGE_TOO_LARGE", directPayload.getString("code"))
+
+        val commands = mutableListOf<String>()
+        val rootTools = AgentImageTools(
+            context = context,
+            executeRoot = { command ->
+                commands += command
+                ok("$tooLargeBytes\n")
+            },
+            rootAvailable = { true },
+            availableWriteAllowance = { 200_000_000_000L },
+        )
+        val rootPayload = JSONObject(
+            rootTools.showImage(JSONObject().put("path", "/storage/emulated/0/Pictures/huge.png")).content,
+        )
+        assertFalse(rootPayload.getBoolean("ok"))
+        assertEquals("IMAGE_TOO_LARGE", rootPayload.getString("code"))
+        assertEquals("超限文件应在 cp 前被拒绝", 1, commands.size)
+    }
+
+    @Test
+    fun showImageSupportsRootFallbackForUnreadableFile() {
+        val context = RuntimeEnvironment.getApplication()
+        val samplePng = createPngBytes()
+        val commands = mutableListOf<String>()
+        var stagedDestination: File? = null
+        val tools = AgentImageTools(
+            context = context,
+            executeRoot = { command ->
+                commands += command
+                when (commands.size) {
+                    1 -> ok("${samplePng.size}\n")
+                    2 -> {
+                        stagedDestination = extractDestinationFile(command)
+                        stagedDestination.writeBytes(samplePng)
+                        ok("")
+                    }
+                    else -> error("不应执行多余的 Root 命令：$command")
+                }
+            },
+            rootAvailable = { true },
+            availableWriteAllowance = { 200_000_000_000L },
+        )
+
+        val result = tools.showImage(JSONObject().put("path", "/storage/emulated/0/Pictures/Magpie/wolf-1.png"))
+        val json = JSONObject(result.content)
+        val payload = ToolImageActivityPayload.decode(result.command)
+
+        assertTrue(json.getBoolean("ok"))
+        assertTrue(json.getBoolean("user_visible"))
+        assertTrue(result.images.isEmpty())
+        assertEquals("wolf-1.png", payload?.toolTitle)
+        assertTrue(ToolImageStore.isManagedToolImageFile(context, File(payload!!.images.single().filePath)))
+        assertFalse("临时缓存文件应在返回前删除", stagedDestination!!.exists())
+    }
+
+    @Test
+    fun showImageRejectsOversizedContentUriDuringAppCopyWithoutReadingPastLimit() {
+        val context = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("content://com.example.provider/media/oversized")
+        var totalRead = 0L
+        val endlessStream = object : InputStream() {
+            override fun read(): Int {
+                totalRead += 1
+                return 0
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                totalRead += len
+                return len
+            }
+        }
+        shadowOf(context.contentResolver).registerInputStream(uri, endlessStream)
+        val tools = AgentImageTools(
+            context = context,
+            executeRoot = { error("App 侧已识别超限时不应降级调用 Root") },
+            rootAvailable = { true },
+        )
+
+        val payload = JSONObject(tools.showImage(JSONObject().put("path", uri.toString())).content)
+
+        assertFalse(payload.getBoolean("ok"))
+        assertEquals("IMAGE_TOO_LARGE", payload.getString("code"))
+        assertTrue(
+            "超限 content:// 流应在刚超过上限时中止，实际读取=$totalRead",
+            totalRead <= ToolImageStore.MAX_SINGLE_IMAGE_BYTES + 128L * 1024L,
+        )
+    }
+
+    @Test
+    fun showImageHandlesMediaStoreContentUriWithoutExposingRawToolNameAndRejectsNonImage() {
+        val context = RuntimeEnvironment.getApplication()
+        val uri = Uri.parse("content://media/external/images/media/12345")
+        shadowOf(context.contentResolver).registerInputStream(uri, createPngBytes().inputStream())
+        val tools = AgentImageTools(
+            context = context,
+            executeRoot = { error("直接可读 content URI 不应走 Root") },
+            rootAvailable = { false },
+        )
+
+        val result = tools.showImage(JSONObject().put("path", uri.toString()))
+        val json = JSONObject(result.content)
+        val payload = ToolImageActivityPayload.decode(result.command)
+
+        assertTrue(json.getBoolean("ok"))
+        assertEquals(ToolImageActivityPayload.SOURCE_LOCAL, payload?.sourceKind)
+        assertEquals("", payload?.toolTitle)
+        assertEquals("", payload?.displaySourceLabel())
+
+        val textFile = temporaryFolder.newFile("note.txt").apply {
+            writeText("not an image")
+        }
+        val invalid = JSONObject(tools.showImage(JSONObject().put("path", textFile.absolutePath)).content)
+        assertFalse(invalid.getBoolean("ok"))
+        assertEquals("IMAGE_UNSUPPORTED", invalid.getString("code"))
     }
 
     private fun createPngBytes(): ByteArray {

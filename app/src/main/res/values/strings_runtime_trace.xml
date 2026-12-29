@@ -41,6 +41,7 @@
     <string name="trace_arg_wait_for_package">Wait for app</string>
     <string name="trace_arg_open_system_panel">Open system panel</string>
     <string name="trace_arg_read_image">View image</string>
+    <string name="trace_arg_show_image">Show image</string>
     <string name="trace_arg_edit_image">Edit image</string>
     <string name="trace_arg_generate_image">Generate image</string>
     <string name="trace_arg_image_count">%1$s · %2$d images</string>
@@ -225,6 +226,7 @@
         <item quantity="other">Generated %1$d images</item>
     </plurals>
     <string name="trace_res_image_gen_done">Image generation completed</string>
+    <string name="trace_res_image_shown">Image shown</string>
     <string name="trace_res_done">Done</string>
     <string name="trace_res_failed">Failed</string>
     <string name="trace_res_saved">Saved</string>

@@ -41,6 +41,7 @@
     <string name="trace_arg_wait_for_package">等待应用就绪</string>
     <string name="trace_arg_open_system_panel">打开系统面板</string>
     <string name="trace_arg_read_image">查看图片</string>
+    <string name="trace_arg_show_image">展示图片</string>
     <string name="trace_arg_edit_image">编辑图片</string>
     <string name="trace_arg_generate_image">生成图片</string>
     <string name="trace_arg_image_count">%1$s · %2$d 张</string>
@@ -222,6 +223,7 @@
         <item quantity="other">已生成 %1$d 张图片</item>
     </plurals>
     <string name="trace_res_image_gen_done">图片生成完成</string>
+    <string name="trace_res_image_shown">已展示图片</string>
     <string name="trace_res_done">完成</string>
     <string name="trace_res_failed">失败</string>
     <string name="trace_res_saved">已保存</string>

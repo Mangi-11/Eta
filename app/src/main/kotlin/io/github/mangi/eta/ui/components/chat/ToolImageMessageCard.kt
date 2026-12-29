@@ -232,8 +232,13 @@ internal fun ToolImageMessageCard(
         }
     }
 
-    val sourceLabel = remember(payload.serverName, payload.toolName, payload.toolTitle) {
+    val sourceLabel = remember(payload.sourceKind, payload.serverName, payload.toolName, payload.toolTitle) {
         payload.displaySourceLabel()
+    }
+    val sourceIcon = if (payload.sourceKind == ToolImageActivityPayload.SOURCE_LOCAL) {
+        MiuixIcons.Symbol.Image
+    } else {
+        MiuixIcons.Symbol.MoreConnections
     }
 
     Column(
@@ -595,7 +600,7 @@ internal fun ToolImageMessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.MoreConnections),
+                            painter = rememberSymbolPainter(sourceIcon),
                             contentDescription = null,
                             tint = summaryColor.copy(alpha = 0.78f),
                             modifier = Modifier.size(12.dp),
@@ -617,7 +622,7 @@ internal fun ToolImageMessageCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.MoreConnections),
+                    painter = rememberSymbolPainter(sourceIcon),
                     contentDescription = null,
                     tint = summaryColor.copy(alpha = 0.78f),
                     modifier = Modifier.size(11.dp),

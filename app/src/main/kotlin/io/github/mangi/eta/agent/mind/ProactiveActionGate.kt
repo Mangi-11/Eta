@@ -568,6 +568,7 @@ internal class ProactiveActionGate(
         private val HARD_BLOCKED_TOP_TOOLS = buildSet {
             add("run_command")
             add("read_image")
+            add("show_image")
             add("device_control")
             add("memory_write")
             addAll(CharacterMemoryTools.NAMES)

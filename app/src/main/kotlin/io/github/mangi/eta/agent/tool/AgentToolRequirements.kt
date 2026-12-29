@@ -50,7 +50,7 @@ internal object AgentToolRequirements {
             RootRequirement.PARTIAL,
             "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
             "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
-            "write_file", "list_directory", "read_image", "edit_file", "stat_file", "glob_files", "grep_files",
+            "write_file", "list_directory", "read_image", "show_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )
         register(
             RootRequirement.REQUIRED,
@@ -188,7 +188,7 @@ internal object AgentToolRequirements {
                 ?.put("description", "显式选择宿主身份；当前可用 user（Eta App UID）。省略时沿用本次运行的默认身份。")
         }
         when (function.getString("name")) {
-            "read_image" -> properties?.getJSONObject("path")?.put("description",
+            "read_image", "show_image" -> properties?.getJSONObject("path")?.put("description",
                 "当前应用有权读取的绝对图片路径、file URI 或已授权的 content URI。")
             "press_key" -> properties?.getJSONObject("button")?.let { button ->
                 val values = button.getJSONArray("enum")

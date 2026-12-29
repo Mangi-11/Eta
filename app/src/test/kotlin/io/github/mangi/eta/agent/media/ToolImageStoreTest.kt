@@ -152,6 +152,20 @@ class ToolImageStoreTest {
         assertTrue(trimmedDecoded!!.images.size in 1..4)
 
         assertNull(ToolImageActivityPayload.decode("""{"schema":"other","images":[]}"""))
+
+        val localWithoutTitle = ToolImageActivityPayload(
+            sourceKind = ToolImageActivityPayload.SOURCE_LOCAL,
+            toolName = "show_image",
+            toolTitle = "",
+            images = listOf(
+                ToolImageActivityPayload.ToolImageItem(
+                    id = "mcpimg_local",
+                    filePath = "/data/user/0/io.github.mangi.eta/files/mcp_tool_images/mcpimg_local.png",
+                ),
+            ),
+        )
+        assertEquals("", localWithoutTitle.displaySourceLabel())
+        assertEquals("1 image", localWithoutTitle.toMarkdownSummary())
     }
 
     private fun encodePng(width: Int, height: Int, bgColor: Int, fgColor: Int): ByteArray {

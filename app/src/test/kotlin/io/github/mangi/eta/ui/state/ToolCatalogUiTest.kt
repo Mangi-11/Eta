@@ -77,6 +77,8 @@ class ToolCatalogUiTest {
         assertEquals(R.string.tool_terminal_daemon, toolDisplayNameResource("terminal_daemon"))
         assertEquals(R.string.tool_subagent, toolDisplayNameResource("subagent"))
         assertEquals(R.string.tool_subagent_profile, toolDisplayNameResource("subagent_profile"))
+        assertEquals(R.string.tool_ui_read_pictures_ae993b, toolDisplayNameResource("read_image"))
+        assertEquals(R.string.tool_ui_show_image, toolDisplayNameResource("show_image"))
     }
 
     @Test
