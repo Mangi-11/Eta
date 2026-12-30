@@ -221,6 +221,20 @@ internal object ProviderRepository {
                         fillOpenAiContextWindows(requireNotNull(providerById(provider.id)))
                     }
                 }
+                if (appliedRevision < 8) {
+                    providerById(BuiltinProviders.DEEPSEEK_ID)?.let { deepSeek ->
+                        val retained = deepSeek.models.filterNot { model ->
+                            model.source == ModelSource.CATALOG &&
+                                model.modelId.normalizedModelId() == "deepseek-v4-pro"
+                        }
+                        if (retained.size != deepSeek.models.size) {
+                            replaceModels(
+                                deepSeek.id,
+                                retained.mapIndexed { index, model -> model.copy(sortOrder = index) },
+                            )
+                        }
+                    }
+                }
                 SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
             }
         }

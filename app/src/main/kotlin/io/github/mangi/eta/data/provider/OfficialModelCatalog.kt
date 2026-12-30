@@ -11,7 +11,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
-    internal const val CURRENT_REVISION = 7
+    internal const val CURRENT_REVISION = 8
 
     private val vertexPresetModelIds = setOf(
         "gemini-helium",
@@ -261,16 +261,6 @@ internal object OfficialModelCatalog {
             ),
         ),
         ProviderSourceTypes.DEEPSEEK to listOf(
-            officialModel(
-                id = "builtin-deepseek-v4-pro",
-                modelId = "deepseek-v4-pro",
-                displayName = "DeepSeek V4 Pro",
-                ownedBy = "deepseek",
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_048_576,
-            ),
             officialModel(
                 id = "builtin-deepseek-flash",
                 modelId = "deepseek-flash",

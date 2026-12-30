@@ -514,6 +514,30 @@ class ProviderRepositoryTest {
         assertEquals("", ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID)?.systemPrompt)
         assertEquals("思考过程请使用中文", ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID)?.systemPrompt)
     }
+
+    @Test
+    fun ensureBuiltInsMergedRemovesRetiredDeepSeekV4ProCatalogPresetAndRepairsSelection() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val deepSeek = requireNotNull(ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID))
+        val legacyPro = Model(
+            id = "builtin-deepseek-v4-pro",
+            modelId = "deepseek-v4-pro",
+            displayName = "DeepSeek V4 Pro",
+            isBuiltIn = true,
+            sortOrder = 0,
+            source = ModelSource.CATALOG,
+        )
+        val flash = deepSeek.models.single { it.modelId == "deepseek-flash" }.copy(sortOrder = 1)
+        ProviderRepository.replaceModels(deepSeek.id, listOf(legacyPro, flash))
+        SettingsDataStore.setSelection(deepSeek.id, legacyPro.id)
+        SettingsDataStore.setOfficialModelCatalogRevision(7)
+
+        ProviderRepository.ensureBuiltInsMerged()
+
+        val updated = requireNotNull(ProviderRepository.providerById(deepSeek.id))
+        assertEquals(listOf("deepseek-flash"), updated.models.map(Model::modelId))
+        assertEquals(flash.id, SettingsDataStore.settings().selectedModelId)
+    }
 }
 
 private fun ProviderSetting.copyForTest(
