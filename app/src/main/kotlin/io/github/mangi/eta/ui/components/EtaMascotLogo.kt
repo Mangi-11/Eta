@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
@@ -88,6 +89,7 @@ private const val RightEyePathData =
 @Composable
 internal fun EtaMascotLogo(
     compact: Boolean = false,
+    logoWidth: Dp = if (compact) 38.dp else 48.dp,
     modifier: Modifier = Modifier,
 ) {
     val bodyPath = remember { PathParser().parsePathString(MascotBodyPathData).toPath() }
@@ -137,8 +139,7 @@ internal fun EtaMascotLogo(
         }
     }
 
-    val logoWidth = if (compact) 38.dp else 48.dp
-    val logoHeight = if (compact) 30.dp else 38.dp
+    val logoHeight = logoWidth * (MascotViewportHeight / MascotViewportWidth)
 
     Canvas(
         modifier = modifier

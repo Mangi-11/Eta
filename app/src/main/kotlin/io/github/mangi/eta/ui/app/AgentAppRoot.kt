@@ -1,21 +1,20 @@
 package io.github.mangi.eta.ui.app
 
-import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,16 +62,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
-import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.ui.screens.onboarding.OnboardingScreen
+import io.github.mangi.eta.ui.screens.onboarding.launchOnboardingLinuxInstall
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
@@ -95,7 +94,6 @@ import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
-import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
 import io.github.mangi.eta.ui.model.PermissionHealthAction
 import io.github.mangi.eta.ui.model.PermissionStatusUi
 import io.github.mangi.eta.ui.model.roleplayChatUi
@@ -180,6 +178,7 @@ import io.github.mangi.eta.ui.state.buildToolsState
  */
 @Composable
 fun AgentAppRoot(
+    initialShowOnboarding: Boolean = false,
     assistantConversationKey: String? = null,
     requestedConversationId: String? = null,
     onRequestedConversationOpened: () -> Unit = {},
@@ -286,6 +285,7 @@ fun AgentAppRoot(
         }
     }
     var navigationResetKey by rememberSaveable { mutableIntStateOf(0) }
+    var showOnboarding by rememberSaveable { mutableStateOf(initialShowOnboarding) }
     val appViewModel = viewModel<AgentAppViewModel>(factory = AgentAppViewModel.Factory)
     val agentState = appViewModel.state
     val skills = appViewModel.skills
@@ -326,6 +326,17 @@ fun AgentAppRoot(
             runtimePermissionAttempt = permissions.toList() to hadRationaleBefore
             runtimePermissionLauncher.launch(permissions)
         }
+    }
+    val dispatchPermissionAction: (String, Boolean, () -> Unit) -> Unit = { permissionId, preferRuntimePrompt, onRoot ->
+        handlePermissionItemAction(
+            itemId = permissionId,
+            context = context,
+            preferRuntimeNotificationPrompt = preferRuntimePrompt,
+            onRequestLocalNetwork = requestLocalNetworkPermission,
+            onRequestRuntimePermissions = requestOrOpenRuntimePermissions,
+            onRefreshPermissions = permissionHealth::refreshPermissionHealth,
+            onRequestRoot = onRoot,
+        )
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -424,6 +435,7 @@ fun AgentAppRoot(
 
     LaunchedEffect(assistantConversationKey) {
         val conversationKey = assistantConversationKey ?: return@LaunchedEffect
+        showOnboarding = false
         val opened = agentState.openAssistantConversation(conversationKey)
         if (opened) {
             closeConversationPane(animate = false)
@@ -436,6 +448,7 @@ fun AgentAppRoot(
 
     LaunchedEffect(sharedContent) {
         val request = sharedContent ?: return@LaunchedEffect
+        showOnboarding = false
         focusManager.clearFocus()
         closeConversationPane(animate = false)
         settingsDetailStack.clear()
@@ -806,146 +819,8 @@ fun AgentAppRoot(
                     when (action) {
                         PermissionHealthAction.NavigateBack -> onPop()
                         is PermissionHealthAction.OpenItemAction -> {
-                            when (action.itemId) {
-                                LOCAL_NETWORK_PERMISSION_ITEM_ID -> requestLocalNetworkPermission()
-                                "all_files" -> {
-                                    val opened = startActivityIfAvailable(
-                                        context,
-                                        Intent(
-                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                            Uri.parse("package:${context.packageName}"),
-                                        ),
-                                    )
-                                    if (!opened && !startActivityIfAvailable(
-                                            context,
-                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                                        )
-                                    ) {
-                                        openAppDetailsSettings(context)
-                                    }
-                                }
-                                "exact_alarm" -> {
-                                    if (!startActivityIfAvailable(
-                                            context,
-                                            Intent(
-                                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                                Uri.parse("package:${context.packageName}"),
-                                            ),
-                                        )
-                                    ) {
-                                        openAppDetailsSettings(context)
-                                    }
-                                }
-                                "microphone" -> {
-                                    val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                                        PackageManager.PERMISSION_GRANTED
-                                    requestOrOpenRuntimePermissions(
-                                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                                        granted,
-                                    )
-                                }
-                                "calendar" -> {
-                                    val granted = io.github.mangi.eta.agent.device.CalendarPermissions.granted(context, true)
-                                    requestOrOpenRuntimePermissions(
-                                        io.github.mangi.eta.agent.device.CalendarPermissions.requested,
-                                        granted,
-                                    )
-                                }
-                                "notification_policy" -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                                "accessibility" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                    }
-                                }
-                                "overlay" -> {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                        )
-                                    }
-                                }
-                                "background" -> {
-                                    if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
-                                        uiScope.launch(Dispatchers.IO) {
-                                            val title = shellQuote(resources.getString(R.string.app_name))
-                                            val pkgName = shellQuote(context.packageName)
-                                            BoundedRootCommandExecutor(AndroidAgentLogger).use {
-                                                it.execute(
-                                                    "am start --user current -n " +
-                                                        "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                        "--es title $title --es pkgName $pkgName --es drainType APP",
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                                        }
-                                    }
-                                }
-                                "app_list" -> {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                        )
-                                    }
-                                }
-                                "location" -> {
-                                    when (DeviceLocationProvider.accessState(context)) {
-                                        DeviceLocationProvider.AccessState.DENIED -> {
-                                            requestOrOpenRuntimePermissions(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                ),
-                                                false,
-                                            )
-                                        }
-                                        DeviceLocationProvider.AccessState.FOREGROUND_ONLY -> {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        Uri.parse("package:${context.packageName}")
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        DeviceLocationProvider.AccessState.DISABLED -> {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-                                                )
-                                            }
-                                        }
-                                        DeviceLocationProvider.AccessState.AVAILABLE -> {
-                                            permissionHealth.refreshPermissionHealth()
-                                        }
-                                    }
-                                }
-                                "notification_history" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                    }
-                                }
-                                "usage_access" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                    }
-                                }
-                                "notifications" -> {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                                    )
-                                }
-                                "root" -> onPush(AppRoute.SystemEnhance)
+                            dispatchPermissionAction(action.itemId, false) {
+                                onPush(AppRoute.SystemEnhance)
                             }
                         }
                     }
@@ -1362,6 +1237,11 @@ fun AgentAppRoot(
                                                 selectedRoute = activeDetailRoute,
                                                 onNavigate = navigateFromSettings,
                                                 onBack = ::popRoute,
+                                                onRunOnboarding = {
+                                                    settingsDetailStack.clear()
+                                                    navigator.popToHome()
+                                                    showOnboarding = true
+                                                },
                                             )
                                         }
                                     }
@@ -1461,6 +1341,11 @@ fun AgentAppRoot(
                                 context = context,
                                 onNavigate = navigateFromSettings,
                                 onBack = ::popRoute,
+                                onRunOnboarding = {
+                                    settingsDetailStack.clear()
+                                    navigator.popToHome()
+                                    showOnboarding = true
+                                },
                             )
                         }
                     }
@@ -1475,6 +1360,42 @@ fun AgentAppRoot(
                         },
                     )
             }
+        }
+        AnimatedVisibility(
+            visible = showOnboarding,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(240)),
+        ) {
+            OnboardingScreen(
+                permissionItems = permissionHealth.permissionHealthState.items,
+                onRefreshPermissions = permissionHealth::refreshPermissionHealth,
+                onRequestPermission = { permissionId ->
+                    dispatchPermissionAction(permissionId, true) { RootAccess.request(context) }
+                },
+                onOpenAppSettings = { openAppDetailsSettings(context) },
+                onComplete = { installDistribution ->
+                    uiScope.launch {
+                        SettingsDataStore.setOnboardingCompleted(true)
+                    }
+                    if (installDistribution != null) {
+                        launchOnboardingLinuxInstall(context, installDistribution)
+                        val distName = resources.getString(
+                            when (installDistribution) {
+                                io.github.mangi.eta.agent.terminal.LinuxDistribution.ALPINE ->
+                                    R.string.linux_distribution_alpine
+                                io.github.mangi.eta.agent.terminal.LinuxDistribution.DEBIAN ->
+                                    R.string.linux_distribution_debian
+                            },
+                        )
+                        Toast.makeText(
+                            context,
+                            resources.getString(R.string.onboarding_toast_linux_started, distName),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    showOnboarding = false
+                },
+            )
         }
     }
 
@@ -1832,24 +1753,6 @@ private val CorePermissionAttentionIds = setOf(
     "accessibility",
     "notifications",
 )
-
-private fun startActivityIfAvailable(context: Context, intent: Intent): Boolean =
-    try {
-        context.startActivity(intent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    }
-
-private fun openAppDetailsSettings(context: Context) {
-    startActivityIfAvailable(
-        context,
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}"),
-        ),
-    )
-}
 
 private fun Context.findActivity(): Activity? {
     var current: Context = this

@@ -248,6 +248,7 @@ internal object SettingsDataStore {
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
     private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
+    private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     private val APPEARANCE_THEME_MODE = stringPreferencesKey("appearance_theme_mode")
     private val APPEARANCE_MONET_ENABLED = booleanPreferencesKey("appearance_monet_enabled")
     private val APPEARANCE_PALETTE_STYLE = stringPreferencesKey("appearance_palette_style")
@@ -415,6 +416,24 @@ internal object SettingsDataStore {
     suspend fun setLinuxDistribution(value: String?) {
         ensureInitialized()
         dataStore.edit { preferences -> preferences.putOrRemove(LINUX_DISTRIBUTION, value) }
+    }
+
+    fun onboardingCompletedFlow(): Flow<Boolean> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { preferences -> preferences[ONBOARDING_COMPLETED] ?: false }
+    }
+
+    suspend fun onboardingCompleted(): Boolean = onboardingCompletedFlow().first()
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        ensureInitialized()
+        dataStore.edit { preferences ->
+            preferences[ONBOARDING_COMPLETED] = completed
+        }
     }
 
     suspend fun setAppearanceSettings(settings: AppearanceSettings) {

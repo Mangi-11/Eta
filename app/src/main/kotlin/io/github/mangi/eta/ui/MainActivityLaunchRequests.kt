@@ -34,6 +34,16 @@ internal data class MainActivityLaunchRequests(
     val terminal: Boolean = false,
     val mcpServerHost: Boolean = false,
 ) {
+    val hasDirectTarget: Boolean
+        get() = assistantConversationKey != null ||
+            conversationId != null ||
+            archivedConversation != null ||
+            scheduledTaskId != null ||
+            sharedContent != null ||
+            speechSettings ||
+            terminal ||
+            mcpServerHost
+
     fun accept(intent: Intent?): MainActivityLaunchRequests = when (intent?.action) {
         MainActivity.ACTION_OPEN_TERMINAL -> copy(terminal = true)
         MainActivity.ACTION_OPEN_MCP_SERVER_HOST -> copy(mcpServerHost = true)
