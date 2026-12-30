@@ -27,7 +27,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Maintenance
 import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.icon.symbol.MoreConnections
-import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Music
 import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Notifications
@@ -39,14 +39,14 @@ import top.yukonga.miuix.kmp.icon.symbol.Replace
 import top.yukonga.miuix.kmp.icon.symbol.Scan
 import top.yukonga.miuix.kmp.icon.symbol.ScreenCapture
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Security2
+import top.yukonga.miuix.kmp.icon.symbol.SecurityCheck
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.SharedMembers
 import top.yukonga.miuix.kmp.icon.symbol.SmallWindow
-import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.Sort
 import top.yukonga.miuix.kmp.icon.symbol.Store
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
-import top.yukonga.miuix.kmp.icon.symbol.Waiting
+import top.yukonga.miuix.kmp.icon.symbol.Clock
 import top.yukonga.miuix.kmp.icon.symbol.Widget
 import top.yukonga.miuix.kmp.icon.symbol.Wlan
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
@@ -56,14 +56,14 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "click", "tap", "tap_element" -> MiuixIcons.Symbol.HapticIntensity
     "tap_area" -> MiuixIcons.Symbol.Location
     "long_press", "long_press_element" -> MiuixIcons.Symbol.HapticIntensity
-    "swipe" -> MiuixIcons.Symbol.Sort1
-    "scroll", "scroll_element" -> MiuixIcons.Symbol.Sort1
+    "swipe" -> MiuixIcons.Symbol.Sort
+    "scroll", "scroll_element" -> MiuixIcons.Symbol.Sort
     "clipboard", "paste_text" -> MiuixIcons.Symbol.Paste
     "get_clipboard", "set_clipboard" -> MiuixIcons.Symbol.Paste
     "type_text", "input_text" -> MiuixIcons.Symbol.Keyboard
     "replace_text" -> MiuixIcons.Symbol.Replace
     "clear_text" -> MiuixIcons.Symbol.Clear
-    "wait", "wait_text", "wait_for_text", "wait_for_package" -> MiuixIcons.Symbol.Waiting
+    "wait", "wait_text", "wait_for_text", "wait_for_package" -> MiuixIcons.Symbol.Clock
     "search_apps" -> MiuixIcons.Symbol.Search
     "get_current_context" -> MiuixIcons.Symbol.MyDevice
     "open_app", "launch_app" -> MiuixIcons.Symbol.GridView
@@ -111,7 +111,7 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "set_volume" -> MiuixIcons.Symbol.VolumeUp
     "top_memory_apps", "top_storage_apps" -> MiuixIcons.Symbol.Layers
     "recent_notifications", "search_notification_history" -> MiuixIcons.Symbol.Notifications
-    "inspect_app", "app_state_control" -> MiuixIcons.Symbol.Security2
+    "inspect_app", "app_state_control" -> MiuixIcons.Symbol.SecurityCheck
     "get_logcat" -> MiuixIcons.Symbol.File
     "get_current_location", "search_saved_places" -> MiuixIcons.Symbol.Location
     "search_contacts" -> MiuixIcons.Symbol.Contacts
@@ -119,7 +119,7 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
     "search_messages" -> MiuixIcons.Symbol.Annotation
     "search_media", "search_qq_chat_images", "search_wechat_chat_images" ->
         MiuixIcons.Symbol.Image
-    "search_audio" -> MiuixIcons.Symbol.Music1
+    "search_audio" -> MiuixIcons.Symbol.Music
     "search_recordings", "search_coloros_recordings", "search_recording_summaries" ->
         MiuixIcons.Symbol.Mic
     "search_files" -> MiuixIcons.Symbol.Folder

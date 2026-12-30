@@ -67,7 +67,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -274,7 +274,7 @@ internal fun SharedFoldersScreen(
                         endActions = {
                             IconButton(onClick = { notice = null }) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                                     contentDescription = stringResource(R.string.action_close),
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

@@ -25,7 +25,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.Error
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -85,7 +85,7 @@ internal fun SpeechNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun SpeechLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error2)
+        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error)
     } else {
         Box(
             modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),

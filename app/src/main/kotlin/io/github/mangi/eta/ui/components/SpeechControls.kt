@@ -105,7 +105,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Mic
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
@@ -505,7 +505,7 @@ internal fun SpeechDictationButton(
             Icon(
                 painter = rememberSymbolPainter(
                     when (targetGlyph) {
-                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close1
+                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close
                         MicGlyphState.TAP_FINISH -> MiuixIcons.Symbol.Ok
                         MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> MiuixIcons.Symbol.Mic
                     },
@@ -657,7 +657,7 @@ internal fun SpeechInputFeedback(
             } else if (isHold && state.phase == EtaSpeechPhase.RECOGNIZING) {
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -673,7 +673,7 @@ internal fun SpeechInputFeedback(
                 }
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,

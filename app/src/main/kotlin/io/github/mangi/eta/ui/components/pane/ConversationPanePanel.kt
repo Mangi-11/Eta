@@ -66,7 +66,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,7 +100,7 @@ import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Bookmark
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
@@ -112,9 +111,9 @@ import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
 import top.yukonga.miuix.kmp.icon.symbol.Processor
-import top.yukonga.miuix.kmp.icon.symbol.Remove2
+import top.yukonga.miuix.kmp.icon.symbol.RemoveCircle
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Waiting
+import top.yukonga.miuix.kmp.icon.symbol.Clock
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import io.github.mangi.eta.ui.components.rememberSymbolVector
@@ -774,7 +773,7 @@ private fun PaneShortcutsSection(
             onClick = onOpenModelProviders,
         ),
         PaneShortcutEntry(
-            icon = MiuixIcons.Symbol.Waiting,
+            icon = MiuixIcons.Symbol.Clock,
             title = stringResource(R.string.route_scheduled_tasks),
             onClick = onOpenScheduledTasks,
         ),
@@ -957,7 +956,7 @@ private fun ProactiveInboxRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                     contentDescription = dismissLabel,
                     modifier = Modifier.size(14.dp),
                     tint = colors.onSurfaceVariantActions,
@@ -1521,8 +1520,8 @@ private fun ConversationHistoryRow(
                     },
                 ) {
                     Checkbox(
-                        state = ToggleableState(checked),
-                        onClick = null,
+                        checked = checked,
+                        onCheckedChange = null,
                     )
                 }
             }
@@ -1678,7 +1677,7 @@ private fun ConversationHistoryRow(
             if (conversation.projectId != null) {
                 GlassPopupItem(
                     text = removeFromProjectText,
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Remove2),
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.RemoveCircle),
                     onClick = {
                         showActionMenu = false
                         onRemoveFromProject()

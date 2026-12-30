@@ -89,7 +89,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -469,7 +469,7 @@ internal fun AgentResultCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(if (isFailed) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Ok),
+                            painter = rememberSymbolPainter(if (isFailed) MiuixIcons.Symbol.Close else MiuixIcons.Symbol.Ok),
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = accent,

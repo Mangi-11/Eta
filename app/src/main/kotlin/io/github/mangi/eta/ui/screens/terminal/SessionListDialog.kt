@@ -29,7 +29,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.squircle.squircleBorder
@@ -179,7 +179,7 @@ private fun SessionRow(
             onClick = onRestart,
         )
         RowIconAction(
-            icon = MiuixIcons.Symbol.Close1,
+            icon = MiuixIcons.Symbol.Close,
             contentDescription = stringResource(R.string.terminal_close_session),
             onClick = onClose,
         )

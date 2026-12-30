@@ -42,7 +42,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.Send
@@ -289,7 +289,7 @@ private fun QueuedMessageItemActions(
             minHeight = QueueActionSize,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                 contentDescription = stringResource(R.string.chat_queue_remove),
                 modifier = Modifier.size(14.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

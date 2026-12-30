@@ -38,7 +38,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Remove2
+import top.yukonga.miuix.kmp.icon.symbol.RemoveCircle
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -91,7 +91,7 @@ internal fun MoveToProjectSheet(
                 MoveSheetActionRow(
                     icon = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Remove2),
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.RemoveCircle),
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
                             tint = colors.onSurfaceVariantSummary,

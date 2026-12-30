@@ -71,7 +71,7 @@ import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Ai
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Download
@@ -190,7 +190,7 @@ internal fun ProactiveLeadActionBlock(
             if (dispatchId != null) {
                 if (!lead.isDismissed) {
                     ProactiveActionChip(
-                        icon = MiuixIcons.Symbol.Close1,
+                        icon = MiuixIcons.Symbol.Close,
                         label = stringResource(R.string.mind_proactive_action_stop_tracking),
                         emphasized = false,
                         muted = true,
@@ -309,7 +309,7 @@ private fun PendingActionProposalStrip(
 
                 if (!proposal.isBusy) {
                     ProactiveActionChip(
-                        icon = MiuixIcons.Symbol.Close1,
+                        icon = MiuixIcons.Symbol.Close,
                         label = stringResource(R.string.mind_proactive_action_reject),
                         emphasized = false,
                         muted = true,
@@ -337,7 +337,7 @@ private fun PendingActionProposalStrip(
                 PendingActionProposal.STATUS_APPROVED,
                 PendingActionProposal.STATUS_EXECUTED,
                 -> MiuixIcons.Symbol.Ok
-                PendingActionProposal.STATUS_REJECTED -> MiuixIcons.Symbol.Close1
+                PendingActionProposal.STATUS_REJECTED -> MiuixIcons.Symbol.Close
                 else -> MiuixIcons.Symbol.Info
             }
             Row(
@@ -527,7 +527,7 @@ private fun QuietDeskNoteCard(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                 contentDescription = dismissDesc,
                 modifier = Modifier.size(13.dp),
                 tint = colors.onSurfaceVariantActions,

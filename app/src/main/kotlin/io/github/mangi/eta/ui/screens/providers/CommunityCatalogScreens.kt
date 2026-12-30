@@ -53,7 +53,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ErrorCorrection
-import top.yukonga.miuix.kmp.icon.symbol.NoNetwork1
+import top.yukonga.miuix.kmp.icon.symbol.WifiOff
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxLocation
@@ -164,7 +164,7 @@ internal fun CommunityCatalogScreen(
                     summary = stringResource(
                         if (catalog == null) R.string.catalog_i18n_empty_no_catalog_summary else R.string.catalog_i18n_empty_no_match_summary,
                     ),
-                    icon = if (catalog == null) MiuixIcons.Symbol.NoNetwork1 else MiuixIcons.Symbol.ErrorCorrection,
+                    icon = if (catalog == null) MiuixIcons.Symbol.WifiOff else MiuixIcons.Symbol.ErrorCorrection,
                 )
             }
         } else {

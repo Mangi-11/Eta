@@ -83,7 +83,7 @@ import top.yukonga.miuix.kmp.icon.symbol.AiScan
 import top.yukonga.miuix.kmp.icon.symbol.Annotation
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.Document
@@ -696,7 +696,7 @@ private fun ComposerLeadingIcon(
 
 private fun ComposerItemIcon.toMiuixSymbol(): VariableSymbol = when (this) {
     ComposerItemIcon.COMPACT -> MiuixIcons.Symbol.Compress
-    ComposerItemIcon.STOP -> MiuixIcons.Symbol.Close1
+    ComposerItemIcon.STOP -> MiuixIcons.Symbol.Close
     ComposerItemIcon.TERMINAL -> MiuixIcons.Symbol.Computer
     ComposerItemIcon.BROWSER -> MiuixIcons.Symbol.GlobalVpn
     ComposerItemIcon.EXPORT -> MiuixIcons.Symbol.Share

@@ -56,7 +56,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -126,7 +126,7 @@ internal fun CharacterEditorScreen(
                         minHeight = 36.dp,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                             contentDescription = stringResource(R.string.character_greeting_remove),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )

@@ -55,7 +55,7 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.More
@@ -226,7 +226,7 @@ private fun BrowserRefreshButton(
         ) { isLoading ->
             Icon(
                 painter = rememberSymbolPainter(
-                    if (isLoading) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh,
+                    if (isLoading) MiuixIcons.Symbol.Close else MiuixIcons.Symbol.Refresh,
                 ),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),

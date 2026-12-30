@@ -22,8 +22,8 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Error2
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Error
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -106,14 +106,14 @@ private fun PermissionStatusIcon(status: PermissionStatusUi) {
             tint = tint,
         )
         PermissionStatusUi.Warning -> Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Error2),
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Error),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,
         )
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,

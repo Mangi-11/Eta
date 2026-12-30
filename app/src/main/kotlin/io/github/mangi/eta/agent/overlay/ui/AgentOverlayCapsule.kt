@@ -91,7 +91,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
@@ -714,7 +714,7 @@ private fun ExpandedStagePanel(
                         onClick = onTuckToEdge,
                     )
                     CapsuleAction(
-                        icon = MiuixIcons.Symbol.Close1,
+                        icon = MiuixIcons.Symbol.Close,
                         label = stringResource(R.string.action_stop),
                         tint = MiuixTheme.colorScheme.error,
                         onClick = onStop,

@@ -90,10 +90,10 @@ import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.ui.app.AUTOSTART_PERMISSION_ITEM_ID
 import io.github.mangi.eta.ui.components.EtaMascotLogo
-import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SecureTextField
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.TrimWhitespace
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.providerBrandLogoRes
 import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
@@ -101,6 +101,7 @@ import io.github.mangi.eta.ui.model.PermissionStatusUi
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -108,6 +109,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Alarm
 import top.yukonga.miuix.kmp.icon.symbol.Back
@@ -125,7 +127,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Paste
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Processor
-import top.yukonga.miuix.kmp.icon.symbol.Security2
+import top.yukonga.miuix.kmp.icon.symbol.SecurityCheck
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.icon.symbol.SmallWindow
@@ -648,12 +650,6 @@ private fun ModelSetupStep(
                 enter = fadeIn(tween(180)) + expandVertically(tween(220)),
                 exit = fadeOut(tween(120)) + shrinkVertically(tween(180)),
             ) {
-                val protocolItems = remember {
-                    ONBOARDING_CUSTOM_PROTOCOLS.map { DropdownItem(text = it.displayName) }
-                }
-                val selectedProtocolIndex = ONBOARDING_CUSTOM_PROTOCOLS
-                    .indexOf(customProtocol)
-                    .coerceAtLeast(0)
                 val fieldColors = TextFieldDefaults.textFieldColors()
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
@@ -667,15 +663,19 @@ private fun ModelSetupStep(
                                 cornerRadius = TextFieldDefaults.CornerRadius,
                             ),
                     ) {
-                        GlassSpinnerPreference(
+                        GlassDropdownPreference(
                             title = stringResource(R.string.provider_i18n_api_protocol),
-                            items = protocolItems,
-                            selectedIndex = selectedProtocolIndex,
+                            backdrop = currentGlassOverlayBackdrop(),
                             enabled = enabled,
-                            onSelectedIndexChange = { index ->
-                                ONBOARDING_CUSTOM_PROTOCOLS.getOrNull(index)
-                                    ?.let(onCustomProtocolSelected)
-                            },
+                            entry = DropdownEntry(
+                                ONBOARDING_CUSTOM_PROTOCOLS.map { protocol ->
+                                    DropdownItem(
+                                        text = protocol.displayName,
+                                        selected = protocol == customProtocol,
+                                        onClick = { onCustomProtocolSelected(protocol) },
+                                    )
+                                },
+                            ),
                         )
                     }
                     TextField(
@@ -1304,7 +1304,7 @@ private fun permissionSymbolFor(id: String): VariableSymbol = when (id) {
     "background" -> MiuixIcons.Symbol.Processor
     AUTOSTART_PERMISSION_ITEM_ID -> MiuixIcons.Symbol.Play
     "overlay" -> MiuixIcons.Symbol.SmallWindow
-    "accessibility" -> MiuixIcons.Symbol.Security2
+    "accessibility" -> MiuixIcons.Symbol.SecurityCheck
     "exact_alarm" -> MiuixIcons.Symbol.Alarm
     "root" -> MiuixIcons.Symbol.Key
     "all_files" -> MiuixIcons.Symbol.Folder

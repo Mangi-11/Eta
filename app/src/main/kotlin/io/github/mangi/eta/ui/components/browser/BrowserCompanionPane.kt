@@ -39,7 +39,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Computer
 import top.yukonga.miuix.kmp.icon.symbol.FullScreen
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
@@ -154,7 +154,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(if (snapshot.isLoading) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh),
+                        painter = rememberSymbolPainter(if (snapshot.isLoading) MiuixIcons.Symbol.Close else MiuixIcons.Symbol.Refresh),
                         contentDescription = stringResource(if (snapshot.isLoading) R.string.browser_stop_loading else R.string.browser_refresh),
                         modifier = Modifier.size(16.dp),
                         tint = colors.onSurface,
@@ -197,7 +197,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.browser_stage_dismiss),
                         modifier = Modifier.size(15.dp),
                         tint = colors.onSurfaceVariantActions,
