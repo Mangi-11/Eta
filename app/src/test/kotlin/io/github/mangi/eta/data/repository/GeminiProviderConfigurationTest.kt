@@ -19,6 +19,7 @@ import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.BuiltinProviders
+import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.ui.screens.providers.ProviderConfigDraft
 import io.github.mangi.eta.ui.screens.providers.providerAccountAuthMode
@@ -135,7 +136,7 @@ class GeminiProviderConfigurationTest {
             setOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen"),
             stored.mapTo(mutableSetOf()) { it.modelId },
         )
-        assertEquals(7, SettingsDataStore.officialModelCatalogRevision())
+        assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
     }
 
     @Test
@@ -153,7 +154,7 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val stored = requireNotNull(ProviderRepository.providerById(provider.id)).models
         assertEquals(listOf(customHelium), stored)
-        assertEquals(7, SettingsDataStore.officialModelCatalogRevision())
+        assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
     }
 
     @Test
