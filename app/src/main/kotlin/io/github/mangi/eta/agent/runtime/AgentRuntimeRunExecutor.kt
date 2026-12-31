@@ -15,6 +15,7 @@ import io.github.mangi.eta.agent.model.AgentComposerDirectives
 import io.github.mangi.eta.agent.model.AgentComposerPromptExpander
 import io.github.mangi.eta.agent.model.AgentContextReference
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentSessionContextCache
 import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentMindVaultTarget
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
@@ -627,9 +628,11 @@ internal class AgentRuntimeRunExecutor(
                 mcpSnapshot = mcpSnapshot,
                 isRoleplay = roleplayContext != null,
             )
+            AgentSessionContextCache.shared.bindCacheDir(appContext.cacheDir)
             val completedResponse = AgentModelClient.complete(
                 config = request.config,
                 sessionId = request.effectiveModelSessionId,
+                sessionCache = AgentSessionContextCache.shared,
                 operationId = request.runId,
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,

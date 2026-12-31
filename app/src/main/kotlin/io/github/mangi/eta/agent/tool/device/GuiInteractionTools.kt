@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Display
+import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootShellDeviceController
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -87,11 +88,11 @@ internal class GuiInteractionTools(
     }
 
     /**
-     * 成功的 GUI 动作附带一次轻量观察：只读 UI 树、不截图，节点数减半。
+     * 成功的 GUI 动作附带一次轻量观察：只读 UI 树、不截图。
      * 模型据此确认动作生效并直接用新的 observation_id 继续操作，不必再单独 observe_screen；
      * 失败或结果未知的动作不附带，保持"先重新观察"的既有约束。
      */
-    fun afterAction(raw: String): AgentModelClient.ToolResult {
+    fun afterAction(raw: String, generation: Long? = null): AgentModelClient.ToolResult {
         checkCancellation()
         val result = runCatching { JSONObject(raw) }.getOrNull()
         if (result == null || !result.optBoolean("ok")) return AgentModelClient.ToolResult(raw)
@@ -104,6 +105,7 @@ internal class GuiInteractionTools(
                     includeUiTree = true,
                     maxNodes = AFTER_ACTION_OPTIONS.maxNodes,
                     displayId = displayId,
+                    allowAutoScreenshotFallback = true,
                 )
         }.getOrElse { throwable ->
             clearObservation()
@@ -123,12 +125,44 @@ internal class GuiInteractionTools(
             )
         }
         // 新快照取代动作前的快照：旧 index 在界面变化后本就不可靠，继续保留只会让模型误用。
+        // generation 同步到当前 GUI 独占代次，使 launch_app / wait 及空树自动兜底截图也可直接续用操作。
         publishObservation(
-            if (after.elementObservation == null) PublishedObservation()
-            else publishedObservation.get().copy(elements = after.elementObservation, coordinateSpace = after.coordinateSpace),
+            if (after.elementObservation == null && after.coordinateSpace == null) {
+                PublishedObservation()
+            } else {
+                val previous = publishedObservation.get()
+                previous.copy(
+                    elements = after.elementObservation,
+                    coordinateSpace = after.coordinateSpace,
+                    generation = generation ?: previous.generation,
+                )
+            },
         )
         result.put("after", AgentAfterActionSummary.build(before, after))
-        return AgentModelClient.ToolResult(result.toString())
+        return AgentModelClient.ToolResult(
+            content = result.toString(),
+            images = listOfNotNull(after.image),
+        )
+    }
+
+    /**
+     * 用于 launch_app / open_uri 等不强制要求无障碍的页面跳转工具：
+     * 仅在目标已可观察且具备无障碍（或外部观察源）时附带首屏节点，避免在无无障碍环境下污染返回结果。
+     */
+    fun afterTransition(
+        raw: String,
+        generation: Long? = null,
+        requireWindowObserved: Boolean = false,
+    ): AgentModelClient.ToolResult {
+        val result = runCatching { JSONObject(raw) }.getOrNull() ?: return AgentModelClient.ToolResult(raw)
+        if (!result.optBoolean("ok")) return AgentModelClient.ToolResult(raw)
+        if (requireWindowObserved && result.optString("launch_status") != "window_observed") {
+            return AgentModelClient.ToolResult(raw)
+        }
+        if (screenObservationProvider == null && AgentAccessibilityService.current() == null) {
+            return AgentModelClient.ToolResult(raw)
+        }
+        return afterAction(raw, generation)
     }
 
     fun tap(args: JSONObject): String {
@@ -339,21 +373,35 @@ internal class GuiInteractionTools(
         val displayId = currentActiveDisplayId()
         val text = args.requiredText("text")
         val mode = args.optString("mode", "replace").trim().lowercase(Locale.ROOT).ifBlank { "replace" }
+        val submit = args.optBoolean("submit")
+        // submit=true 时随后立即按回车，跳过写入后的完整 settle，只留极短缓冲给 TextWatcher 响应，把收敛留到提交后统一完成。
+        val settleAfterWrite = !submit
         val written = when (mode) {
-            "replace" -> replaceText(args)
+            "replace" -> replaceText(args, settleAfter = settleAfterWrite)
             "append" -> {
                 if (text.isEmpty()) return errorResult("INVALID_ARGUMENT", "append 模式的 text 不能为空")
                 if (args.optNullableInt("index") != null) {
                     return errorResult("INVALID_ARGUMENT", "append 只作用于当前输入焦点；要写入指定输入框请用 mode=replace")
                 }
                 // 长文本走选区插入加粘贴回退，比逐字键入更稳定。
-                if (text.length > TYPE_TEXT_INCREMENTAL_CHARS) pasteText(args) else deviceController.inputText(text, displayId)
+                if (text.length > TYPE_TEXT_INCREMENTAL_CHARS) {
+                    deviceController.pasteText(text, displayId, settleAfter = settleAfterWrite)
+                } else {
+                    deviceController.inputText(text, displayId, settleAfter = settleAfterWrite)
+                }
             }
             else -> return errorResult("INVALID_ARGUMENT", "mode 只能是 replace 或 append")
         }
         val json = runCatching { JSONObject(written) }.getOrNull() ?: return written
         json.put("tool", "type_text").put("mode", mode)
-        if (!json.optBoolean("ok") || !args.optBoolean("submit")) return json.toString()
+        if (!json.optBoolean("ok") || !submit) return json.toString()
+        try {
+            Thread.sleep(SUBMIT_AFTER_TEXT_DELAY_MS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw AgentRunCancelledException()
+        }
+        checkCancellation()
         val submitted = runCatching { JSONObject(deviceController.pressKey("ENTER", displayId)) }.getOrNull()
         json.put("submitted", submitted?.optBoolean("ok") == true)
         if (submitted?.optBoolean("ok") != true) {
@@ -375,7 +423,7 @@ internal class GuiInteractionTools(
         }
     }
 
-    fun replaceText(args: JSONObject): String {
+    fun replaceText(args: JSONObject, settleAfter: Boolean = true): String {
         val index = args.optNullableInt("index")
         val observation = if (index != null) {
             requireElementObservation(args) ?: return observationError(args)
@@ -387,6 +435,7 @@ internal class GuiInteractionTools(
             index = index,
             observation = observation,
             displayId = currentActiveDisplayId(),
+            settleAfter = settleAfter,
         )
     }
 
@@ -633,8 +682,11 @@ internal class GuiInteractionTools(
 private val AFTER_ACTION_OPTIONS = AgentScreenObservationContract.Options(
     includeScreenshot = false,
     includeUiTree = true,
-    maxNodes = 30,
+    maxNodes = AgentScreenObservationContract.DEFAULT_MAX_NODES,
 )
+
+/** submit=true 在文本校验通过后留给目标 App TextWatcher 的极短缓冲。 */
+private const val SUBMIT_AFTER_TEXT_DELAY_MS = 50L
 
 /** append 超过该长度改走粘贴路径；逐字键入的增量重建对长文本既慢又容易被输入法打断。 */
 private const val TYPE_TEXT_INCREMENTAL_CHARS = 200

@@ -5,6 +5,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentSessionContextCache
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
@@ -123,10 +124,14 @@ internal object AgentConversationStore {
                 try {
                     val database = EtaDatabase.get(appContext)
                     val dao = database.conversationDao()
+                    val deletedIds = mutableListOf<String>()
                     database.withTransaction {
                         val stored = dao.conversationIdentities().associateBy { it.id }
                         phase = "delete_conversations"
-                        (stored.keys - current.keys).forEach { dao.deleteConversation(it) }
+                        (stored.keys - current.keys).forEach { id ->
+                            dao.deleteConversation(id)
+                            deletedIds += id
+                        }
                         for ((id, state) in current) {
                             if (!state.isConversationLoaded) {
                                 val row = stored[id] ?: continue
@@ -207,6 +212,10 @@ internal object AgentConversationStore {
                         val selected = selectedConversationId?.takeIf { it in current }
                         if (selected == null) dao.deleteState()
                         else dao.insertState(ConversationStateEntity(selectedConversationId = selected))
+                    }
+                    if (deletedIds.isNotEmpty()) {
+                        AgentSessionContextCache.shared.bindCacheDir(appContext.cacheDir)
+                        deletedIds.forEach(AgentSessionContextCache.shared::deleteSession)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

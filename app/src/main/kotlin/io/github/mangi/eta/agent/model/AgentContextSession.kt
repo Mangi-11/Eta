@@ -20,9 +20,11 @@ internal class AgentContextSession(
     private val roleplay: Boolean = false,
     private val mainToolsProvider: () -> List<AgentToolDefinition> = ::emptyList,
     private val mainSessionId: String = operationId,
+    private val toolResultImagesProvider: () -> Map<String, List<AgentModelClient.ModelImage>> = ::emptyMap,
     private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
     private val enableCacheReuse: Boolean = false,
     private val subagentsDigestProvider: (() -> String)? = null,
+    private val onCompacted: () -> Unit = {},
     private val summaryRetry: io.github.mangi.eta.agent.model.provider.AgentModelRetry =
         AgentContextSummarizer.defaultRetry(),
 ) {
@@ -110,6 +112,7 @@ internal class AgentContextSession(
                 roleplay = roleplay,
                 mainTools = mainToolsProvider(),
                 mainSessionId = mainSessionId,
+                mainToolResultImages = toolResultImagesProvider(),
                 messageProjector = messageProjector,
                 enableCacheReuse = enableCacheReuse,
                 subagentsDigestProvider = subagentsDigestProvider,
@@ -132,6 +135,7 @@ internal class AgentContextSession(
             messages.clear()
             messages.addAll(candidate)
             inputTokens = null
+            onCompacted()
             onEvent(
                 AgentEvent.ContextCompaction(
                     operationId = operation,

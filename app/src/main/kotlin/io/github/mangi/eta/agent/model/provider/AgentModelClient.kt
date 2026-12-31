@@ -34,6 +34,7 @@ import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
+import io.github.mangi.eta.agent.model.AgentSessionContextCache
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
 import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
@@ -133,6 +134,7 @@ internal object AgentModelClient {
         maxRounds: Int? = null,
         repeatToolBreakerEnabled: Boolean = false,
         subagentsDigestProvider: (() -> String)? = null,
+        sessionCache: AgentSessionContextCache? = null,
         onForkHistoryProviderReady: ((() -> List<ConversationMessage>) -> Unit)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
@@ -175,13 +177,22 @@ internal object AgentModelClient {
             deviceProfile = deviceProfile,
             visibleToolNames = initialVisibleToolNames,
         )
-        val messages = buildList {
-            addAll(initialSystemMessages)
+        val decodedHistory = buildList {
             history.forEach { item ->
                 runCatching { AgentConversationCodec.toAgentMessage(item) }
                     .getOrNull()
                     ?.let(::add)
             }
+        }
+        val restoredHistory = if (sessionCache != null && !rewriteReply) {
+            val targetOrigin = ProtocolCompat.replayOrigin(provider.capabilities.endpoint, config)
+            sessionCache.restoreHistory(sessionId, decodedHistory, targetOrigin)
+        } else {
+            AgentSessionContextCache.RestoredHistory(decodedHistory, emptyMap())
+        }
+        val messages = buildList {
+            addAll(initialSystemMessages)
+            addAll(restoredHistory.messages)
             add(AgentMessage.user(prompt, images))
         }.toMutableList()
         if (rewriteReply) {
@@ -191,12 +202,13 @@ internal object AgentModelClient {
                     "<reply_to_rewrite>\n$prompt\n</reply_to_rewrite>",
             )
         } else if (!compactOnly) {
-            val initialUser = messages.last() as AgentMessage.User
+            val initialUser = (messages.last() as AgentMessage.User).copy(
+                messageId = initialUserMessageId,
+                isRunStart = true,
+            )
+            sessionCache?.recordUserMessage(sessionId, initialUser)
             messages[messages.lastIndex] = AssistantScreenContextProjection.attach(
-                initialUser.copy(
-                    messageId = initialUserMessageId,
-                    isRunStart = true,
-                ),
+                initialUser,
                 assistantScreenContext,
             )
         }
@@ -281,6 +293,8 @@ internal object AgentModelClient {
             maxRounds = maxRounds,
             repeatToolBreakerEnabled = repeatToolBreakerEnabled,
             subagentsDigestProvider = subagentsDigestProvider,
+            initialToolResultImages = restoredHistory.toolResultImages,
+            sessionCache = if (rewriteReply) null else sessionCache,
         )
         onForkHistoryProviderReady?.invoke(loop::completedHistoryForFork)
         val result = try {

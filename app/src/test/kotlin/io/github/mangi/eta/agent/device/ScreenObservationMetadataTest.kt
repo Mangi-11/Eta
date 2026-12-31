@@ -114,6 +114,17 @@ class ScreenObservationMetadataTest {
                 allowAutoFallback = true,
             ),
         )
+        assertTrue(
+            ScreenObservationMetadata.shouldAutoAttachScreenshot(
+                includeScreenshotRequested = false,
+                includeUiTree = true,
+                uiNodeCount = 12,
+                supportsImageInput = true,
+                isExcludedPackage = false,
+                allowAutoFallback = true,
+                hasSemanticText = false,
+            ),
+        )
         assertFalse(
             ScreenObservationMetadata.shouldAutoAttachScreenshot(
                 includeScreenshotRequested = false,

@@ -282,7 +282,11 @@ internal class AgentLocalTools(
                 "search_apps" -> textResult(appLaunchTools.searchApps(args))
                 "launch_app" -> {
                     guiTools.clearObservation()
-                    textResult(appLaunchTools.launchApp(args))
+                    guiTools.afterTransition(
+                        raw = appLaunchTools.launchApp(args),
+                        generation = guiGeneration,
+                        requireWindowObserved = true,
+                    )
                 }
                 "present_to_user" -> {
                     guiTools.clearObservation()
@@ -290,7 +294,10 @@ internal class AgentLocalTools(
                 }
                 "open_uri" -> {
                     guiTools.clearObservation()
-                    textResult(appLaunchTools.openUri(args))
+                    guiTools.afterTransition(
+                        raw = appLaunchTools.openUri(args),
+                        generation = guiGeneration,
+                    )
                 }
                 AppFunctionsTool.TOOL_NAME -> {
                     val action = args.optString("action").trim().lowercase(Locale.ROOT)
@@ -315,26 +322,26 @@ internal class AgentLocalTools(
                     guiControl?.release()
                     textResult(JSONObject().put("ok", true).put("tool", "release_gui").toString())
                 }
-                "tap" -> guiTools.afterAction(guiTools.tap(args))
-                "tap_area" -> guiTools.afterAction(guiTools.tapArea(args))
-                "tap_element" -> guiTools.afterAction(guiTools.tapElement(args))
-                "long_press" -> guiTools.afterAction(guiTools.longPress(args))
-                "long_press_element" -> guiTools.afterAction(guiTools.longPressElement(args))
-                "swipe" -> guiTools.afterAction(guiTools.swipe(args))
-                "scroll" -> guiTools.afterAction(guiTools.scroll(args))
-                "scroll_element" -> guiTools.afterAction(guiTools.scrollElement(args))
-                "type_text" -> guiTools.afterAction(guiTools.typeText(args))
+                "tap" -> guiTools.afterAction(guiTools.tap(args), guiGeneration)
+                "tap_area" -> guiTools.afterAction(guiTools.tapArea(args), guiGeneration)
+                "tap_element" -> guiTools.afterAction(guiTools.tapElement(args), guiGeneration)
+                "long_press" -> guiTools.afterAction(guiTools.longPress(args), guiGeneration)
+                "long_press_element" -> guiTools.afterAction(guiTools.longPressElement(args), guiGeneration)
+                "swipe" -> guiTools.afterAction(guiTools.swipe(args), guiGeneration)
+                "scroll" -> guiTools.afterAction(guiTools.scroll(args), guiGeneration)
+                "scroll_element" -> guiTools.afterAction(guiTools.scrollElement(args), guiGeneration)
+                "type_text" -> guiTools.afterAction(guiTools.typeText(args), guiGeneration)
                 // 旧会话或旧入口仍可能请求这些工具名；保留执行路径，但不再出现在模型目录里。
-                "input_text" -> guiTools.afterAction(guiTools.inputText(args))
-                "replace_text" -> guiTools.afterAction(guiTools.replaceText(args))
-                "clear_text" -> guiTools.afterAction(guiTools.clearText(args))
+                "input_text" -> guiTools.afterAction(guiTools.inputText(args), guiGeneration)
+                "replace_text" -> guiTools.afterAction(guiTools.replaceText(args), guiGeneration)
+                "clear_text" -> guiTools.afterAction(guiTools.clearText(args), guiGeneration)
                 "set_clipboard" -> textResult(guiTools.setClipboard(args))
                 "get_clipboard" -> textResult(guiTools.getClipboard())
-                "paste_text" -> guiTools.afterAction(guiTools.pasteText(args))
-                "press_key" -> guiTools.afterAction(guiTools.pressKey(args))
-                "wait" -> textResult(guiTools.waitMs(args))
-                "wait_for_text" -> textResult(guiTools.waitForText(args))
-                "wait_for_package" -> textResult(guiTools.waitForPackage(args))
+                "paste_text" -> guiTools.afterAction(guiTools.pasteText(args), guiGeneration)
+                "press_key" -> guiTools.afterAction(guiTools.pressKey(args), guiGeneration)
+                "wait" -> guiTools.afterAction(guiTools.waitMs(args), guiGeneration)
+                "wait_for_text" -> guiTools.afterAction(guiTools.waitForText(args), guiGeneration)
+                "wait_for_package" -> guiTools.afterAction(guiTools.waitForPackage(args), guiGeneration)
                 "open_system_panel" -> textResult(guiTools.openSystemPanel(args))
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(effectiveName, args)

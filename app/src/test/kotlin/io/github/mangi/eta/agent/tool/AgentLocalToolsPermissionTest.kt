@@ -431,6 +431,92 @@ class AgentLocalToolsPermissionTest {
     }
 
     @Test
+    fun waitPublishesAfterObservationWithGuiGenerationForImmediateFollowUp() {
+        val coordinator = GuiControlCoordinator()
+        val control = coordinator.openRun("gui-wait", AgentRunController())
+        var received: AgentScreenObservationContract.Options? = null
+        val tools = tools(
+            guiControl = control,
+            screenObservationProvider = { options ->
+                received = options
+                observation("o-after-wait", options.includeScreenshot)
+            },
+            beforeToolExecution = { name ->
+                if (name == "wait") ToolExecutionDecision.Allow
+                else ToolExecutionDecision.Reject("ACTION_REACHED", "动作执行前测试边界")
+            },
+        )
+        tools.use {
+            val waitResult = JSONObject(
+                it.execute(AgentModelClient.ToolCall("wait-1", "wait", """{"duration_ms":100}""")).content,
+            )
+            assertTrue(waitResult.getBoolean("ok"))
+            assertEquals("o-after-wait", waitResult.getJSONObject("after").getString("observation_id"))
+            assertFalse(checkNotNull(received).includeScreenshot)
+            assertEquals(AgentScreenObservationContract.DEFAULT_MAX_NODES, checkNotNull(received).maxNodes)
+            val tapResult = JSONObject(
+                it.execute(
+                    AgentModelClient.ToolCall("tap-1", "tap", """{"x":10,"y":20,"coordinate_space":"screen"}"""),
+                ).content,
+            )
+            assertEquals("ACTION_REACHED", tapResult.getString("code"))
+        }
+    }
+
+    @Test
+    fun afterActionWithAutoFallbackScreenshotPublishesCoordinateSpaceAndReturnsImage() {
+        val coordinator = GuiControlCoordinator()
+        val control = coordinator.openRun("gui-wechat-fallback", AgentRunController())
+        val fallbackImage = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,AA==",
+            mimeType = "image/jpeg",
+            bytes = 2,
+            width = 576,
+            height = 1_280,
+            source = "screen",
+        )
+        val tools = tools(
+            guiControl = control,
+            screenObservationProvider = {
+                RootShellDeviceController.Observation(
+                    content = JSONObject()
+                        .put("ok", true)
+                        .put("ui_tree_status", "empty")
+                        .put("ui_tree_note", "节点树无有效元素，已自动附带当前截图兜底")
+                        .toString(),
+                    image = fallbackImage,
+                    elementObservation = null,
+                    coordinateSpace = RootShellDeviceController.CoordinateSpace(
+                        screenWidth = 1_440,
+                        screenHeight = 3_200,
+                        screenshotWidth = 576,
+                        screenshotHeight = 1_280,
+                    ),
+                )
+            },
+            beforeToolExecution = { name ->
+                if (name == "wait") ToolExecutionDecision.Allow
+                else ToolExecutionDecision.Reject("ACTION_REACHED", "动作执行前测试边界")
+            },
+        )
+        tools.use {
+            val waitResult = it.execute(AgentModelClient.ToolCall("wait-1", "wait", """{"duration_ms":100}"""))
+            val json = JSONObject(waitResult.content)
+            assertTrue(json.getBoolean("ok"))
+            assertEquals(listOf(fallbackImage), waitResult.images)
+            assertTrue(json.getJSONObject("after").getJSONObject("screenshot").getBoolean("attached"))
+
+            // 空树自动兜底截图同步绑定了 guiGeneration，下一步可直接用坐标点击而无需再 observe_screen。
+            val tapResult = JSONObject(
+                it.execute(
+                    AgentModelClient.ToolCall("tap-1", "tap", """{"x":639,"y":945,"coordinate_space":"normalized"}"""),
+                ).content,
+            )
+            assertEquals("ACTION_REACHED", tapResult.getString("code"))
+        }
+    }
+
+    @Test
     fun disabledIndividualToolReturnsToolDisabledErrorCode() {
         val tools = AgentLocalTools(
             context = RuntimeEnvironment.getApplication() as Context,

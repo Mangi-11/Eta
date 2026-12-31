@@ -91,7 +91,19 @@ internal object AgentImageCodec {
         source: String,
     ): AgentModelClient.ModelImage = AgentModelImageEncoder.screen(bitmap, source)
 
-    /** 助理与 GUI 截图共用原始像素合同。 */
+    /** GUI 自动化截图走轻量化缩放 JPEG，与需要原图细节的助理识屏解耦。 */
+    fun fromGuiScreenBitmap(
+        bitmap: Bitmap,
+        source: String,
+    ): AgentModelClient.ModelImage = AgentModelImageEncoder.guiScreen(bitmap, source)
+
+    fun fromGuiScreenBytes(
+        bytes: ByteArray,
+        source: String,
+        mimeHint: String = "image/png",
+    ): AgentModelClient.ModelImage = AgentModelImageEncoder.guiScreenBytes(bytes, source, mimeHint)
+
+    /** 助理识屏保持原始像素合同。 */
     fun fromScreenContextBitmap(
         bitmap: Bitmap,
         source: String,

@@ -19,6 +19,7 @@ internal class AgentContextCompactor(
     private val roleplay: Boolean = false,
     private val mainTools: List<AgentToolDefinition>? = null,
     private val mainSessionId: String? = null,
+    private val mainToolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
     private val enableCacheReuse: Boolean = false,
     private val subagentsDigestProvider: (() -> String)? = null,
@@ -108,6 +109,19 @@ internal class AgentContextCompactor(
             null
         }
 
+        val prefixToolResultImages = if (mainPrefixMessages != null && mainToolResultImages.isNotEmpty()) {
+            val activeKeys = hashSetOf<String>()
+            mainPrefixMessages.asSequence()
+                .filterIsInstance<AgentMessage.ToolResult>()
+                .forEach { msg ->
+                    if (msg.toolCallId.isNotBlank()) activeKeys += msg.toolCallId
+                    if (msg.messageId.isNotBlank()) activeKeys += msg.messageId
+                }
+            mainToolResultImages.filterKeys { it in activeKeys }
+        } else {
+            emptyMap()
+        }
+
         val summaryResult = AgentContextSummarizer(
             config = config,
             provider = provider,
@@ -116,6 +130,7 @@ internal class AgentContextCompactor(
             mainPrefixMessages = mainPrefixMessages,
             mainTools = mainTools,
             mainSessionId = mainSessionId,
+            mainToolResultImages = prefixToolResultImages,
             hasProtectedUser = protectedUser != null,
             hasRetainedTail = plan.hasRetainedTail,
             modelRetry = summaryRetry,

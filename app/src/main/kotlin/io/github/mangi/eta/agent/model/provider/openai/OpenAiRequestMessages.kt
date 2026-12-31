@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.model.AgentMessageTransforms
 import io.github.mangi.eta.agent.model.AgentUserContentPart
 import io.github.mangi.eta.agent.model.ProviderReplayOrigin
 import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.OpenAiChatProtocolCompat
 import io.github.mangi.eta.agent.model.provider.OpenAiChatThinkingFormat
@@ -19,11 +20,13 @@ internal object OpenAiRequestMessages {
         targetOrigin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.CHAT_COMPLETIONS),
         supportsImages: Boolean = true,
         compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONArray {
         val normalized = AgentMessageTransforms.prepareForProvider(
             messages = source,
             targetOrigin = targetOrigin,
             supportsImages = supportsImages,
+            toolResultImages = toolResultImages,
             chatToolCallIdFormat = compat.toolCallIdFormat,
         )
         val system = collectInstructions(normalized)
@@ -32,17 +35,40 @@ internal object OpenAiRequestMessages {
             if (system.isNotBlank()) {
                 out.put(JSONObject().put("role", instructionRole).put("content", system))
             }
-            for (message in normalized) {
-                when (message) {
-                    is AgentMessage.System -> Unit
-                    is AgentMessage.User -> out.put(serializeChatUser(message))
-                    is AgentMessage.Assistant -> out.put(serializeChatAssistant(message, compat))
-                    is AgentMessage.ToolResult -> out.put(
-                        JSONObject()
-                            .put("role", "tool")
-                            .put("tool_call_id", message.toolCallId)
-                            .put("content", message.content),
-                    )
+            var index = 0
+            while (index < normalized.size) {
+                when (val message = normalized[index]) {
+                    is AgentMessage.System -> index++
+                    is AgentMessage.User -> {
+                        out.put(serializeChatUser(message))
+                        index++
+                    }
+                    is AgentMessage.Assistant -> {
+                        out.put(serializeChatAssistant(message, compat))
+                        index++
+                    }
+                    is AgentMessage.ToolResult -> {
+                        val batchImages = mutableListOf<AgentModelClient.ModelImage>()
+                        while (index < normalized.size && normalized[index] is AgentMessage.ToolResult) {
+                            val toolMsg = normalized[index] as AgentMessage.ToolResult
+                            val content = if (toolMsg.content.isBlank() && toolMsg.images.isNotEmpty()) {
+                                "(see attached image)"
+                            } else {
+                                toolMsg.content
+                            }
+                            out.put(
+                                JSONObject()
+                                    .put("role", "tool")
+                                    .put("tool_call_id", toolMsg.toolCallId)
+                                    .put("content", content),
+                            )
+                            toolMsg.images.filterTo(batchImages) { it.reference.isNotBlank() }
+                            index++
+                        }
+                        if (batchImages.isNotEmpty()) {
+                            out.put(serializeToolResultImagesUser(batchImages))
+                        }
+                    }
                 }
             }
         }
@@ -98,6 +124,21 @@ internal object OpenAiRequestMessages {
         return JSONObject()
             .put("role", "user")
             .put("content", content)
+    }
+
+    private fun serializeToolResultImagesUser(images: List<AgentModelClient.ModelImage>): JSONObject {
+        val parts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", "Attached image(s) from tool result:"))
+        images.forEach { image ->
+            parts.put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", image.reference)),
+            )
+        }
+        return JSONObject()
+            .put("role", "user")
+            .put("content", parts)
     }
 
     private val DEFAULT_CHAT_COMPAT = OpenAiChatProtocolCompat(

@@ -109,6 +109,43 @@ class AgentImageCodecTest {
     }
 
     @Test
+    fun guiScreenBitmapScalesToCompactJpegWithinBudget() {
+        val bitmap = patternedBitmap(width = 1_440, height = 3_200)
+        try {
+            val fullPng = AgentImageCodec.fromScreenBitmap(bitmap, source = "screen")
+            val guiImage = AgentImageCodec.fromGuiScreenBitmap(bitmap, source = "screen")
+            val width = guiImage.width ?: error("缺少图片宽度")
+            val height = guiImage.height ?: error("缺少图片高度")
+
+            assertEquals("image/jpeg", guiImage.mimeType)
+            assertTrue(guiImage.reference.startsWith("data:image/jpeg;base64,"))
+            org.junit.Assert.assertFalse(guiImage.preserveOriginal)
+            assertEquals(705, width)
+            assertEquals(1_568, height)
+            assertTrue(guiImage.bytes <= ModelImageBudget.GUI_SCREEN_MAX_BYTES)
+            assertTrue("GUI 截图应显著小于无损 PNG：gui=${guiImage.bytes}, png=${fullPng.bytes}", guiImage.bytes < fullPng.bytes)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun guiScreenBytesDecodesAndCompressesToCompactJpeg() {
+        val bitmap = patternedBitmap(width = 1_440, height = 3_200)
+        val rawPng = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            output.toByteArray()
+        }
+        bitmap.recycle()
+
+        val guiImage = AgentImageCodec.fromGuiScreenBytes(rawPng, source = "screen")
+        assertEquals("image/jpeg", guiImage.mimeType)
+        org.junit.Assert.assertFalse(guiImage.preserveOriginal)
+        assertTrue(maxOf(guiImage.width!!, guiImage.height!!) <= ModelImageBudget.GUI_SCREEN_MAX_EDGE_PX)
+        assertTrue(guiImage.bytes <= ModelImageBudget.GUI_SCREEN_MAX_BYTES)
+    }
+
+    @Test
     fun ordinaryAttachmentStillUsesJpegAndKeepsDimensions() {
         val bitmap = patternedBitmap(width = 2_400, height = 1_600)
         val original = ByteArrayOutputStream().use { output ->

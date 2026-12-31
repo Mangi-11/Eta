@@ -96,17 +96,16 @@ internal object AnthropicMessagesRequest {
                             )
                             trailingErrorImageBlocks += PendingBlock(
                                 json = JSONObject().put("type", "text").put("text", split.caption),
-                                isTransient = true,
+                                isTransient = false,
                             )
                             split.images.mapNotNull { convertImageReference(it.reference) }.forEach { img ->
-                                trailingErrorImageBlocks += PendingBlock(json = img, isTransient = true)
+                                trailingErrorImageBlocks += PendingBlock(json = img, isTransient = false)
                             }
                         } else {
-                            val hasImages = toolMsg.images.isNotEmpty()
+                            // 工具结果截图在同会话后续轮次与跨 Run 中按 append-only 保留，可直接作为缓存断点。
                             resultBlocks += PendingBlock(
                                 json = buildToolResultBlock(toolMsg),
-                                // 携带瞬态观察截图的 tool_result 下一轮会恢复为纯文本，不能把缓存断点打在它上面。
-                                isTransient = hasImages,
+                                isTransient = false,
                                 isToolResult = true,
                             )
                         }

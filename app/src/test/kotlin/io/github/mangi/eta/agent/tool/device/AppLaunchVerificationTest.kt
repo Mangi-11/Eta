@@ -63,7 +63,7 @@ class AppLaunchVerificationTest {
 
         assertFalse(result.confirmed)
         assertEquals("unconfirmed", result.launchStatus)
-        assertEquals(1_500L, now)
+        assertEquals(2_500L, now)
     }
 
     @Test

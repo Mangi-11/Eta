@@ -694,12 +694,13 @@ class AgentModelClientLoopTest {
 
         assertFalse(provider.requests[0].toString().contains(screenshot))
         assertTrue(provider.requests[1].toString().contains(screenshot))
-        assertFalse(provider.requests[2].toString().contains(screenshot))
+        // 同一 Run 内保留工具截图，保护 Prompt Cache 前缀稳定并避免跨轮失忆；但绝不写入持久 transcript。
+        assertTrue(provider.requests[2].toString().contains(screenshot))
         assertFalse(result.transcript.any { it.contentJson.contains(screenshot) })
     }
 
     @Test
-    fun newerToolImageReplacesThePreviousTransientObservation() {
+    fun newerToolImageAppendsWithoutEvictingPreviousObservationInRun() {
         val firstImage = "data:image/png;base64,Zmlyc3Q="
         val secondImage = "data:image/png;base64,c2Vjb25k"
         val provider = ScriptedProvider(
@@ -715,7 +716,7 @@ class AgentModelClientLoopTest {
         )
         var observationIndex = 0
 
-        AgentModelClient.complete(
+        val result = AgentModelClient.complete(
             config = modelConfig(),
             prompt = "连续观察",
             toolExecutor = AgentModelClient.ToolExecutor {
@@ -736,8 +737,9 @@ class AgentModelClientLoopTest {
         )
 
         assertTrue(provider.requests[1].toString().contains(firstImage))
-        assertFalse(provider.requests[2].toString().contains(firstImage))
+        assertTrue(provider.requests[2].toString().contains(firstImage))
         assertTrue(provider.requests[2].toString().contains(secondImage))
+        assertFalse(result.transcript.any { it.contentJson.contains(firstImage) || it.contentJson.contains(secondImage) })
     }
 
     @Test
@@ -1019,7 +1021,7 @@ class AgentModelClientLoopTest {
         assertEquals(List(3) { "conversation-retry" }, sessions)
         assertEquals(requests[1], requests[2])
         assertTrue(requests[2].toString().contains("data:image/png"))
-        assertFalse(messages.toString().contains("data:image/png"))
+        assertTrue(messages.toString().contains("data:image/png"))
         assertFalse(messages.toString().contains("半截"))
         assertEquals("先观察观察成功", result.reasoningContent)
         assertEquals(listOf(1, 2, 3), events.filterIsInstance<AgentEvent.RoundStarted>().map { it.round })
@@ -1182,20 +1184,91 @@ class AgentModelClientLoopTest {
 
         val round2 = provider.requests[1]
         val round3 = provider.requests[2]
-        // Round 2 尾部顺序必须为 [ToolResult, User(STEERING), User(OBSERVATION)]，瞬态截图留在最末位。
+        // Round 2 尾部顺序为 [ToolResult, User(OBSERVATION), User(STEERING)]，截图与插话均按 append-only 追加。
         assertTrue(round2.fromEnd(3) is AgentMessage.ToolResult)
-        assertEquals(AgentUserTurnOrigin.STEERING, (round2.fromEnd(2) as AgentMessage.User).origin)
-        assertEquals(AgentUserTurnOrigin.OBSERVATION, (round2.fromEnd(1) as AgentMessage.User).origin)
-        // Round 3 摘除瞬态截图后，到 STEERING 为止的整个前缀与 Round 2 逐条完全一致。
-        val stablePrefixLength = round2.size - 1
-        assertTrue(round3.size > stablePrefixLength)
-        for (index in 0 until stablePrefixLength) {
+        assertEquals(AgentUserTurnOrigin.OBSERVATION, (round2.fromEnd(2) as AgentMessage.User).origin)
+        assertEquals(AgentUserTurnOrigin.STEERING, (round2.fromEnd(1) as AgentMessage.User).origin)
+        // Round 3 完整保留 Round 2 的整个前缀（包含观察截图与 STEERING），确保跨轮 100% 命中 Prompt Cache。
+        assertTrue(round3.size > round2.size)
+        for (index in round2.indices) {
             assertEquals(
                 "第 $index 条消息前缀应保持稳定以命中缓存",
                 round2[index],
                 round3[index],
             )
         }
+    }
+
+    @Test
+    fun toolResultImagesStayRetainedAcrossRoundsForPromptCacheAndMultiPageRecall() {
+        val shot1 = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,AA==",
+            mimeType = "image/jpeg",
+            bytes = 2,
+            width = 576,
+            height = 1_280,
+            source = "screen",
+        )
+        val shot2 = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,BB==",
+            mimeType = "image/jpeg",
+            bytes = 2,
+            width = 576,
+            height = 1_280,
+            source = "screen",
+        )
+        val seenToolImages = mutableListOf<Map<String, List<AgentModelClient.ModelImage>>>()
+        var round = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "retained-tool-images"
+            override val capabilities: ProviderCapabilities = ProviderCapabilities(
+                endpoint = EndpointKind.GEMINI_GENERATE_CONTENT,
+                toolResultImages = true,
+            )
+
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                seenToolImages += request.toolResultImages
+                round += 1
+                return when (round) {
+                    1 -> ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("obs_1", "observe_screen", """{"include_screenshot":true}""")),
+                        ),
+                    )
+                    2 -> ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("obs_2", "observe_screen", """{"include_screenshot":true}""")),
+                        ),
+                    )
+                    else -> ProviderResponse(assistant(content = "对比完成", finishReason = "stop"))
+                }
+            }
+        }
+
+        val result = AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "对比两页截图",
+            toolExecutor = AgentModelClient.ToolExecutor { call ->
+                when (call.id) {
+                    "obs_1" -> AgentModelClient.ToolResult("""{"ok":true,"observation_id":"o1"}""", images = listOf(shot1))
+                    "obs_2" -> AgentModelClient.ToolResult("""{"ok":true,"observation_id":"o2"}""", images = listOf(shot2))
+                    else -> AgentModelClient.ToolResult("""{"ok":true}""")
+                }
+            },
+            provider = provider,
+        )
+
+        assertEquals("对比完成", result.content)
+        assertEquals(3, seenToolImages.size)
+        assertTrue(seenToolImages[0].isEmpty())
+        assertEquals(mapOf("obs_1" to listOf(shot1)), seenToolImages[1])
+        assertEquals(mapOf("obs_1" to listOf(shot1), "obs_2" to listOf(shot2)), seenToolImages[2])
     }
 
     @Test

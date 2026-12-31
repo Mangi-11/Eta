@@ -195,6 +195,9 @@ internal class RootShellDeviceController(
         }
         val observedPkg = focus.optString("package")
         val excludedPackages = screenshotExcludedPackages()
+        val hasSemanticText = nodes.any {
+            it.text.isNotBlank() || it.desc.isNotBlank() || it.hint.isNotBlank()
+        }
         val autoScreenshotFallback = ScreenObservationMetadata.shouldAutoAttachScreenshot(
             includeScreenshotRequested = includeScreenshot,
             includeUiTree = includeUiTree,
@@ -202,6 +205,7 @@ internal class RootShellDeviceController(
             supportsImageInput = supportsImageInput(),
             isExcludedPackage = observedPkg.isNotBlank() && observedPkg in excludedPackages,
             allowAutoFallback = allowAutoScreenshotFallback,
+            hasSemanticText = hasSemanticText,
         )
         val shouldCaptureScreenshot = includeScreenshot || autoScreenshotFallback
         val capture = if (shouldCaptureScreenshot) captureScreenshot(displayId) else ScreenCapture.notRequested()
@@ -218,7 +222,8 @@ internal class RootShellDeviceController(
         }
         val baseTreeNote = ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null)
         val finalTreeNote = if (autoScreenshotFallback && image != null) {
-            "$baseTreeNote；节点树无有效元素，已自动附带当前截图兜底，请结合截图与 normalized（0–999）坐标操作"
+            val reason = if (nodes.isEmpty()) "节点树无有效元素" else "节点树缺少可见文字语义"
+            "$baseTreeNote；$reason，已自动附带当前截图兜底，请结合截图与 normalized（0–999）坐标操作"
         } else {
             baseTreeNote
         }
@@ -424,7 +429,11 @@ internal class RootShellDeviceController(
         )
     }
 
-    fun inputText(text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
+    fun inputText(
+        text: String,
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        settleAfter: Boolean = true,
+    ): String {
         if (text.isEmpty()) return errorJson("INVALID_ARGUMENT", "text 不能为空")
         if (text.length > MAX_INPUT_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "input_text 最多支持 $MAX_INPUT_TEXT_CHARS 个字符")
@@ -433,7 +442,7 @@ internal class RootShellDeviceController(
             val settleAnchor = service.currentUiActivitySequence()
             val result = service.inputTextFocused(text, displayId = displayId)
             if (result.ok) {
-                waitForUiSettle("input_text", service, settleAnchor)
+                if (settleAfter) waitForUiSettle("input_text", service, settleAnchor)
                 return nodeActionJson("input_text", result)
             }
             return nodeActionJson("input_text", result)
@@ -449,6 +458,7 @@ internal class RootShellDeviceController(
         index: Int?,
         observation: ElementObservation?,
         displayId: Int = Display.DEFAULT_DISPLAY,
+        settleAfter: Boolean = true,
     ): String {
         if (text.length > MAX_REPLACE_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "replace_text 最多支持 $MAX_REPLACE_TEXT_CHARS 个字符")
@@ -458,7 +468,7 @@ internal class RootShellDeviceController(
             val snapshot = observation?.accessibilitySnapshot
             val result = service.setTextNode(snapshot, index, text, displayId = displayId)
             if (result.ok) {
-                waitForUiSettle("replace_text", service, settleAnchor)
+                if (settleAfter) waitForUiSettle("replace_text", service, settleAnchor)
                 return nodeActionJson("replace_text", result)
             }
             return nodeActionJson("replace_text", result)
@@ -709,7 +719,6 @@ internal class RootShellDeviceController(
                     .put("tool", "wait_for_text")
                     .put("attempts", attempts)
                     .put("matched_node", matchedNode)
-                    .put("note", "等待查询不会发布元素快照；如需节点动作，请重新调用 observe_screen")
                     .toString()
             }
             Thread.sleep(350)
@@ -827,6 +836,7 @@ internal class RootShellDeviceController(
     fun pasteText(
         text: String,
         displayId: Int = Display.DEFAULT_DISPLAY,
+        settleAfter: Boolean = true,
     ): String {
         if (text.length > MAX_CLIPBOARD_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "paste_text 最多支持 $MAX_CLIPBOARD_TEXT_CHARS 个字符")
@@ -835,7 +845,7 @@ internal class RootShellDeviceController(
             val settleAnchor = service.currentUiActivitySequence()
             val result = service.pasteText(text, displayId = displayId)
             if (result.ok) {
-                waitForUiSettle("input_text", service, settleAnchor)
+                if (settleAfter) waitForUiSettle("input_text", service, settleAnchor)
                 return nodeActionJson("paste_text", result)
             }
             return nodeActionJson("paste_text", result)
@@ -883,7 +893,7 @@ internal class RootShellDeviceController(
             if (vdBitmap != null) {
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(vdBitmap, source = "screen")
+                        AgentImageCodec.fromGuiScreenBitmap(vdBitmap, source = "screen")
                     }.getOrNull()
                 } finally {
                     vdBitmap.recycle()
@@ -904,7 +914,7 @@ internal class RootShellDeviceController(
             if (a11yBitmap != null) {
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(a11yBitmap, source = "screen")
+                        AgentImageCodec.fromGuiScreenBitmap(a11yBitmap, source = "screen")
                     }.getOrNull()
                 } finally {
                     a11yBitmap.recycle()
@@ -935,7 +945,7 @@ internal class RootShellDeviceController(
                 val capturedAt = SystemClock.elapsedRealtime()
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(bitmap, source = "screen")
+                        AgentImageCodec.fromGuiScreenBitmap(bitmap, source = "screen")
                     }.onFailure { throwable ->
                         logger.warn(
                             "Agent device action=encode_screenshot outcome=failed " +
@@ -1016,7 +1026,7 @@ internal class RootShellDeviceController(
         }
         val encodeStartedAt = SystemClock.elapsedRealtime()
         val image = runCatching {
-            AgentImageCodec.fromScreenBytes(result.output, source = "screen")
+            AgentImageCodec.fromGuiScreenBytes(result.output, source = "screen")
         }.onFailure { throwable ->
             logger.warn(
                 "Agent device action=encode_screenshot outcome=failed source=root " +

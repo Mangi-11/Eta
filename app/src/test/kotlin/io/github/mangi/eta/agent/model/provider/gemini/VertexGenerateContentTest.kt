@@ -315,7 +315,7 @@ class VertexGenerateContentTest {
     }
 
     @Test
-    fun agentLoopAttachesImagesToTheirCallsForOnlyTheNextRequest() {
+    fun agentLoopRetainsToolImagesAcrossRoundsEvenWhenProviderReusesCallId() {
         val sent = mutableListOf<JSONArray>()
         val cfg = config().copy(hostedWebSearchEnabled = true)
         val provider = object : AgentProviderClient by VertexGenerateContentProvider {
@@ -364,7 +364,8 @@ class VertexGenerateContentTest {
         val firstBatch = responseParts(sent[1], 2)
         assertEquals(listOf("a", "b"), firstBatch.map { it.getString("id") })
         assertEquals(listOf("AA==", "AQ=="), firstBatch.map(::imageData))
-        assertTrue(responseParts(sent[2], 2).none { it.has("parts") })
+        // 前轮工具截图按 append-only 保留以维持前缀缓存，且后续轮复用 id="a" 时不覆盖首轮截图
+        assertEquals(listOf("AA==", "AQ=="), responseParts(sent[2], 2).map(::imageData))
         assertEquals("AQ==", imageData(responseParts(sent[2], 4).single()))
         assertEquals("已完成", result.content)
         val transcript = AgentConversationCodec.encodeTranscriptForStorage(result.transcript)
@@ -453,7 +454,7 @@ class VertexGenerateContentTest {
         assertFalse(round2SteerParts.getJSONObject(0).has("functionResponse"))
         assertTrue(round2SteerParts.getJSONObject(0).getString("text").contains("改成只分析第二个结果"))
 
-        // Round 3（多轮续接 + 单工具调用 + 第二次 steering）：前轮图片已摘除，本轮工具与 steering 各自独立。
+        // Round 3（多轮续接 + 单工具调用 + 第二次 steering）：前轮图片按 append-only 保留，本轮工具与 steering 各自独立。
         val round3 = sent[2]
         assertEquals(7, round3.length())
         assertEquals(
@@ -461,8 +462,16 @@ class VertexGenerateContentTest {
             (0 until round3.length()).map { round3.getJSONObject(it).getString("role") },
         )
         val round3FirstBatch = round3.getJSONObject(2).getJSONArray("parts")
-        assertFalse(round3FirstBatch.getJSONObject(0).getJSONObject("functionResponse").has("parts"))
-        assertFalse(round3FirstBatch.getJSONObject(1).getJSONObject("functionResponse").has("parts"))
+        assertEquals(
+            "AA==",
+            round3FirstBatch.getJSONObject(0).getJSONObject("functionResponse").getJSONArray("parts").getJSONObject(0)
+                .getJSONObject("inlineData").getString("data"),
+        )
+        assertEquals(
+            "AQ==",
+            round3FirstBatch.getJSONObject(1).getJSONObject("functionResponse").getJSONArray("parts").getJSONObject(0)
+                .getJSONObject("inlineData").getString("data"),
+        )
         assertTrue(round3.getJSONObject(3).getJSONArray("parts").getJSONObject(0).getString("text").contains("改成只分析第二个结果"))
 
         val round3SingleResp = round3.getJSONObject(5).getJSONArray("parts").getJSONObject(0).getJSONObject("functionResponse")

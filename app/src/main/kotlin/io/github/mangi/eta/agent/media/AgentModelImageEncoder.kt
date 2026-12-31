@@ -49,10 +49,20 @@ internal data class ModelImageBudget(
         const val DEFAULT_JPEG_QUALITY = 95
         const val ANTHROPIC_MAX_BYTES = 3_670_016
         const val STANDARD_MAX_BYTES = 8 * 1024 * 1024
+        const val GUI_SCREEN_MAX_EDGE_PX = 1_568
+        const val GUI_SCREEN_MAX_BYTES = 512 * 1024
+        const val GUI_SCREEN_JPEG_QUALITY = 85
 
         val ANTHROPIC = ModelImageBudget(maxEncodedBytes = ANTHROPIC_MAX_BYTES)
         val STANDARD = ModelImageBudget(maxEncodedBytes = STANDARD_MAX_BYTES)
         val DEFAULT = STANDARD
+
+        /** GUI 自动化循环截图预算：坐标已采用 normalized(0-999)，等比缩放到 1568px 级 JPEG 兼顾极小字锐度与低延迟。 */
+        val GUI_SCREEN = ModelImageBudget(
+            maxEncodedBytes = GUI_SCREEN_MAX_BYTES,
+            maxEdgePx = GUI_SCREEN_MAX_EDGE_PX,
+            initialQuality = GUI_SCREEN_JPEG_QUALITY,
+        )
 
         fun forProviderType(providerType: String?): ModelImageBudget =
             if (providerType == ProviderTypes.ANTHROPIC) ANTHROPIC else STANDARD
@@ -154,6 +164,29 @@ internal object AgentModelImageEncoder {
             preserveOriginal = true,
         )
     }
+
+    /** GUI 自动化循环专用截图编码：缩放到长边 1568px 以内并压缩为 JPEG，兼顾小字锐度与低延迟。 */
+    fun guiScreen(
+        bitmap: Bitmap,
+        source: String,
+    ): AgentModelClient.ModelImage = encodeBitmapWithinBudget(
+        bitmap = bitmap,
+        source = source,
+        budget = ModelImageBudget.GUI_SCREEN,
+        flattenAlpha = bitmap.hasAlpha(),
+    )
+
+    fun guiScreenBytes(
+        bytes: ByteArray,
+        source: String,
+        mimeHint: String = "image/png",
+    ): AgentModelClient.ModelImage =
+        attachment(
+            bytes = bytes,
+            source = source,
+            mimeHint = mimeHint,
+            budget = ModelImageBudget.GUI_SCREEN,
+        ) ?: error("无法解码屏幕截图")
 
     /** 文件工具图片在发送模型前流式采样并按目标渠道预算编码为 JPEG。 */
     fun toolVision(

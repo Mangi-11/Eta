@@ -14,8 +14,9 @@ internal object ScreenObservationMetadata {
     ): Boolean = requested && !accessibilityConnected && rootAvailable && !virtualDisplay
 
     /**
-     * 自动截图兜底判定：仅在主动 `observe_screen` 请求了节点树、未要求截图、最终树节点为 0、
-     * 当前模型支持视觉且当前前台包未在截屏屏蔽名单中时触发，避免动作后默认观测或纯文本模型误截屏。
+     * 自动截图兜底判定：仅在主动 `observe_screen` 请求了节点树、未要求截图、
+     * 最终树为空或全部为无文本语义的空壳节点（如自绘地图/Canvas）、当前模型支持视觉
+     * 且当前前台包未在截屏屏蔽名单中时触发，避免动作后默认观测或纯文本模型误截屏。
      */
     fun shouldAutoAttachScreenshot(
         includeScreenshotRequested: Boolean,
@@ -24,10 +25,11 @@ internal object ScreenObservationMetadata {
         supportsImageInput: Boolean,
         isExcludedPackage: Boolean,
         allowAutoFallback: Boolean,
+        hasSemanticText: Boolean = uiNodeCount > 0,
     ): Boolean = allowAutoFallback &&
         !includeScreenshotRequested &&
         includeUiTree &&
-        uiNodeCount == 0 &&
+        (uiNodeCount == 0 || !hasSemanticText) &&
         supportsImageInput &&
         !isExcludedPackage
 

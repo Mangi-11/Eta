@@ -383,10 +383,44 @@ class AnthropicMessagesProviderTest {
         val errResult = lastTurn.getJSONObject(1)
         assertTrue(errResult.getBoolean("is_error"))
         assertTrue(errResult.getString("content").contains(AgentMessageTransforms.ERROR_TOOL_IMAGE_PLACEHOLDER))
-        // 缓存断点落在不带瞬态图片的报错文本 tool_result 上，而不是瞬态图片块上
-        assertTrue(errResult.has("cache_control"))
+        // 工具结果图片在同会话内按 append-only 持久保留，缓存断点可直接落在尾部最新图片块上
+        assertFalse(errResult.has("cache_control"))
         assertFalse(lastTurn.getJSONObject(2).has("cache_control"))
-        assertFalse(lastTurn.getJSONObject(3).has("cache_control"))
+        assertTrue(lastTurn.getJSONObject(3).has("cache_control"))
+    }
+
+    @Test
+    fun placesCacheControlBreakpointOnToolResultCarryingRetainedScreenshot() {
+        val screenshot = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,iVBORw0KGgo=",
+            mimeType = "image/jpeg",
+            bytes = 8,
+            source = "screen",
+            preserveOriginal = true,
+        )
+        val assistant = AgentMessage.assistant(
+            toolCalls = listOf(
+                AgentModelClient.ToolCall("toolu_screen", "observe_screen", "{}"),
+            ),
+        )
+        val messages = listOf(
+            AgentMessage.userText("查看当前页面"),
+            assistant,
+            AgentMessage.ToolResult(toolCallId = "toolu_screen", content = """{"ok":true}""", toolName = "observe_screen"),
+        )
+        val body = AnthropicMessagesProvider.buildRequestJson(
+            config = providerRequest("https://api.anthropic.com").config,
+            messages = messages,
+            tools = emptyList(),
+            toolResultImages = mapOf("toolu_screen" to listOf(screenshot)),
+        )
+
+        val lastTurn = body.getJSONArray("messages").getJSONObject(2).getJSONArray("content")
+        assertEquals(1, lastTurn.length())
+        val toolResult = lastTurn.getJSONObject(0)
+        assertEquals("tool_result", toolResult.getString("type"))
+        assertEquals("image", toolResult.getJSONArray("content").getJSONObject(1).getString("type"))
+        assertTrue(toolResult.has("cache_control"))
     }
 
     @Test

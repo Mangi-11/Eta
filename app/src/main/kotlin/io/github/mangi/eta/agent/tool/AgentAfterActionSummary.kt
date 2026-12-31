@@ -28,9 +28,14 @@ internal object AgentAfterActionSummary {
         } else {
             null
         }
-        val note = if (changed == null) {
+        val hasFallbackImage = observation.image != null
+        val note = if (hasFallbackImage) {
             metadata.optString("ui_tree_note").ifBlank {
-                ScreenObservationMetadata.uiTreeNote(status, observation.image != null)
+                "节点树缺少有效文字语义，已自动附带当前截图兜底，可直接结合截图与 normalized（0–999）坐标继续操作"
+            }
+        } else if (changed == null) {
+            metadata.optString("ui_tree_note").ifBlank {
+                ScreenObservationMetadata.uiTreeNote(status, false)
             }
         } else if (changed) {
             "以上为动作后的新界面，可直接用该 observation_id 继续操作；需要更多节点或截图时再调用 observe_screen"
@@ -57,6 +62,18 @@ internal object AgentAfterActionSummary {
             .apply {
                 metadata.optJSONObject("focus")?.let { put("focus", it) }
                 metadata.optString("code").takeIf(String::isNotBlank)?.let { put("code", it) }
+                observation.image?.let { image ->
+                    put(
+                        "screenshot",
+                        JSONObject()
+                            .put("attached", true)
+                            .put("auto_fallback", true)
+                            .put("mime_type", image.mimeType)
+                            .put("bytes", image.bytes)
+                            .put("width", image.width)
+                            .put("height", image.height),
+                    )
+                }
             }
     }
 

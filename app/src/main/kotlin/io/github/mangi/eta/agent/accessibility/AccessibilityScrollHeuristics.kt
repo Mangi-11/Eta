@@ -346,6 +346,14 @@ internal object AccessibilityScrollHeuristics {
         return RootScrollMotionContract.inferScrollDelta(contentDeltas)
     }
 
+    fun hasSubstantialContentTurnover(
+        before: List<ScrollAnchor>,
+        after: List<ScrollAnchor>,
+    ): Boolean = ScrollEvidenceContract.hasSubstantialContentTurnover(
+        beforeAnchorKeys = before.map(ScrollAnchor::key),
+        afterAnchorKeys = after.map(ScrollAnchor::key),
+    )
+
     private fun AccessibilityNodeInfo.directionSupportRank(direction: ScrollDirection): Int {
         val actions = supportedActionIds()
         val hasVertical = VERTICAL_DIRECTION_ACTION_IDS.any(actions::contains)

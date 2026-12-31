@@ -18,12 +18,11 @@ internal object GeminiHistoryFormatter {
         messages: List<AgentMessage>,
         hasNativeReplay: (AgentMessage.Assistant) -> Boolean = { it.replayState != null },
     ): Int {
-        messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
-            .takeIf { it >= 0 }
-            ?.let { return it }
+        val runStartIndex = messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
 
-        // 无显式 isRunStart（如压缩后）但尾部已有当轮原生回放助手时，起点锚定在它之前的用户消息，
-        // 避免后续 steering 补充将正在进行的工具调用链与结果误降级为纯文本历史。
+        // 若历史中已按同模型还原了连续的原生回放助手步骤（早于本轮 isRunStart），或压缩后无显式
+        // isRunStart 但尾部已有原生回放助手，则将起点锚定在最早那段连续原生回放之前的用户消息，
+        // 避免将已具备完整签名的上轮对话降级为纯文本而破坏跨轮前缀缓存。
         val lastHistoryAssistant = messages.indexOfLast {
             it is AgentMessage.Assistant && !hasNativeReplay(it)
         }
@@ -32,8 +31,24 @@ internal object GeminiHistoryFormatter {
             val message = messages[index]
             message is AgentMessage.Assistant && hasNativeReplay(message)
         }
+        if (firstNativeAssistant != null && (runStartIndex < 0 || firstNativeAssistant < runStartIndex)) {
+            for (index in searchFrom until firstNativeAssistant) {
+                val message = messages[index]
+                if (message is AgentMessage.User && !message.isTransientObservation) {
+                    return index
+                }
+            }
+            if (lastHistoryAssistant >= 0) {
+                return firstNativeAssistant
+            }
+        }
+
+        if (runStartIndex >= 0) {
+            return runStartIndex
+        }
+
         if (firstNativeAssistant != null) {
-            for (index in firstNativeAssistant - 1 downTo searchFrom) {
+            for (index in searchFrom until firstNativeAssistant) {
                 val message = messages[index]
                 if (message is AgentMessage.User && !message.isTransientObservation) {
                     return index

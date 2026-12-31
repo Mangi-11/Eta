@@ -13,12 +13,89 @@ internal data class NodeTraversalState(
 )
 
 /**
- * 负责无障碍 UI 节点树的广度查找、深度裁剪收集及节点文本/边界辅助读取。
+ * 负责无障碍 UI 节点树的广度查找、广度分层收集及节点文本/边界辅助读取。
  */
 internal object AccessibilityNodeTreeCollector {
 
+    internal const val MAX_NODE_TEXT_CHARS = 360
+    internal const val MAX_NODE_DESC_CHARS = 240
     private const val MAX_UI_TREE_DEPTH = 24
     private const val MAX_FOCUS_SEARCH_NODES = 512
+    private const val MAX_ATOM_SUBTREE_DEPTH = 6
+    private const val MAX_ATOM_SUBTREE_NODES = 32
+
+    internal sealed interface AtomInspection {
+        data object NotAtomic : AtomInspection
+        data class Atomic(val aggregatedText: String) : AtomInspection
+    }
+
+    private data class TraversalFrame(
+        val node: AccessibilityNodeInfo,
+        val depth: Int,
+        val clickableAncestor: AgentAccessibilityService.NodeActionTarget?,
+        val longClickableAncestor: AgentAccessibilityService.NodeActionTarget?,
+        val scrollableAncestor: AgentAccessibilityService.NodeActionTarget?,
+    )
+
+    /**
+     * 判定可交互容器是否为「原子交互单元」（如筛选芯片、菜单项、纯展示列表卡片）：
+     * 子树规模有界且不包含其他独立可交互控件时，将可见子孙的文本与描述去重聚合到当前节点，
+     * 避免空壳容器占满名额，也避免把一张卡片拆成十几个碎片节点。
+     */
+    internal fun inspectAtomContainer(
+        root: AccessibilityNodeInfo,
+        ensureActive: () -> Unit,
+    ): AtomInspection {
+        if (root.childCount <= 0) return AtomInspection.NotAtomic
+        val parts = linkedSetOf<String>()
+        fun addText(raw: String) {
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty()) parts += trimmed
+        }
+        addText(root.realText())
+        addText(root.contentDescription?.toString().orEmpty())
+
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        val visited = hashSetOf(root)
+        var inspected = 0
+        for (i in 0 until root.childCount) {
+            ensureActive()
+            val child = runCatching { root.getChild(i) }.getOrNull() ?: continue
+            queue.addLast(child to 1)
+        }
+        while (queue.isNotEmpty()) {
+            ensureActive()
+            val (current, depth) = queue.removeFirst()
+            if (!visited.add(current)) continue
+            if (++inspected > MAX_ATOM_SUBTREE_NODES || depth > MAX_ATOM_SUBTREE_DEPTH) {
+                return AtomInspection.NotAtomic
+            }
+            if (!current.isVisibleToUser) continue
+            val isIndependentInteractive = current.isEnabled && (
+                current.isClickable ||
+                    current.isLongClickable ||
+                    current.isEditable ||
+                    current.isCheckable ||
+                    current.hasScrollCapability()
+                )
+            if (isIndependentInteractive) return AtomInspection.NotAtomic
+            addText(current.realText())
+            addText(current.contentDescription?.toString().orEmpty())
+            for (i in 0 until current.childCount) {
+                ensureActive()
+                val child = runCatching { current.getChild(i) }.getOrNull() ?: continue
+                queue.addLast(child to depth + 1)
+            }
+        }
+        val combined = buildString {
+            for (part in parts) {
+                if (isNotEmpty()) append(" · ")
+                append(part)
+                if (length >= MAX_NODE_TEXT_CHARS) break
+            }
+        }.take(MAX_NODE_TEXT_CHARS)
+        return AtomInspection.Atomic(combined)
+    }
 
     fun findNode(
         node: AccessibilityNodeInfo,
@@ -43,6 +120,11 @@ internal object AccessibilityNodeTreeCollector {
         return null
     }
 
+    /**
+     * 按广度优先（BFS）收集可见节点：
+     * 顶栏、搜索栏、Tab 栏与底部导航通常位于视图树浅层，BFS 可确保它们优先进入节点预算，
+     * 避免被先序 DFS 中排在前面的长列表项吃光名额而截断。
+     */
     fun collectNodes(
         node: AccessibilityNodeInfo,
         out: MutableList<AgentAccessibilityService.IndexedNode>,
@@ -50,73 +132,116 @@ internal object AccessibilityNodeTreeCollector {
         depth: Int,
         traversal: NodeTraversalState,
         ensureActive: () -> Unit,
+        screenBounds: Rect? = null,
         clickableAncestor: AgentAccessibilityService.NodeActionTarget? = null,
         longClickableAncestor: AgentAccessibilityService.NodeActionTarget? = null,
         scrollableAncestor: AgentAccessibilityService.NodeActionTarget? = null,
     ) {
-        ensureActive()
-        if (out.size >= maxNodes) {
-            traversal.truncated = true
-            return
-        }
-        if (depth > MAX_UI_TREE_DEPTH || traversal.visitedNodes >= traversal.maxVisitedNodes) {
-            traversal.truncated = true
-            return
-        }
-        if (!traversal.activePath.add(node)) {
-            traversal.truncated = true
-            return
-        }
-        traversal.visitedNodes++
-        try {
-            // 不可见父节点的后代不会成为可操作目标，尽早裁掉这类大分支。
-            val visible = node.isVisibleToUser
-            if (depth > 0 && !visible) return
+        val queue = ArrayDeque<TraversalFrame>()
+        queue.addLast(
+            TraversalFrame(
+                node = node,
+                depth = depth,
+                clickableAncestor = clickableAncestor,
+                longClickableAncestor = longClickableAncestor,
+                scrollableAncestor = scrollableAncestor,
+            ),
+        )
+        while (queue.isNotEmpty()) {
+            ensureActive()
+            if (out.size >= maxNodes || traversal.visitedNodes >= traversal.maxVisitedNodes) {
+                traversal.truncated = true
+                return
+            }
+            val frame = queue.removeFirst()
+            if (frame.depth > MAX_UI_TREE_DEPTH) {
+                traversal.truncated = true
+                continue
+            }
+            if (!traversal.activePath.add(frame.node)) {
+                continue
+            }
+            traversal.visitedNodes++
 
-            val bounds = node.boundsInScreenRect()
-            val text = node.realText().take(120)
-            val hint = node.hintText?.toString().orEmpty().take(60)
-            val desc = node.contentDescription?.toString().orEmpty().take(120)
-            val clickable = node.isClickable
-            val longClickable = node.isLongClickable
-            val focused = node.isFocused
-            val editable = node.isEditable
-            val password = node.isPassword
-            val enabled = node.isEnabled
+            val current = frame.node
+            // 不可见父节点的后代不会成为可操作目标，尽早裁掉这类大分支。
+            val visible = current.isVisibleToUser
+            if (frame.depth > 0 && !visible) continue
+
+            val bounds = current.boundsInScreenRect()
+            val text = current.realText().take(MAX_NODE_TEXT_CHARS)
+            val hint = current.hintText?.toString().orEmpty().take(60)
+            val desc = current.contentDescription?.toString().orEmpty().take(MAX_NODE_DESC_CHARS)
+            val clickable = current.isClickable
+            val longClickable = current.isLongClickable
+            val focused = current.isFocused
+            val editable = current.isEditable
+            val password = current.isPassword
+            val enabled = current.isEnabled
             val clickTarget = if (clickable && enabled) {
-                AgentAccessibilityService.NodeActionTarget.capture(node)
+                AgentAccessibilityService.NodeActionTarget.capture(current)
             } else {
-                clickableAncestor
+                frame.clickableAncestor
             }
             val longClickTarget = if (longClickable && enabled) {
-                AgentAccessibilityService.NodeActionTarget.capture(node)
+                AgentAccessibilityService.NodeActionTarget.capture(current)
             } else {
-                longClickableAncestor
+                frame.longClickableAncestor
             }
-            val hasScrollCapability = enabled && node.hasScrollCapability()
+            val hasScrollCapability = enabled && current.hasScrollCapability()
             val scrollTarget = if (hasScrollCapability) {
-                AgentAccessibilityService.NodeActionTarget.capture(node)
+                AgentAccessibilityService.NodeActionTarget.capture(current)
             } else {
-                scrollableAncestor
+                frame.scrollableAncestor
             }
-            val useful = text.isNotBlank() ||
-                desc.isNotBlank() ||
-                clickable ||
-                longClickable ||
-                hasScrollCapability ||
+            val onScreen = screenBounds == null || Rect.intersects(bounds, screenBounds)
+            val atomCandidate = visible &&
+                onScreen &&
+                enabled &&
+                (clickable || longClickable) &&
+                !editable &&
+                !hasScrollCapability &&
+                current.childCount > 0
+            val atomInspection = if (atomCandidate) {
+                inspectAtomContainer(current, ensureActive)
+            } else {
+                AtomInspection.NotAtomic
+            }
+            val isAtomic = atomInspection is AtomInspection.Atomic
+            val aggregatedText = (atomInspection as? AtomInspection.Atomic)?.aggregatedText
+            val finalText = if (aggregatedText != null && aggregatedText.isNotBlank()) aggregatedText else text
+            val finalDesc = if (aggregatedText != null && aggregatedText.isNotBlank()) "" else desc
+            val hasOwnSemantics = finalText.isNotBlank() ||
+                finalDesc.isNotBlank() ||
+                hint.isNotBlank() ||
+                editable ||
                 focused ||
-                editable
-            if (visible && bounds.width() > 2 && bounds.height() > 2 && useful) {
+                current.isCheckable
+            // 无自身语义且含独立交互子控件的非滚动外层布局壳不占名额，继续展开子树并透传 clickTarget；
+            // 纯图标原子按钮（isAtomic 且无字）仍保留作为可点击入口。
+            val skipEmptyWrapper = !isAtomic &&
+                !hasOwnSemantics &&
+                !hasScrollCapability &&
+                current.childCount > 0
+            val useful = !skipEmptyWrapper && (
+                hasOwnSemantics ||
+                    clickable ||
+                    longClickable ||
+                    hasScrollCapability
+                )
+            // 动画滑出或 ViewPager 预加载的屏外节点不应占用名额，也不应暴露屏外坐标误导模型；
+            // 但不剪枝其子树，避免某些容器 bounds 异常时漏掉屏内子控件。
+            if (visible && onScreen && bounds.width() > 2 && bounds.height() > 2 && useful) {
                 out += AgentAccessibilityService.IndexedNode(
                     index = out.size,
-                    node = node,
-                    uniqueId = node.uniqueId.orEmpty(),
-                    windowId = node.windowId,
-                    text = text,
-                    desc = desc,
-                    className = node.className?.toString().orEmpty(),
-                    packageName = node.packageName?.toString().orEmpty(),
-                    viewId = node.viewIdResourceName.orEmpty(),
+                    node = current,
+                    uniqueId = current.uniqueId.orEmpty(),
+                    windowId = current.windowId,
+                    text = finalText,
+                    desc = finalDesc,
+                    className = current.className?.toString().orEmpty(),
+                    packageName = current.packageName?.toString().orEmpty(),
+                    viewId = current.viewIdResourceName.orEmpty(),
                     bounds = Rect(bounds),
                     clickable = clickable,
                     longClickable = longClickable,
@@ -125,45 +250,46 @@ internal object AccessibilityNodeTreeCollector {
                     editable = editable,
                     password = password,
                     enabled = enabled,
-                    checked = node.isCheckable.takeIf { it }?.let {
+                    checked = current.isCheckable.takeIf { it }?.let {
                         if (Build.VERSION.SDK_INT >= 36) {
-                            node.checked == AccessibilityNodeInfo.CHECKED_STATE_TRUE
+                            current.checked == AccessibilityNodeInfo.CHECKED_STATE_TRUE
                         } else {
                             @Suppress("DEPRECATION")
-                            node.isChecked
+                            current.isChecked
                         }
                     },
-                    selected = node.isSelected,
+                    selected = current.isSelected,
                     hint = hint,
                     clickTarget = clickTarget,
                     longClickTarget = longClickTarget,
                     scrollTarget = scrollTarget,
+                    aggregatedText = isAtomic && aggregatedText?.isNotBlank() == true,
                 )
-            }
-            for (index in 0 until node.childCount) {
-                ensureActive()
-                if (
-                    out.size >= maxNodes ||
-                    traversal.visitedNodes >= traversal.maxVisitedNodes
-                ) {
-                    traversal.truncated = true
+                if (out.size >= maxNodes) {
+                    if (queue.isNotEmpty() || (!isAtomic && current.childCount > 0)) {
+                        traversal.truncated = true
+                    }
                     return
                 }
-                val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
-                collectNodes(
-                    node = child,
-                    out = out,
-                    maxNodes = maxNodes,
-                    depth = depth + 1,
-                    traversal = traversal,
-                    ensureActive = ensureActive,
-                    clickableAncestor = clickTarget,
-                    longClickableAncestor = longClickTarget,
-                    scrollableAncestor = scrollTarget,
+            }
+            if (isAtomic) continue
+            if (frame.depth >= MAX_UI_TREE_DEPTH) {
+                if (current.childCount > 0) traversal.truncated = true
+                continue
+            }
+            for (index in 0 until current.childCount) {
+                ensureActive()
+                val child = runCatching { current.getChild(index) }.getOrNull() ?: continue
+                queue.addLast(
+                    TraversalFrame(
+                        node = child,
+                        depth = frame.depth + 1,
+                        clickableAncestor = clickTarget,
+                        longClickableAncestor = longClickTarget,
+                        scrollableAncestor = scrollTarget,
+                    ),
                 )
             }
-        } finally {
-            traversal.activePath.remove(node)
         }
     }
 }
@@ -177,6 +303,25 @@ internal fun AccessibilityNodeInfo.boundsInScreenRect(): Rect =
  */
 internal fun AccessibilityNodeInfo.realText(): String =
     if (isShowingHintText) "" else text?.toString().orEmpty()
+
+/**
+ * 校验 ACTION_SET_TEXT 后的预期文本是否已经生效：
+ * 兼容两类定制搜索框行为——未及时清除 isShowingHintText 标志位，或将当前输入值拼入 contentDescription（如 "搜索, 关键词"）。
+ */
+internal fun AccessibilityNodeInfo.matchesAppliedText(expectedText: String): Boolean {
+    if (expectedText.isEmpty()) return realText().isEmpty()
+    val real = realText()
+    if (real == expectedText) return true
+    val rawText = text?.toString().orEmpty()
+    val hint = hintText?.toString().orEmpty()
+    if (rawText == expectedText && rawText != hint) return true
+    // 兼容定制搜索框：isShowingHintText 脏标志位下 realText() 为空（即使 rawText 仍保留旧 hint）但 desc 已更新，
+    // 或复合搜索框把前缀提示与当前输入拼在同一文本中（如 "搜索, 关键词"）。
+    val desc = contentDescription?.toString().orEmpty()
+    if (real.isEmpty() && desc.contains(expectedText)) return true
+    if (real.endsWith(expectedText) && real.length <= expectedText.length + 6) return true
+    return false
+}
 
 internal fun AccessibilityNodeInfo.isUsableInputTarget(): Boolean =
     isEditable && isEnabled && isVisibleToUser

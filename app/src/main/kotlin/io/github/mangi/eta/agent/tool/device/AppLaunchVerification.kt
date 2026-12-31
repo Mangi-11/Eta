@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 /** 启动请求被系统接收不代表目标窗口已经出现；确认只读取目标显示屏，不要求抢占输入焦点。 */
 internal object AppLaunchVerification {
-    private const val TIMEOUT_MILLIS = 1_500L
+    private const val TIMEOUT_MILLIS = 2_500L
     private const val RETRY_INTERVAL_MILLIS = 120L
 
     data class Result(

@@ -115,7 +115,10 @@ internal object AgentMessageTransforms {
         if (toolResultImages.isEmpty()) return messages
         return messages.map { message ->
             if (message is AgentMessage.ToolResult && message.images.isEmpty()) {
-                val attached = toolResultImages[message.toolCallId].orEmpty()
+                val attached = message.messageId.takeIf(String::isNotBlank)
+                    ?.let { toolResultImages[it] }
+                    .orEmpty()
+                    .ifEmpty { toolResultImages[message.toolCallId].orEmpty() }
                 if (attached.isNotEmpty()) message.copy(images = attached) else message
             } else {
                 message
