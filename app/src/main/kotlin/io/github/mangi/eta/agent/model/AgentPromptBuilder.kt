@@ -291,7 +291,7 @@ internal object AgentPromptBuilder {
             appendLine("<gui>")
             appendLine("- 观察默认仅拉取 UI 树；仅在节点为空、目标无法唯一识别或任务依赖图像、地图、二维码等视觉信息时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。")
             appendLine("- 优先用 tap_element/tap_area 与 type_text（中文与长文本直接传入）；列表中查最值、最新或特定条件优先用页面自带筛选/排序控件；成功动作的 after 已附带新界面与 observation_id，直接续用，不要例行调用 observe_screen 或 wait；用户明确要求发送消息时直接完成，不追加二次确认。")
-            appendLine("- 跨应用任务默认在后台虚拟屏静默执行，仅在用户明确要求当面打开时设 display=main；到达付款、验证或安全页面时调用 present_to_user。状态失配或用户接管后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
+            appendLine("- 跨应用任务默认在后台虚拟屏静默执行（目标已在主屏前台时留在主屏，避免抽走当前页面），仅在用户明确要求当面打开时设 display=main；到达付款、验证或安全页面时调用 present_to_user。状态失配或用户接管后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
             appendLine("</gui>")
         }
 
