@@ -187,16 +187,15 @@ class RemoteModelFetcherTest {
         val models = OfficialModelCatalog.enrich(
             provider = provider,
             models = RemoteModelFetcher.parseOpenAiModels(
-                """{"data":[{"id":"qwen3.7-plus"},{"id":"kimi-k2.7-code"},{"id":"kimi-k2.6"}]}"""
+                """{"data":[{"id":"qwen4-max"},{"id":"deepseek-v4.1-flash-1214"}]}"""
             )
         )
 
         val byId = models.associateBy { it.modelId }
-        assertTrue(byId.getValue("qwen3.7-plus").supportsVision)
-        assertTrue(byId.getValue("kimi-k2.7-code").supportsVision)
-        assertTrue(byId.getValue("kimi-k2.6").supportsVision)
-        assertTrue(byId.getValue("kimi-k2.6").supportsTools)
-        assertEquals("Kimi K2.6", byId.getValue("kimi-k2.6").displayName)
+        assertTrue(byId.getValue("qwen4-max").supportsVision)
+        assertTrue(byId.getValue("deepseek-v4.1-flash-1214").supportsVision)
+        assertTrue(byId.getValue("deepseek-v4.1-flash-1214").supportsTools)
+        assertEquals("Qwen4 Max", byId.getValue("qwen4-max").displayName)
     }
 
     @Test
@@ -208,10 +207,10 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.xiaomimimo.com/v1",
                 sourceType = ProviderSourceTypes.MIMO,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"mimo-v2.5"},{"id":"mimo-v2.5-pro"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"mimo-v2.6-flash"},{"id":"mimo-v2.6-pro"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(mimoModels.getValue("mimo-v2.5").supportsVision)
-        assertEquals(1_000_000, mimoModels.getValue("mimo-v2.5-pro").contextWindow)
+        assertTrue(mimoModels.getValue("mimo-v2.6-flash").supportsVision)
+        assertEquals(1_000_000, mimoModels.getValue("mimo-v2.6-pro").contextWindow)
 
         val minimaxModels = OfficialModelCatalog.enrich(
             provider = OpenAiCompatibleProviderSetting(
@@ -220,10 +219,11 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.minimaxi.com/v1",
                 sourceType = ProviderSourceTypes.MINIMAX,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"MiniMax-M3"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"MiniMax-M4"},{"id":"MiniMax-M3.1-Flash"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(minimaxModels.getValue("MiniMax-M3").supportsVision)
-        assertEquals(1_000_000, minimaxModels.getValue("MiniMax-M3").contextWindow)
+        assertTrue(minimaxModels.getValue("MiniMax-M4").supportsVision)
+        assertEquals(1_000_000, minimaxModels.getValue("MiniMax-M4").contextWindow)
+        assertTrue(minimaxModels.getValue("MiniMax-M3.1-Flash").supportsVision)
 
         val stepfunModels = OfficialModelCatalog.enrich(
             provider = OpenAiCompatibleProviderSetting(
@@ -232,9 +232,9 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.stepfun.com/v1",
                 sourceType = ProviderSourceTypes.STEPFUN,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"step-3.7-flash"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"step-5-preview"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(stepfunModels.getValue("step-3.7-flash").supportsVision)
+        assertTrue(stepfunModels.getValue("step-5-preview").supportsVision)
         assertEquals(1, stepfunModels.size)
     }
 
@@ -276,7 +276,7 @@ class RemoteModelFetcherTest {
     @Test
     fun leavesMissingStandardModelMetadataAvailableForCatalogEnrichment() {
         val parsed = RemoteModelFetcher.parseOpenAiModels(
-            """{"data":[{"id":"kimi-k2.7-code","owned_by":"moonshot"}]}"""
+            """{"data":[{"id":"qwen4-max","owned_by":"qwen"}]}"""
         ).single()
 
         assertTrue(parsed.inputModalities.isEmpty())

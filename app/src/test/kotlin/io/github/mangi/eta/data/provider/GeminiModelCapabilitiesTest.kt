@@ -36,11 +36,11 @@ class GeminiModelCapabilitiesTest {
     fun heliumIsTheOnlyAdditionToPreviousCatalogRevision() {
         val provider = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.GEMINI_ID))
         assertEquals(
-            listOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"),
+            listOf("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"),
             OfficialModelCatalog.modelsAddedSince(provider, 4).map { it.modelId },
         )
         assertEquals(
-            listOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen"),
+            listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"),
             OfficialModelCatalog.modelsAddedSince(provider, 5).map { it.modelId },
         )
         assertEquals(
@@ -78,11 +78,10 @@ class GeminiModelCapabilitiesTest {
         val presets = OfficialModelCatalog.modelsForProvider(provider)
         assertEquals(
             listOf(
-                "gemini-helium",
+                "gemini-4-carbon",
                 "gemini-4-neon",
                 "gemini-4-hydrogen",
-                "gemini-4-carbon",
-                "gemini-3.8-flash",
+                "gemini-helium",
             ),
             presets.map { it.modelId },
         )
@@ -120,14 +119,14 @@ class GeminiModelCapabilitiesTest {
             listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
             byId.getValue("gemini-4-carbon").reasoningCapabilities!!.supportedEfforts,
         )
-        assertEquals(
-            listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
-            byId.getValue("gemini-3.8-flash").reasoningCapabilities!!.supportedEfforts,
-        )
-        assertEquals(ReasoningEffort.MEDIUM, byId.getValue("gemini-3.8-flash").reasoningCapabilities!!.defaultEffort)
         // 旧预设已从内置目录移除，但历史能力元数据仍保留兼容。
+        assertFalse("gemini-3.8-flash" in byId)
         assertFalse("gemini-4-argon" in byId)
         assertFalse("gemini-3.5-flash-lite" in byId)
+        assertEquals(
+            ReasoningEffort.MEDIUM,
+            requireNotNull(GeminiModelCapabilities.reasoningCapabilities("gemini-3.8-flash")).defaultEffort,
+        )
         assertEquals(
             ReasoningEffort.MINIMAL,
             requireNotNull(GeminiModelCapabilities.reasoningCapabilities("gemini-3.5-flash-lite")).defaultEffort,
