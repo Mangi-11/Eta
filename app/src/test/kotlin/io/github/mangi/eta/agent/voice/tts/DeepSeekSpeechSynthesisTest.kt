@@ -44,4 +44,17 @@ class DeepSeekSpeechSynthesisTest {
         assertEquals(2 + 2 + 5, deepSeekBillingCharCount("你好Hello"))
         assertTrue(supportsSpeechSession(TtsProvider.DEEPSEEK))
     }
+
+    @Test fun localHttpBaseUrlDerivesCleartextHttpAndWsRequests() {
+        val localConfig = DeepSeekTtsConfig(baseUrl = "http://127.0.0.1:3425/proxy/", voice = "stella")
+        val httpReq = deepSeekTtsRequest(localConfig, "test-key", "你好")
+        assertEquals("http://127.0.0.1:3425/proxy/v1/tools/tts", httpReq.url.toString())
+
+        val wsReq = deepSeekTtsStreamRequest(localConfig, "test-key")
+        assertEquals("http", wsReq.url.scheme)
+        assertEquals("127.0.0.1", wsReq.url.host)
+        assertEquals(3425, wsReq.url.port)
+        assertEquals("/proxy/v1/tools/tts", wsReq.url.encodedPath)
+        assertEquals("stella", wsReq.url.queryParameter("voice_id"))
+    }
 }

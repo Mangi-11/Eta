@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechHttp
 import io.github.mangi.eta.agent.voice.audio.SpeechSegmentAudio
 import io.github.mangi.eta.agent.voice.audio.SpeechSocket
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
+import io.github.mangi.eta.agent.voice.audio.speechWebSocketUrl
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
@@ -75,7 +76,7 @@ internal fun doubaoV3StreamRequest(settings: SpeechSettings, key: String): Reque
         .addPathSegment("streaming-input")
         .build()
     return Request.Builder()
-        .url(httpUrl.toString().replaceFirst("https://", "wss://"))
+        .url(speechWebSocketUrl(httpUrl))
         .header("X-Api-Key", key.trim())
         .header("X-Request-Id", UUID.randomUUID().toString())
         .build()

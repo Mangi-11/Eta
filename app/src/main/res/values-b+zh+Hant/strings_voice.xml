@@ -65,7 +65,7 @@
     <string name="voice_i18n_config_style_too_long">朗讀風格請控制在 500 字以內</string>
     <string name="voice_i18n_config_minimax_speed_range">MiniMax 語速須介於 0.5～2 倍之間</string>
     <string name="voice_i18n_config_oss_bucket_prefix_invalid">請檢查 OSS Bucket 與目錄前綴</string>
-    <string name="voice_i18n_config_base_url_invalid">服務地址須為不含驗證資訊與查詢參數的 HTTPS 位址</string>
+    <string name="voice_i18n_config_base_url_invalid">服務地址須為不含驗證資訊與查詢參數的 HTTPS 位址（本機或區域網路可使用 HTTP）</string>
     <string name="voice_i18n_oss_endpoint_invalid">OSS Endpoint 須為標準地域網域，不包含路徑或連接埠</string>
     <string name="voice_i18n_oss_pending_cleanup_limit">待清理錄音較多，請檢查 OSS 刪除權限後重新啟動 Eta</string>
     <string name="voice_i18n_oss_cleanup_record_failed">無法記錄錄音清理資訊</string>

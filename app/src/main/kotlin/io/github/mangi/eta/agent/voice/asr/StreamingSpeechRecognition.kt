@@ -21,6 +21,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechRecorder
 import io.github.mangi.eta.agent.voice.audio.SpeechSocket
 import io.github.mangi.eta.agent.voice.audio.doubaoHeaders
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
+import io.github.mangi.eta.agent.voice.audio.speechWebSocketUrl
 
 internal suspend fun recognizeSpeechStream(
     settings: SpeechSettings,
@@ -49,7 +50,7 @@ internal fun qwenAsrStreamRequest(settings: SpeechSettings, key: String): Reques
         .addQueryParameter("model", resolved.modelId)
         .build()
     return Request.Builder()
-        .url(httpUrl.toString().replaceFirst("https://", "wss://"))
+        .url(speechWebSocketUrl(httpUrl))
         .header("Authorization", "Bearer ${key.trim()}")
         .build()
 }
@@ -113,7 +114,7 @@ private suspend fun recognizeQwen(
 internal fun doubaoAsrStreamRequest(settings: SpeechSettings, key: String): Request {
     val resolved = SpeechModelCatalog.resolveAsr(settings.copy(asr = AsrProvider.DOUBAO))
     return Request.Builder()
-        .url(speechBaseUrl(settings.doubaoAsr.baseUrl).replaceFirst("https://", "wss://") + "/api/v3/sauc/bigmodel_async")
+        .url(speechWebSocketUrl(speechBaseUrl(settings.doubaoAsr.baseUrl) + "/api/v3/sauc/bigmodel_async"))
         .doubaoHeaders(settings.doubaoAsr, key, resolved.modelId)
         .build()
 }

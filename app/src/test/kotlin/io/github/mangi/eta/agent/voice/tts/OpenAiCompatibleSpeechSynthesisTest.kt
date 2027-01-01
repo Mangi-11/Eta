@@ -146,6 +146,58 @@ class OpenAiCompatibleSpeechSynthesisTest {
         }
     }
 
+    @Test fun localAndLanHttpUrlsWorkForOpenAiTtsAndStreamingWebSockets() {
+        val localOpenAi = openAiCompatibleTtsRequest(
+            OpenAiCompatibleTtsConfig(baseUrl = "http://127.0.0.1:3425/v1/"),
+            "local-key",
+            "你好",
+        )
+        assertEquals("http://127.0.0.1:3425/v1/audio/speech", localOpenAi.url.toString())
+
+        val ipv6Loopback = openAiCompatibleTtsRequest(
+            OpenAiCompatibleTtsConfig(baseUrl = "http://[::1]:3425/v1"),
+            "local-key",
+            "你好",
+        )
+        assertEquals("http://[::1]:3425/v1/audio/speech", ipv6Loopback.url.toString())
+
+        val qwenSettings = SpeechSettings(
+            tts = TtsProvider.QWEN,
+            qwenTts = QwenSpeechConfig(baseUrl = "http://localhost:8080/"),
+            qwenVoice = "Cherry",
+        )
+        val qwenWs = qwenTtsStreamRequest(qwenSettings, "qwen-key")
+        assertEquals("http", qwenWs.url.scheme)
+        assertEquals("localhost", qwenWs.url.host)
+        assertEquals(8080, qwenWs.url.port)
+        assertEquals("/api-ws/v1/realtime", qwenWs.url.encodedPath)
+
+        val doubaoV2Settings = SpeechSettings(
+            tts = TtsProvider.DOUBAO,
+            doubaoTts = DoubaoSpeechConfig(
+                baseUrl = "http://192.168.1.20:8080/gw/",
+                resourceId = "seed-tts-2.0",
+            ),
+            doubaoVoice = "zh_female_vv_uranus_bigtts",
+        )
+        val wsV2 = doubaoTtsStreamRequest(doubaoV2Settings, "key-2")
+        assertEquals("http://192.168.1.20:8080/gw/api/v3/tts/bidirection", wsV2.url.toString())
+
+        val doubaoV3Settings = SpeechSettings(
+            tts = TtsProvider.DOUBAO,
+            doubaoTts = DoubaoSpeechConfig(
+                baseUrl = "http://[fd00::1]:8080/",
+                resourceId = "seed-tts-3.0",
+            ),
+            doubaoVoice = "multi_female_tuanzi_v3_uranus_bigtts",
+        )
+        val wsV3 = doubaoTtsStreamRequest(doubaoV3Settings, "key-3")
+        assertEquals(
+            "http://[fd00::1]:8080/api/v3/text-to-speech/multi_female_tuanzi_v3_uranus_bigtts/streaming-input",
+            wsV3.url.toString(),
+        )
+    }
+
     private fun body(request: Request): JSONObject = JSONObject(
         Buffer().also { request.body!!.writeTo(it) }.readUtf8(),
     )

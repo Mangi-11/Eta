@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.voice.asr
 
-import io.github.mangi.eta.R
-import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechOssConfig
 import java.security.MessageDigest
@@ -10,12 +8,9 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody
-import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
-import io.github.mangi.eta.agent.voice.audio.SpeechFailure
-import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
+import io.github.mangi.eta.agent.voice.audio.speechOssEndpointUrl
 
 internal object OssSpeechSigner {
     private val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
@@ -62,13 +57,7 @@ internal object OssSpeechSigner {
         init(SecretKeySpec(key, "HmacSHA256")); doFinal(value.toByteArray(Charsets.UTF_8))
     }
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
-    private fun objectUrl(config: SpeechOssConfig, key: String) = speechBaseUrl(config.endpoint).toHttpUrl().let { endpoint ->
-        if (endpoint.encodedPath != "/" || endpoint.port != 443) {
-            throw SpeechFailure(
-                SpeechErrorCode.CONFIGURATION,
-                AppStrings.get(R.string.voice_i18n_oss_endpoint_invalid, "OSS Endpoint 须为标准地域域名，不包含路径或端口"),
-            )
-        }
+    private fun objectUrl(config: SpeechOssConfig, key: String) = speechOssEndpointUrl(config.endpoint).let { endpoint ->
         endpoint.newBuilder().host("${config.bucket}.${endpoint.host}")
             .encodedPath("/${encode(key, true)}").build()
     }

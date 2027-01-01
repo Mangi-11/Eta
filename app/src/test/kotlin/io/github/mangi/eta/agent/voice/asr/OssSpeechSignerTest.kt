@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.voice.asr
 
+import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
+import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechOssConfig
 import java.time.Instant
@@ -40,5 +42,27 @@ class OssSpeechSignerTest {
     @Test fun canonicalEncodingUsesUtf8AndPreservesOnlyPathSlashes() {
         assertEquals("a%20b%2Fc%2B%25", OssSpeechSigner.encode("a b/c+%"))
         assertEquals("a%20b/c%2B%25", OssSpeechSigner.encode("a b/c+%", slash = true))
+    }
+
+    @Test fun signerRejectsCleartextHttpCustomPortAndEndpointPath() {
+        for (badEndpoint in listOf(
+            "http://127.0.0.1",
+            "http://127.0.0.1:443",
+            "http://oss-cn-hangzhou.aliyuncs.com",
+            "https://oss-cn-hangzhou.aliyuncs.com:8443",
+            "https://oss-cn-hangzhou.aliyuncs.com/subpath",
+        )) {
+            val error = assertThrows("Expected rejection for: $badEndpoint", SpeechFailure::class.java) {
+                OssSpeechSigner.request(
+                    config.copy(endpoint = badEndpoint),
+                    credentials,
+                    "a.wav",
+                    "PUT",
+                    byteArrayOf(1).toRequestBody("audio/wav".toMediaType()),
+                    now,
+                )
+            }
+            assertEquals(SpeechErrorCode.CONFIGURATION, error.code)
+        }
     }
 }

@@ -20,6 +20,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 import io.github.mangi.eta.agent.voice.audio.SpeechSocket
 import io.github.mangi.eta.agent.voice.audio.doubaoHeaders
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
+import io.github.mangi.eta.agent.voice.audio.speechWebSocketUrl
 
 internal fun supportsSpeechSession(provider: TtsProvider): Boolean =
     supportsSpeechSession(SpeechSettings(tts = provider))
@@ -66,7 +67,7 @@ internal fun qwenTtsStreamRequest(settings: SpeechSettings, key: String): Reques
         .addQueryParameter("model", streamModel)
         .build()
     return Request.Builder()
-        .url(httpUrl.toString().replaceFirst("https://", "wss://"))
+        .url(speechWebSocketUrl(httpUrl))
         .header("Authorization", "Bearer ${key.trim()}")
         .build()
 }
@@ -129,8 +130,9 @@ internal fun doubaoTtsStreamRequest(settings: SpeechSettings, key: String): Requ
     }
     return Request.Builder()
         .url(
-            speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3 = false))
-                .replaceFirst("https://", "wss://") + "/api/v3/tts/bidirection",
+            speechWebSocketUrl(
+                speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3 = false)) + "/api/v3/tts/bidirection",
+            ),
         )
         .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
         .build()

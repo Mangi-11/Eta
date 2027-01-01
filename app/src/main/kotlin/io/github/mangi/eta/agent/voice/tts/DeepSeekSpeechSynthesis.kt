@@ -14,6 +14,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechPcmDecoder
 import io.github.mangi.eta.agent.voice.audio.SpeechSegmentAudio
 import io.github.mangi.eta.agent.voice.audio.SpeechSocket
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
+import io.github.mangi.eta.agent.voice.audio.speechWebSocketUrl
 
 internal suspend fun synthesizeDeepSeek(
     config: DeepSeekTtsConfig,
@@ -63,7 +64,7 @@ internal fun deepSeekTtsStreamRequest(
         .addQueryParameter("format", "pcm")
         .addQueryParameter("filter_markdown", config.filterMarkdown.toString())
         .build()
-    val wsUrl = httpUrl.toString().replaceFirst("https://", "wss://")
+    val wsUrl = speechWebSocketUrl(httpUrl)
     return Request.Builder()
         .url(wsUrl)
         .header("Authorization", "Bearer ${key.trim()}")

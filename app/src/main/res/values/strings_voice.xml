@@ -65,7 +65,7 @@
     <string name="voice_i18n_config_style_too_long">Keep the reading style within 500 characters</string>
     <string name="voice_i18n_config_minimax_speed_range">MiniMax speaking speed must be between 0.5x and 2x</string>
     <string name="voice_i18n_config_oss_bucket_prefix_invalid">Check your OSS bucket name and directory prefix</string>
-    <string name="voice_i18n_config_base_url_invalid">Base URL must be an HTTPS URL without credentials or query parameters</string>
+    <string name="voice_i18n_config_base_url_invalid">Base URL must be an HTTPS URL without credentials or query parameters (HTTP is allowed for localhost or LAN)</string>
     <string name="voice_i18n_oss_endpoint_invalid">OSS endpoint must be a standard regional domain without a path or port</string>
     <string name="voice_i18n_oss_pending_cleanup_limit">Too many recordings are pending cleanup. Check OSS delete permissions and restart Eta.</string>
     <string name="voice_i18n_oss_cleanup_record_failed">Unable to record recording cleanup info</string>

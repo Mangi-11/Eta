@@ -12,13 +12,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 import io.github.mangi.eta.agent.voice.audio.SpeechHttp
+import io.github.mangi.eta.agent.voice.audio.isLocalOrPrivateSpeechHost
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
 
 internal suspend fun recognizeSpeechFile(
@@ -136,8 +138,10 @@ private suspend fun awaitQwenFileTranscript(base: String, key: String, task: Str
         when (result.getString("task_status")) {
             "PENDING", "RUNNING" -> Unit
             "SUCCEEDED" -> {
-                val url = result.getJSONObject("result").getString("transcription_url")
-                    .toHttpUrl().newBuilder().scheme("https").build()
+                val url = qwenFileTranscriptionUrl(
+                    rawUrl = result.getJSONObject("result").getString("transcription_url"),
+                    baseUrl = base,
+                )
                 // 下载签名结果链接时不附带百炼认证，避免凭据随跨域请求外传。
                 val transcription = SpeechHttp.json(Request.Builder().url(url).build())
                 return fileTranscript(transcription)
@@ -153,6 +157,20 @@ private suspend fun awaitQwenFileTranscript(base: String, key: String, task: Str
             )
         }
     }
+}
+
+internal fun qwenFileTranscriptionUrl(rawUrl: String, baseUrl: String): HttpUrl {
+    val parsed = rawUrl.trim().toHttpUrlOrNull()
+        ?: throw SpeechFailure(
+            SpeechErrorCode.PROTOCOL,
+            AppStrings.get(R.string.voice_i18n_service_unreadable_data, "语音服务返回了无法处理的数据"),
+        )
+    if (parsed.isHttps) return parsed
+    val baseHost = baseUrl.trim().toHttpUrlOrNull()?.host
+    if (baseHost != null && isLocalOrPrivateSpeechHost(baseHost) && isLocalOrPrivateSpeechHost(parsed.host)) {
+        return parsed
+    }
+    return parsed.newBuilder().scheme("https").build()
 }
 
 internal fun fileTranscript(result: JSONObject): String {
