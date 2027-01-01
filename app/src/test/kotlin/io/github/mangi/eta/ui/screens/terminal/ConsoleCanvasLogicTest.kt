@@ -76,6 +76,47 @@ class ConsoleCanvasLogicTest {
         assertEquals(ConsoleGridSize(0, 30), computeConsoleGridSize(10f, 600f, 10f, 10f, 20f))
     }
 
+    @Test
+    fun computeImeTargetViewportHeightPxPredictsConstantHeightAcrossImeAnimation() {
+        // 键盘弹出全过程（imeBottom: 0 -> 400 -> 900, imeTarget = 900, nav = 56）预测目标高度保持恒定。
+        assertEquals(
+            1102f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1946f, imeBottomPx = 0, imeTargetBottomPx = 900, navBottomPx = 56),
+            0.001f,
+        )
+        assertEquals(
+            1102f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1602f, imeBottomPx = 400, imeTargetBottomPx = 900, navBottomPx = 56),
+            0.001f,
+        )
+        assertEquals(
+            1102f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1102f, imeBottomPx = 900, imeTargetBottomPx = 900, navBottomPx = 56),
+            0.001f,
+        )
+
+        // 键盘收起全过程（imeBottom: 900 -> 300 -> 0, imeTarget = 0, nav = 56）预测目标高度保持恒定。
+        assertEquals(
+            1946f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1102f, imeBottomPx = 900, imeTargetBottomPx = 0, navBottomPx = 56),
+            0.001f,
+        )
+        assertEquals(
+            1946f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1702f, imeBottomPx = 300, imeTargetBottomPx = 0, navBottomPx = 56),
+            0.001f,
+        )
+        assertEquals(
+            1946f,
+            computeImeTargetViewportHeightPx(currentViewportHeightPx = 1946f, imeBottomPx = 0, imeTargetBottomPx = 0, navBottomPx = 56),
+            0.001f,
+        )
+
+        // 非法或溢出输入安全归零。
+        assertEquals(0f, computeImeTargetViewportHeightPx(0f, 0, 900, 56), 0.001f)
+        assertEquals(0f, computeImeTargetViewportHeightPx(500f, 0, 900, 56), 0.001f)
+    }
+
     // --- 坐标 <-> 行列映射与可视切片 ---
 
     @Test
@@ -108,9 +149,10 @@ class ConsoleCanvasLogicTest {
         assertEquals(16, effectiveScrollableRowCount(halfFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
         halfEngine.close()
 
-        // 备用屏全屏 TUI 保留完整视口行数，不裁切底栏。
+        // 备用屏全屏 TUI 在视口临时收缩时保持顶对齐（不触发底部锚定滚屏，防止顶栏被顶出屏幕），稳态下保留完整视口行数。
         val (altEngine, altFrame) = frameOf(cols = 40, rows = 26, input = "\u001B[?1049hhello")
-        assertEquals(26, effectiveScrollableRowCount(altFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
+        assertEquals(12, effectiveScrollableRowCount(altFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
+        assertEquals(26, effectiveScrollableRowCount(altFrame, viewportHeightPx = 26f * 20f, cellHeightPx = 20f))
         altEngine.close()
     }
 

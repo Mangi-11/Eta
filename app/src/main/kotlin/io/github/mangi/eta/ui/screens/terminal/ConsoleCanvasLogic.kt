@@ -60,6 +60,22 @@ internal fun computeConsoleGridSize(
     )
 }
 
+/**
+ * 按当前画布高度与软键盘实时/目标底边距预测动画结束后的画布高度。
+ * 动画首帧到末帧期间目标值恒定，使 PTY 可提前一次同步目标尺寸而无需等动画播完。
+ */
+internal fun computeImeTargetViewportHeightPx(
+    currentViewportHeightPx: Float,
+    imeBottomPx: Int,
+    imeTargetBottomPx: Int,
+    navBottomPx: Int,
+): Float {
+    if (currentViewportHeightPx <= 0f || !currentViewportHeightPx.isFinite()) return 0f
+    val currentBottomInset = maxOf(imeBottomPx, navBottomPx)
+    val targetBottomInset = maxOf(imeTargetBottomPx, navBottomPx)
+    return (currentViewportHeightPx + (currentBottomInset - targetBottomInset)).coerceAtLeast(0f)
+}
+
 internal data class ConsoleViewportMetrics(
     val viewportWidthPx: Float,
     val viewportHeightPx: Float,
@@ -230,11 +246,15 @@ internal fun effectiveScrollableRowCount(
     cellHeightPx: Float,
 ): Int {
     if (frame.totalRows <= 0) return 0
-    if (frame.alternateScreenActive || !frame.viewportActive || cellHeightPx <= 0f || viewportHeightPx <= 0f) {
+    if (!frame.viewportActive || cellHeightPx <= 0f || viewportHeightPx <= 0f) {
         return frame.totalRows
     }
     if (viewportHeightPx >= frame.viewportRows * cellHeightPx - 1f) {
         return frame.totalRows
+    }
+    // 备用屏无滚回历史：视口临时收缩等待 TUI 重排期间保持顶对齐，避免把顶栏与对话内容顶出屏幕上沿变空白。
+    if (frame.alternateScreenActive) {
+        return floor(viewportHeightPx / cellHeightPx).toInt().coerceIn(0, frame.totalRows)
     }
     var lastNonBlankRow = -1
     for (i in frame.rows.lastIndex downTo 0) {

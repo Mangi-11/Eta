@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -640,30 +641,38 @@ internal fun ConsoleCanvas(
         val cellHeightIntPx = metrics.height.roundToInt().coerceAtLeast(1)
         val imeBottomPx = WindowInsets.ime.getBottom(density)
         val imeTargetBottomPx = WindowInsets.imeAnimationTarget.getBottom(density)
+        val navBottomPx = WindowInsets.navigationBars.getBottom(density)
         val isImeAnimating = imeBottomPx != imeTargetBottomPx
-        var deferredResizeFromIme by remember { mutableStateOf(false) }
+        val targetViewportHeightPx = computeImeTargetViewportHeightPx(
+            currentViewportHeightPx = viewportHeightPx,
+            imeBottomPx = imeBottomPx,
+            imeTargetBottomPx = imeTargetBottomPx,
+            navBottomPx = navBottomPx,
+        )
+        val targetGridSize = computeConsoleGridSize(
+            viewportWidthPx = viewportWidthPx,
+            viewportHeightPx = targetViewportHeightPx,
+            horizontalPaddingPx = horizontalPaddingPx,
+            cellWidthPx = metrics.width,
+            cellHeightPx = metrics.height,
+        )
+        val currentIsImeAnimating by rememberUpdatedState(isImeAnimating)
 
         LaunchedEffect(
             state.environment,
             hasSession,
-            gridSize.cols,
-            gridSize.rows,
+            targetGridSize.cols,
+            targetGridSize.rows,
             cellWidthIntPx,
             cellHeightIntPx,
             isPinching,
-            isImeAnimating,
         ) {
-            if (gridSize.cols <= 0 || gridSize.rows <= 0) return@LaunchedEffect
-            if (isImeAnimating) {
-                deferredResizeFromIme = true
-                return@LaunchedEffect
-            }
+            if (targetGridSize.cols <= 0 || targetGridSize.rows <= 0) return@LaunchedEffect
             if (isPinching) return@LaunchedEffect
-            val fromIme = deferredResizeFromIme
-            deferredResizeFromIme = false
-            // 软键盘升降动画结束后立即同步一次 PTY 尺寸；其余缩放/旋转保留防抖避免频繁 SIGWINCH。
-            if (hasSession && !fromIme) delay(RESIZE_SETTLE_MS)
-            currentOnGridSize(gridSize.cols, gridSize.rows, cellWidthIntPx, cellHeightIntPx)
+            // 软键盘动画首帧即按预测目标高度同步一次 PTY 尺寸，让 TUI 利用动画时长并行重排；
+            // 其余缩放/分屏尺寸变化保留防抖，避免连续 SIGWINCH。
+            if (hasSession && !currentIsImeAnimating) delay(RESIZE_SETTLE_MS)
+            currentOnGridSize(targetGridSize.cols, targetGridSize.rows, cellWidthIntPx, cellHeightIntPx)
         }
 
         val frame = state.frame

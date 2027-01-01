@@ -161,6 +161,8 @@ internal class ConsoleStore(
         private const val CLIPBOARD_WRITE_BUFFER_CAPACITY = 16
         private const val BELL_BUFFER_CAPACITY = 8
         private const val MAX_DISPLAY_TITLE_LENGTH = 120
+        /** 备用屏全屏 TUI resize 后等待其响应 SIGWINCH 重绘的短暂缓冲，避免先刷出裸裁切中间帧。 */
+        private const val ALTERNATE_RESIZE_FLUSH_DELAY_MS = 120L
     }
 
     private data class SessionGeometry(
@@ -675,7 +677,16 @@ internal class ConsoleStore(
             }
         }
         if (resized || gridChanged) {
-            flushFrame(sessionId, onlyIfDirty = true, respectSyncOutput = false)
+            val deferForAlternateRedraw =
+                sessionId == _uiState.value.activeSessionId &&
+                    prev != null &&
+                    gridChanged &&
+                    _uiState.value.frame.alternateScreenActive
+            if (deferForAlternateRedraw) {
+                scheduleFlush(sessionId, ALTERNATE_RESIZE_FLUSH_DELAY_MS, replaceExisting = true)
+            } else {
+                flushFrame(sessionId, onlyIfDirty = true, respectSyncOutput = false)
+            }
         }
     }
 

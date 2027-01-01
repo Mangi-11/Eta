@@ -180,8 +180,8 @@ internal interface TerminalEngine : AutoCloseable {
 
     companion object {
         const val DEFAULT_OVERSCAN_ROWS = 8
-        /** Mode 2026 同步输出暂缓上限，防止异常程序未发送结束序列导致画面冻结。 */
-        const val DEFAULT_SYNC_OUTPUT_TIMEOUT_MS = 80L
+        /** Mode 2026 同步输出暂缓上限：留足容器内 TUI 全屏重绘时间避免半帧撕裂，同时防止未闭合序列冻结画面。 */
+        const val DEFAULT_SYNC_OUTPUT_TIMEOUT_MS = 500L
     }
 }
 
