@@ -134,9 +134,7 @@ internal class AlpineEnvironmentInstaller(
             if (!downloaded) return@withContext AlpineInstallResult.Failed(AlpineInstallStage.DOWNLOADING)
             coroutineContext.ensureActive()
             onProgress(AlpineInstallProgress(AlpineInstallStage.EXTRACTING))
-            if (!installRootfs(artifact, archive, rootfs)) {
-                return@withContext AlpineInstallResult.Failed(AlpineInstallStage.EXTRACTING)
-            }
+            installRootfs(artifact, archive, rootfs)?.let { return@withContext it }
         } catch (failure: RootlessInstallFailure) {
             return@withContext AlpineInstallResult.Failed(AlpineInstallStage.EXTRACTING, failure.code, failure.message)
         } catch (_: java.io.IOException) {
@@ -177,6 +175,12 @@ internal class AlpineEnvironmentInstaller(
                     failure.messageRes?.let(context::getString),
                 )
             }
+        }
+        if (!AlpineEnvironmentPaths.commonToolsReady(rootfs.absolutePath)) {
+            return@withContext AlpineInstallResult.Failed(
+                AlpineInstallStage.INSTALLING_TOOLS,
+                ENVIRONMENT_ACTIVATION_FAILED,
+            )
         }
         onProgress(AlpineInstallProgress(AlpineInstallStage.COMPLETE))
         AlpineInstallResult.ToolsInstalled(readInstalledVersion(rootfs) ?: ALPINE_VERSION)
@@ -229,92 +233,45 @@ internal class AlpineEnvironmentInstaller(
         artifact: VerifiedArtifact,
         archive: File,
         rootfs: File,
-    ): Boolean {
+    ): AlpineInstallResult.Failed? {
         if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
-            return RootlessLinuxInstaller.installBase(artifact, archive, rootfs, LinuxDistribution.ALPINE)
+            val ok = RootlessLinuxInstaller.installBase(artifact, archive, rootfs, LinuxDistribution.ALPINE)
+            return rootfsInstallFailure(if (ok) 0 else 1, rootfs) {
+                context.getString(R.string.linux_environment_activation_failed)
+            }
         }
-        val parent = rootfs.parentFile ?: return false
+        val parent = rootfs.parentFile ?: return AlpineInstallResult.Failed(AlpineInstallStage.EXTRACTING)
         val temporaryRootfs = File(parent, "rootfs.installing")
-        val markerBody = "version=${artifact.version}\\nsha256=${artifact.sha256}\\n"
-        val command = """
-            ${AndroidBusyBox.discoveryScript()}
-            [ -n "${'$'}eta_busybox" ] || exit 127
-            eta_archive=${shellQuote(archive.absolutePath)}
-            eta_parent=${shellQuote(parent.absolutePath)}
-            eta_rootfs=${shellQuote(rootfs.absolutePath)}
-            eta_temporary=${shellQuote(temporaryRootfs.absolutePath)}
-            eta_actual_sha=${'$'}("${'$'}eta_busybox" sha256sum "${'$'}eta_archive" | "${'$'}eta_busybox" awk '{print ${'$'}1}')
-            [ "${'$'}eta_actual_sha" = ${shellQuote(artifact.sha256)} ] || exit 65
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_parent" || exit 66
-            "${'$'}eta_busybox" rm -rf "${'$'}eta_temporary"
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary" || exit 66
-            "${'$'}eta_busybox" tar -xzf "${'$'}eta_archive" -C "${'$'}eta_temporary" || exit 67
-            "${'$'}eta_busybox" mkdir -p \
-              "${'$'}eta_temporary/proc" \
-              "${'$'}eta_temporary/sys" \
-              "${'$'}eta_temporary/dev" \
-              "${'$'}eta_temporary/workspace" \
-              "${'$'}eta_temporary/storage/emulated/0" \
-              "${'$'}eta_temporary/data/local/tmp" \
-              "${'$'}eta_temporary/tmp" || exit 67
-            "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
-            "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard"
-            "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
-            cat > "${'$'}eta_temporary/etc/resolv.conf" <<'ETA_RESOLV_EOF'
-            nameserver 223.5.5.5
-            nameserver 119.29.29.29
-            nameserver 1.1.1.1
-            ETA_RESOLV_EOF
-            printf '%s\n' \
-              ${shellQuote("${APK_MIRROR_BASE_URLS.first()}/v3.24/main")} \
-              ${shellQuote("${APK_MIRROR_BASE_URLS.first()}/v3.24/community")} > "${'$'}eta_temporary/etc/apk/repositories"
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary/usr/local/bin"
-            printf '%s\n' '#!/bin/sh' > "${'$'}eta_temporary/usr/local/bin/eta-apk"
-            printf %s ${shellQuote(apkMirrorScriptBody())} >> "${'$'}eta_temporary/usr/local/bin/eta-apk"
-            "${'$'}eta_busybox" chmod 0755 "${'$'}eta_temporary/usr/local/bin/eta-apk"
-            printf ${shellQuote(markerBody)} > "${'$'}eta_temporary/${AlpineEnvironmentPaths.READY_MARKER}"
-            "${'$'}eta_busybox" chmod 0644 "${'$'}eta_temporary/${AlpineEnvironmentPaths.READY_MARKER}"
-            "${'$'}eta_busybox" rm -rf "${'$'}eta_rootfs"
-            "${'$'}eta_busybox" mv "${'$'}eta_temporary" "${'$'}eta_rootfs" || exit 69
-        """.trimIndent()
+        val command = rootfsInstallCommand(artifact, archive, rootfs, temporaryRootfs)
         val result = InstallerShellRunner.run(
             command = command,
             timeoutSeconds = 120,
             environment = TerminalEnvironment.ANDROID,
         )
+        val ready = AlpineEnvironmentPaths.rootfsReady(rootfs.absolutePath)
+        val failure = rootfsInstallFailure(result.exitCode, rootfs) {
+            context.getString(R.string.linux_environment_activation_failed)
+        }
         AndroidAgentLogger.info(
-            "Alpine environment action=extract outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}",
+            "Alpine environment action=extract outcome=${if (failure == null) "succeeded" else "failed"} " +
+                "exitCode=${result.exitCode} markerReady=$ready outputChars=${result.output.length}",
         )
-        return result.exitCode == 0
+        return failure
     }
 
     private suspend fun installCommonTools(rootfs: File): InstallerCommandResult {
-        val packages = AGENT_PACKAGES.joinToString(" ")
-        val command = """
-            mkdir -p /usr/local/bin
-            printf '%s\n' '#!/bin/sh' > /usr/local/bin/eta-apk
-            printf %s ${shellQuote(apkMirrorScriptBody())} >> /usr/local/bin/eta-apk
-            chmod 0755 /usr/local/bin/eta-apk
-            /usr/local/bin/eta-apk install $packages || exit 70
-            cat > /${AlpineEnvironmentPaths.COMMON_TOOLS_MARKER} <<'ETA_TOOLSET_EOF'
-            alpine=$ALPINE_VERSION
-            toolset=${AlpineEnvironmentPaths.TOOLSET_REVISION}
-            profiles=agent
-            ETA_TOOLSET_EOF
-            chmod 0644 /${AlpineEnvironmentPaths.COMMON_TOOLS_MARKER}
-        """.trimIndent()
         val result = InstallerShellRunner.run(
-            command = command,
+            command = commonToolsInstallCommand(),
             timeoutSeconds = COMMON_TOOLS_TIMEOUT_SECONDS,
             environment = TerminalEnvironment.ALPINE,
             linuxRootfsPath = rootfs.absolutePath,
         )
+        val ready = AlpineEnvironmentPaths.commonToolsReady(rootfs.absolutePath)
         val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
             "Alpine environment action=install_tools " +
-                "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+                "outcome=${if (result.exitCode == 0 && ready) "succeeded" else "failed"} " +
+                "exitCode=${result.exitCode} markerReady=$ready outputChars=${result.output.length}" +
                 (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
         return result
@@ -364,12 +321,94 @@ internal class AlpineEnvironmentInstaller(
 
         private const val ALPINE_VERSION = "3.24.1"
         private const val COMMON_TOOLS_TIMEOUT_SECONDS = 600L
+        internal const val ENVIRONMENT_ACTIVATION_FAILED = "ENVIRONMENT_ACTIVATION_FAILED"
         private const val PREFLIGHT_ROOT_UNAVAILABLE = 40
         private const val PREFLIGHT_BUSYBOX_UNAVAILABLE = 41
         private const val PREFLIGHT_BUSYBOX_INCOMPLETE = 42
         private const val PREFLIGHT_ENVIRONMENT_UNAVAILABLE = 43
 
         private val installMutex = Mutex()
+
+        internal fun rootfsInstallFailure(
+            exitCode: Int,
+            rootfs: File,
+            activationMessage: () -> String,
+        ): AlpineInstallResult.Failed? = when {
+            exitCode != 0 -> AlpineInstallResult.Failed(AlpineInstallStage.EXTRACTING)
+            !AlpineEnvironmentPaths.rootfsReady(rootfs.absolutePath) -> AlpineInstallResult.Failed(
+                AlpineInstallStage.EXTRACTING,
+                ENVIRONMENT_ACTIVATION_FAILED,
+                activationMessage(),
+            )
+            else -> null
+        }
+
+        internal fun rootfsInstallCommand(
+            artifact: VerifiedArtifact,
+            archive: File,
+            rootfs: File,
+            temporaryRootfs: File = File(requireNotNull(rootfs.parentFile), "rootfs.installing"),
+        ): String {
+            val parent = requireNotNull(rootfs.parentFile)
+            return """
+                ${AndroidBusyBox.discoveryScript()}
+                [ -n "${'$'}eta_busybox" ] || exit 127
+                eta_archive=${shellQuote(archive.absolutePath)}
+                eta_parent=${shellQuote(parent.absolutePath)}
+                eta_rootfs=${shellQuote(rootfs.absolutePath)}
+                eta_temporary=${shellQuote(temporaryRootfs.absolutePath)}
+                eta_actual_sha=${'$'}("${'$'}eta_busybox" sha256sum "${'$'}eta_archive" | "${'$'}eta_busybox" awk '{print ${'$'}1}')
+                [ "${'$'}eta_actual_sha" = ${shellQuote(artifact.sha256)} ] || exit 65
+                "${'$'}eta_busybox" mkdir -p "${'$'}eta_parent" || exit 66
+                "${'$'}eta_busybox" rm -rf "${'$'}eta_temporary"
+                "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary" || exit 66
+                "${'$'}eta_busybox" tar -xzf "${'$'}eta_archive" -C "${'$'}eta_temporary" || exit 67
+                "${'$'}eta_busybox" mkdir -p \
+                  "${'$'}eta_temporary/proc" \
+                  "${'$'}eta_temporary/sys" \
+                  "${'$'}eta_temporary/dev" \
+                  "${'$'}eta_temporary/workspace" \
+                  "${'$'}eta_temporary/storage/emulated/0" \
+                  "${'$'}eta_temporary/data/local/tmp" \
+                  "${'$'}eta_temporary/tmp" \
+                  "${'$'}eta_temporary/etc/apk" \
+                  "${'$'}eta_temporary/usr/local/bin" || exit 67
+                "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
+                "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard" "${'$'}eta_temporary/etc/resolv.conf"
+                "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
+                printf '%s\n' 'nameserver 223.5.5.5' 'nameserver 119.29.29.29' 'nameserver 1.1.1.1' > "${'$'}eta_temporary/etc/resolv.conf" || exit 67
+                printf '%s\n' \
+                  ${shellQuote("${APK_MIRROR_BASE_URLS.first()}/v3.24/main")} \
+                  ${shellQuote("${APK_MIRROR_BASE_URLS.first()}/v3.24/community")} > "${'$'}eta_temporary/etc/apk/repositories" || exit 67
+                printf '%s\n' '#!/bin/sh' ${shellQuote(apkMirrorScriptBody())} > "${'$'}eta_temporary/usr/local/bin/eta-apk" || exit 67
+                "${'$'}eta_busybox" chmod 0755 "${'$'}eta_temporary/usr/local/bin/eta-apk" || exit 67
+                printf '%s\n' \
+                  ${shellQuote("version=${artifact.version}")} \
+                  ${shellQuote("sha256=${artifact.sha256}")} > "${'$'}eta_temporary/${AlpineEnvironmentPaths.READY_MARKER}" || exit 67
+                "${'$'}eta_busybox" chmod 0644 \
+                  "${'$'}eta_temporary/etc/resolv.conf" \
+                  "${'$'}eta_temporary/etc/apk/repositories" \
+                  "${'$'}eta_temporary/${AlpineEnvironmentPaths.READY_MARKER}" || exit 67
+                "${'$'}eta_busybox" rm -rf "${'$'}eta_rootfs" || exit 68
+                [ ! -e "${'$'}eta_rootfs" ] || exit 68
+                "${'$'}eta_busybox" mv "${'$'}eta_temporary" "${'$'}eta_rootfs" || exit 69
+            """.trimIndent()
+        }
+
+        internal fun commonToolsInstallCommand(): String {
+            val packages = AGENT_PACKAGES.joinToString(" ")
+            return """
+                mkdir -p /usr/local/bin
+                printf '%s\n' '#!/bin/sh' ${shellQuote(apkMirrorScriptBody())} > /usr/local/bin/eta-apk || exit 70
+                chmod 0755 /usr/local/bin/eta-apk || exit 70
+                /usr/local/bin/eta-apk install $packages || exit 70
+                printf '%s\n' \
+                  ${shellQuote("alpine=$ALPINE_VERSION")} \
+                  ${shellQuote("toolset=${AlpineEnvironmentPaths.TOOLSET_REVISION}")} \
+                  'profiles=agent' > /${AlpineEnvironmentPaths.COMMON_TOOLS_MARKER} || exit 71
+                chmod 0644 /${AlpineEnvironmentPaths.COMMON_TOOLS_MARKER} || exit 71
+            """.trimIndent()
+        }
 
         internal val AGENT_PACKAGES = listOf(
             "bash",

@@ -127,9 +127,7 @@ internal class DebianEnvironmentInstaller(
             if (!downloaded) return@withContext DebianInstallResult.Failed(DebianInstallStage.DOWNLOADING)
             coroutineContext.ensureActive()
             onProgress(DebianInstallProgress(DebianInstallStage.EXTRACTING))
-            if (!installRootfs(artifact, archive, rootfs)) {
-                return@withContext DebianInstallResult.Failed(DebianInstallStage.EXTRACTING)
-            }
+            installRootfs(artifact, archive, rootfs)?.let { return@withContext it }
         } catch (failure: RootlessInstallFailure) {
             return@withContext DebianInstallResult.Failed(DebianInstallStage.EXTRACTING, failure.code, failure.message)
         } catch (_: java.io.IOException) {
@@ -167,6 +165,13 @@ internal class DebianEnvironmentInstaller(
                 )
             }
         }
+        if (!commonToolsReady(rootfs)) {
+            return@withContext DebianInstallResult.Failed(
+                DebianInstallStage.INSTALLING_TOOLS,
+                ENVIRONMENT_ACTIVATION_FAILED,
+                context.getString(R.string.linux_debian_install_failed),
+            )
+        }
         onProgress(DebianInstallProgress(DebianInstallStage.COMPLETE))
         DebianInstallResult.ToolsInstalled(readInstalledVersion(rootfs) ?: DEBIAN_VERSION)
     }
@@ -201,89 +206,44 @@ internal class DebianEnvironmentInstaller(
         return InstallerShellRunner.run(command, 15, TerminalEnvironment.ANDROID)
     }
 
-    private suspend fun installRootfs(artifact: VerifiedArtifact, archive: File, rootfs: File): Boolean {
+    private suspend fun installRootfs(
+        artifact: VerifiedArtifact,
+        archive: File,
+        rootfs: File,
+    ): DebianInstallResult.Failed? {
         if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
-            return RootlessLinuxInstaller.installBase(artifact, archive, rootfs, LinuxDistribution.DEBIAN)
+            val ok = RootlessLinuxInstaller.installBase(artifact, archive, rootfs, LinuxDistribution.DEBIAN)
+            return rootfsInstallFailure(if (ok) 0 else 1, rootfs) {
+                context.getString(R.string.linux_environment_activation_failed)
+            }
         }
-        val parent = rootfs.parentFile ?: return false
+        val parent = rootfs.parentFile ?: return DebianInstallResult.Failed(DebianInstallStage.EXTRACTING)
         val temporaryRootfs = File(parent, "rootfs.installing")
-        val markerBody = "version=${artifact.version}\\ndistribution=debian\\nsha256=${artifact.sha256}\\n"
-        val command = """
-            ${AndroidBusyBox.discoveryScript()}
-            [ -n "${'$'}eta_busybox" ] || exit 127
-            eta_archive=${shellQuote(archive.absolutePath)}
-            eta_parent=${shellQuote(parent.absolutePath)}
-            eta_rootfs=${shellQuote(rootfs.absolutePath)}
-            eta_temporary=${shellQuote(temporaryRootfs.absolutePath)}
-            eta_actual_sha=${'$'}("${'$'}eta_busybox" sha256sum "${'$'}eta_archive" | "${'$'}eta_busybox" awk '{print ${'$'}1}')
-            [ "${'$'}eta_actual_sha" = ${shellQuote(artifact.sha256)} ] || exit 65
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_parent" || exit 66
-            "${'$'}eta_busybox" rm -rf "${'$'}eta_temporary"
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary" || exit 66
-            "${'$'}eta_busybox" tar -xJf "${'$'}eta_archive" -C "${'$'}eta_temporary" --strip-components=1 || exit 67
-            "${'$'}eta_busybox" mkdir -p \
-              "${'$'}eta_temporary/proc" \
-              "${'$'}eta_temporary/sys" \
-              "${'$'}eta_temporary/dev" \
-              "${'$'}eta_temporary/workspace" \
-              "${'$'}eta_temporary/storage/emulated/0" \
-              "${'$'}eta_temporary/data/local/tmp" \
-              "${'$'}eta_temporary/tmp" || exit 67
-            "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
-            "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard"
-            "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
-            cat > "${'$'}eta_temporary/etc/resolv.conf" <<'ETA_RESOLV_EOF'
-            nameserver 223.5.5.5
-            nameserver 119.29.29.29
-            nameserver 1.1.1.1
-            ETA_RESOLV_EOF
-            "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary/etc/apt/apt.conf.d" "${'$'}eta_temporary/usr/local/bin"
-            printf '%s\n' ${shellQuote(APT_NETWORK_CONFIG)} > "${'$'}eta_temporary/etc/apt/apt.conf.d/99eta-network" || exit 67
-            printf '%s\n' \
-              ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie main")} \
-              ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie-updates main")} \
-              ${shellQuote("deb ${APT_MIRRORS.first().securityBaseUrl} trixie-security main")} > "${'$'}eta_temporary/etc/apt/sources.list"
-            printf '%s\n' ${aptMirrorScriptLines()} > "${'$'}eta_temporary/usr/local/bin/eta-apt" || exit 67
-            "${'$'}eta_busybox" chmod 0755 "${'$'}eta_temporary/usr/local/bin/eta-apt"
-            printf ${shellQuote(markerBody)} > "${'$'}eta_temporary/${LinuxEnvironmentPaths.READY_MARKER}"
-            "${'$'}eta_busybox" chmod 0644 "${'$'}eta_temporary/${LinuxEnvironmentPaths.READY_MARKER}"
-            "${'$'}eta_busybox" rm -rf "${'$'}eta_rootfs"
-            "${'$'}eta_busybox" mv "${'$'}eta_temporary" "${'$'}eta_rootfs" || exit 69
-        """.trimIndent()
+        val command = rootfsInstallCommand(artifact, archive, rootfs, temporaryRootfs)
         val result = InstallerShellRunner.run(command, 180, TerminalEnvironment.ANDROID)
+        val ready = baseRootfsReady(rootfs)
+        val failure = rootfsInstallFailure(result.exitCode, rootfs) {
+            context.getString(R.string.linux_environment_activation_failed)
+        }
         AndroidAgentLogger.info(
-            "Debian environment action=extract outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}",
+            "Debian environment action=extract outcome=${if (failure == null) "succeeded" else "failed"} " +
+                "exitCode=${result.exitCode} markerReady=$ready outputChars=${result.output.length}",
         )
-        return result.exitCode == 0
+        return failure
     }
 
     private suspend fun installCommonTools(rootfs: File): InstallerCommandResult {
-        val packages = AGENT_PACKAGES.joinToString(" ")
-        val command = """
-            export DEBIAN_FRONTEND=noninteractive
-            mkdir -p /usr/local/bin
-            printf '%s\n' ${aptMirrorScriptLines()} > /usr/local/bin/eta-apt || exit 70
-            chmod 0755 /usr/local/bin/eta-apt || exit 70
-            /usr/local/bin/eta-apt install $packages || exit ${'$'}?
-            if command -v fdfind >/dev/null 2>&1; then ln -sf /usr/bin/fdfind /usr/local/bin/fd; fi
-            cat > /${COMMON_TOOLS_MARKER} <<'ETA_TOOLSET_EOF'
-            debian=$DEBIAN_VERSION
-            toolset=$TOOLSET_REVISION
-            profiles=agent
-            ETA_TOOLSET_EOF
-            chmod 0644 /${COMMON_TOOLS_MARKER}
-        """.trimIndent()
         val result = InstallerShellRunner.run(
-            command,
+            commonToolsInstallCommand(),
             COMMON_TOOLS_TIMEOUT_SECONDS,
             TerminalEnvironment.DEBIAN,
             rootfs.absolutePath,
         )
+        val ready = commonToolsReady(rootfs)
         val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
-            "Debian environment action=install_tools outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+            "Debian environment action=install_tools outcome=${if (result.exitCode == 0 && ready) "succeeded" else "failed"} " +
+                "exitCode=${result.exitCode} markerReady=$ready outputChars=${result.output.length}" +
                 (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
         return result
@@ -345,6 +305,7 @@ internal class DebianEnvironmentInstaller(
         private const val TOOLSET_REVISION = 1
         private const val COMMON_TOOLS_TIMEOUT_SECONDS = 900L
         internal const val APT_REPAIR_FAILED_EXIT_CODE = 72
+        internal const val ENVIRONMENT_ACTIVATION_FAILED = "ENVIRONMENT_ACTIVATION_FAILED"
         private const val PREFLIGHT_ROOT_UNAVAILABLE = 40
         private const val PREFLIGHT_BUSYBOX_UNAVAILABLE = 41
         private const val PREFLIGHT_BUSYBOX_INCOMPLETE = 42
@@ -353,6 +314,94 @@ internal class DebianEnvironmentInstaller(
 
         internal fun baseRootfsReady(rootfs: File): Boolean =
             LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath)
+
+        internal fun rootfsInstallFailure(
+            exitCode: Int,
+            rootfs: File,
+            activationMessage: () -> String,
+        ): DebianInstallResult.Failed? = when {
+            exitCode != 0 -> DebianInstallResult.Failed(DebianInstallStage.EXTRACTING)
+            !baseRootfsReady(rootfs) -> DebianInstallResult.Failed(
+                DebianInstallStage.EXTRACTING,
+                ENVIRONMENT_ACTIVATION_FAILED,
+                activationMessage(),
+            )
+            else -> null
+        }
+
+        internal fun rootfsInstallCommand(
+            artifact: VerifiedArtifact,
+            archive: File,
+            rootfs: File,
+            temporaryRootfs: File = File(requireNotNull(rootfs.parentFile), "rootfs.installing"),
+        ): String {
+            val parent = requireNotNull(rootfs.parentFile)
+            return """
+                ${AndroidBusyBox.discoveryScript()}
+                [ -n "${'$'}eta_busybox" ] || exit 127
+                eta_archive=${shellQuote(archive.absolutePath)}
+                eta_parent=${shellQuote(parent.absolutePath)}
+                eta_rootfs=${shellQuote(rootfs.absolutePath)}
+                eta_temporary=${shellQuote(temporaryRootfs.absolutePath)}
+                eta_actual_sha=${'$'}("${'$'}eta_busybox" sha256sum "${'$'}eta_archive" | "${'$'}eta_busybox" awk '{print ${'$'}1}')
+                [ "${'$'}eta_actual_sha" = ${shellQuote(artifact.sha256)} ] || exit 65
+                "${'$'}eta_busybox" mkdir -p "${'$'}eta_parent" || exit 66
+                "${'$'}eta_busybox" rm -rf "${'$'}eta_temporary"
+                "${'$'}eta_busybox" mkdir -p "${'$'}eta_temporary" || exit 66
+                "${'$'}eta_busybox" tar -xJf "${'$'}eta_archive" -C "${'$'}eta_temporary" --strip-components=1 || exit 67
+                "${'$'}eta_busybox" mkdir -p \
+                  "${'$'}eta_temporary/proc" \
+                  "${'$'}eta_temporary/sys" \
+                  "${'$'}eta_temporary/dev" \
+                  "${'$'}eta_temporary/workspace" \
+                  "${'$'}eta_temporary/storage/emulated/0" \
+                  "${'$'}eta_temporary/data/local/tmp" \
+                  "${'$'}eta_temporary/tmp" \
+                  "${'$'}eta_temporary/etc/apt/apt.conf.d" \
+                  "${'$'}eta_temporary/usr/local/bin" || exit 67
+                "${'$'}eta_busybox" chmod 1777 "${'$'}eta_temporary/tmp"
+                "${'$'}eta_busybox" rm -f "${'$'}eta_temporary/sdcard" "${'$'}eta_temporary/etc/resolv.conf"
+                "${'$'}eta_busybox" ln -s /storage/emulated/0 "${'$'}eta_temporary/sdcard"
+                printf '%s\n' 'nameserver 223.5.5.5' 'nameserver 119.29.29.29' 'nameserver 1.1.1.1' > "${'$'}eta_temporary/etc/resolv.conf" || exit 67
+                printf '%s\n' ${aptNetworkConfigLines()} > "${'$'}eta_temporary/etc/apt/apt.conf.d/99eta-network" || exit 67
+                printf '%s\n' \
+                  ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie main")} \
+                  ${shellQuote("deb ${APT_MIRRORS.first().archiveBaseUrl} trixie-updates main")} \
+                  ${shellQuote("deb ${APT_MIRRORS.first().securityBaseUrl} trixie-security main")} > "${'$'}eta_temporary/etc/apt/sources.list" || exit 67
+                printf '%s\n' ${aptMirrorScriptLines()} > "${'$'}eta_temporary/usr/local/bin/eta-apt" || exit 67
+                "${'$'}eta_busybox" chmod 0755 "${'$'}eta_temporary/usr/local/bin/eta-apt" || exit 67
+                printf '%s\n' \
+                  ${shellQuote("version=${artifact.version}")} \
+                  'distribution=debian' \
+                  ${shellQuote("sha256=${artifact.sha256}")} > "${'$'}eta_temporary/${LinuxEnvironmentPaths.READY_MARKER}" || exit 67
+                "${'$'}eta_busybox" chmod 0644 \
+                  "${'$'}eta_temporary/etc/resolv.conf" \
+                  "${'$'}eta_temporary/etc/apt/apt.conf.d/99eta-network" \
+                  "${'$'}eta_temporary/etc/apt/sources.list" \
+                  "${'$'}eta_temporary/${LinuxEnvironmentPaths.READY_MARKER}" || exit 67
+                "${'$'}eta_busybox" rm -rf "${'$'}eta_rootfs" || exit 68
+                [ ! -e "${'$'}eta_rootfs" ] || exit 68
+                "${'$'}eta_busybox" mv "${'$'}eta_temporary" "${'$'}eta_rootfs" || exit 69
+            """.trimIndent()
+        }
+
+        internal fun commonToolsInstallCommand(): String {
+            val packages = AGENT_PACKAGES.joinToString(" ")
+            return """
+                export DEBIAN_FRONTEND=noninteractive
+                mkdir -p /usr/local/bin /etc/apt/apt.conf.d
+                printf '%s\n' ${aptNetworkConfigLines()} > /etc/apt/apt.conf.d/99eta-network || exit 70
+                printf '%s\n' ${aptMirrorScriptLines()} > /usr/local/bin/eta-apt || exit 70
+                chmod 0755 /usr/local/bin/eta-apt || exit 70
+                /usr/local/bin/eta-apt install $packages || exit ${'$'}?
+                if command -v fdfind >/dev/null 2>&1; then ln -sf /usr/bin/fdfind /usr/local/bin/fd; fi
+                printf '%s\n' \
+                  ${shellQuote("debian=$DEBIAN_VERSION")} \
+                  ${shellQuote("toolset=$TOOLSET_REVISION")} \
+                  'profiles=agent' > /${COMMON_TOOLS_MARKER} || exit 71
+                chmod 0644 /${COMMON_TOOLS_MARKER} || exit 71
+            """.trimIndent()
+        }
 
         internal val AGENT_PACKAGES = listOf(
             "bash", "ca-certificates", "coreutils", "curl", "diffutils", "file", "findutils",
@@ -386,12 +435,15 @@ internal class DebianEnvironmentInstaller(
         /** 逐个尝试镜像并把成功者写回 sources.list，后续 apt 操作复用它。 */
         internal fun aptMirrorScript(): String = "#!/bin/sh\n${aptMirrorScriptBody()}"
 
+        private fun aptNetworkConfigLines(): String =
+            APT_NETWORK_CONFIG.trimEnd().lineSequence().joinToString(" ", transform = ::shellQuote)
+
         private fun aptMirrorScriptLines(): String =
             aptMirrorScript().trimEnd().lineSequence().joinToString(" ", transform = ::shellQuote)
 
         private fun aptMirrorScriptBody(): String {
             val mirrorCases = APT_MIRRORS.joinToString("\n") { mirror ->
-                "${mirror.id}) eta_apt_archive=${shellQuote(mirror.archiveBaseUrl)}; " +
+                "    ${mirror.id}) eta_apt_archive=${shellQuote(mirror.archiveBaseUrl)}; " +
                     "eta_apt_security=${shellQuote(mirror.securityBaseUrl)} ;;"
             }
             return """
@@ -402,7 +454,7 @@ internal class DebianEnvironmentInstaller(
                 }
                 eta_apt_write_sources() {
                   case "${'$'}1" in
-                    $mirrorCases
+                __MIRROR_CASES__
                     *) return 64 ;;
                   esac
                   printf '%s\n' "deb ${'$'}eta_apt_archive trixie main" "deb ${'$'}eta_apt_archive trixie-updates main" "deb ${'$'}eta_apt_security trixie-security main" > /etc/apt/sources.list
@@ -439,7 +491,7 @@ internal class DebianEnvironmentInstaller(
                   eta_apt_healthy || exit $APT_REPAIR_FAILED_EXIT_CODE
                 done
                 exit 1
-            """.trimIndent()
+            """.trimIndent().replace("__MIRROR_CASES__", mirrorCases)
         }
 
         internal fun artifactForAbis(abis: List<String>): VerifiedArtifact? =

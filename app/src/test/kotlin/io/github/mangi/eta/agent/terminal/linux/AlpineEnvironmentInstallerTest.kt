@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.terminal.linux
 
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -94,11 +96,160 @@ class AlpineEnvironmentInstallerTest {
 
     @Test
     fun apkMirrorScriptIsValidPosixShell() {
-        val process = ProcessBuilder("sh", "-n").start()
-        process.outputStream.use { output ->
-            output.write(AlpineEnvironmentInstaller.apkMirrorScript().toByteArray())
+        assertValidPosixShell(AlpineEnvironmentInstaller.apkMirrorScript())
+    }
+
+    @Test
+    fun rootfsInstallCommandActivatesRootfsAndWritesCleanResolvConf() {
+        val workspace = temporaryFolder.newFolder("alpine-install")
+        val archive = File(workspace, "alpine-minirootfs-3.24.1-aarch64.tar.gz").apply {
+            writeText("fake-alpine-tarball")
         }
+        val sha256 = sha256Hex(archive)
+        val artifact = VerifiedArtifact(
+            id = "alpine-minirootfs-test",
+            version = "3.24.1",
+            fileName = archive.name,
+            url = "https://example.invalid/${archive.name}",
+            sha256 = sha256,
+            sizeBytes = archive.length(),
+        )
+        val environmentDir = File(workspace, "alpine").apply { mkdirs() }
+        val rootfs = File(environmentDir, "rootfs")
+        File(rootfs, "dev").mkdirs()
+        val temporaryRootfs = File(environmentDir, "rootfs.installing")
+
+        val command = AlpineEnvironmentInstaller.rootfsInstallCommand(
+            artifact = artifact,
+            archive = archive,
+            rootfs = rootfs,
+            temporaryRootfs = temporaryRootfs,
+        )
+        assertFalse(command.contains("<<"))
+        assertValidPosixShell(command)
+
+        val fakeBin = createFakeBusyBoxBin(workspace)
+        val outputFile = File(workspace, "install.log")
+        val process = ProcessBuilder("sh")
+            .redirectErrorStream(true)
+            .redirectOutput(outputFile)
+            .apply {
+                environment()["PATH"] = "${fakeBin.absolutePath}:${System.getenv("PATH")}"
+            }
+            .start()
+        process.outputStream.use { it.write(command.toByteArray()) }
+        assertTrue("rootfs install script timed out", process.waitFor(10, TimeUnit.SECONDS))
+        assertEquals(outputFile.readText(), 0, process.exitValue())
+
+        assertFalse(temporaryRootfs.exists())
+        assertTrue(rootfs.isDirectory)
+        assertTrue(File(rootfs, ".extracted").isFile)
+        assertFalse(File(rootfs, "rootfs.installing").exists())
+        assertEquals(
+            listOf("nameserver 223.5.5.5", "nameserver 119.29.29.29", "nameserver 1.1.1.1"),
+            File(rootfs, "etc/resolv.conf").readLines(),
+        )
+        assertEquals(
+            listOf(
+                "${AlpineEnvironmentInstaller.APK_MIRROR_BASE_URLS.first()}/v3.24/main",
+                "${AlpineEnvironmentInstaller.APK_MIRROR_BASE_URLS.first()}/v3.24/community",
+            ),
+            File(rootfs, "etc/apk/repositories").readLines(),
+        )
+        val etaApk = File(rootfs, "usr/local/bin/eta-apk")
+        assertTrue(etaApk.isFile)
+        assertTrue(etaApk.canExecute())
+        assertValidPosixShell(etaApk.readText())
+        assertTrue(AlpineEnvironmentPaths.rootfsReady(rootfs.absolutePath))
+        assertEquals(
+            listOf("version=3.24.1", "sha256=$sha256"),
+            File(rootfs, AlpineEnvironmentPaths.READY_MARKER).readLines(),
+        )
+    }
+
+    @Test
+    fun rootfsInstallFailureRejectsExitZeroWhenMarkerIsMissing() {
+        val rootfs = temporaryFolder.newFolder("unactivated-alpine")
+
+        assertEquals(
+            AlpineInstallResult.Failed(
+                AlpineInstallStage.EXTRACTING,
+                AlpineEnvironmentInstaller.ENVIRONMENT_ACTIVATION_FAILED,
+                "activation failed",
+            ),
+            AlpineEnvironmentInstaller.rootfsInstallFailure(0, rootfs) { "activation failed" },
+        )
+        assertEquals(
+            AlpineInstallResult.Failed(AlpineInstallStage.EXTRACTING),
+            AlpineEnvironmentInstaller.rootfsInstallFailure(69, rootfs) { "activation failed" },
+        )
+
+        File(rootfs, AlpineEnvironmentPaths.READY_MARKER).writeText("version=3.24.1\n")
+        assertNull(AlpineEnvironmentInstaller.rootfsInstallFailure(0, rootfs) { "activation failed" })
+    }
+
+    @Test
+    fun commonToolsInstallCommandIsValidPosixShellWithoutHeredoc() {
+        val command = AlpineEnvironmentInstaller.commonToolsInstallCommand()
+        assertFalse(command.contains("<<"))
+        assertValidPosixShell(command)
+    }
+
+    private fun assertValidPosixShell(script: String) {
+        val process = ProcessBuilder("sh", "-n").start()
+        process.outputStream.use { it.write(script.toByteArray()) }
         assertEquals(0, process.waitFor())
+    }
+
+    private fun sha256Hex(file: File): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(file.readBytes())
+            .joinToString("") { byte -> "%02x".format(byte) }
+
+    private fun createFakeBusyBoxBin(workspace: File): File {
+        val bin = File(workspace, "fake-bin").apply { mkdirs() }
+        File(bin, "busybox").apply {
+            writeText(
+                """
+                #!/bin/sh
+                set -eu
+                cmd="${'$'}1"
+                shift
+                case "${'$'}cmd" in
+                  sha256sum)
+                    if command -v sha256sum >/dev/null 2>&1; then
+                      exec sha256sum "${'$'}@"
+                    else
+                      exec shasum -a 256 "${'$'}@"
+                    fi
+                    ;;
+                  tar)
+                    dest=""
+                    prev=""
+                    for arg in "${'$'}@"; do
+                      if [ "${'$'}prev" = "-C" ]; then
+                        dest="${'$'}arg"
+                        prev=""
+                        continue
+                      fi
+                      prev="${'$'}arg"
+                    done
+                    mkdir -p "${'$'}dest/etc/apk"
+                    printf 'extracted\n' > "${'$'}dest/.extracted"
+                    ;;
+                  awk|mkdir|rm|chmod|ln|mv)
+                    exec "${'$'}cmd" "${'$'}@"
+                    ;;
+                  *)
+                    echo "unexpected busybox applet: ${'$'}cmd" >&2
+                    exit 99
+                    ;;
+                esac
+                """.trimIndent() + "\n",
+            )
+            check(setExecutable(true))
+        }
+        return bin
     }
 
     @Test

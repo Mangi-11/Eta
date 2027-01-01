@@ -11,4 +11,5 @@
     <string name="linux_launch_mount_failed">Linux 環境啟動或目錄掛載失敗，尚未開始安裝套件。請檢查 Root 授權、BusyBox、儲存空間及 /data/local/tmp 權限後重試。</string>
     <string name="linux_proot_workspace_failed">免 Root Linux 環境工作目錄準備失敗，尚未開始安裝套件。請檢查內部儲存空間後重試。</string>
     <string name="linux_process_start_failed">無法啟動 Linux 環境程序，尚未開始安裝套件。請檢查目前授權與執行環境後重試。</string>
+    <string name="linux_environment_activation_failed">基礎環境解壓完成但未成功啟用，請檢查內部儲存空間與 Root/BusyBox 權限後重試。</string>
 </resources>
