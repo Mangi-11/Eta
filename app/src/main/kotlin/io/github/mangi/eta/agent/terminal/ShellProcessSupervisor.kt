@@ -23,7 +23,7 @@ internal class ShellProcessSupervisor(
 ) {
     private companion object {
         const val PROCESS_REAP_TIMEOUT_MS = 1_000L
-        const val PROCESS_OWNERSHIP_WAIT_MS = 500L
+        const val PROCESS_OWNERSHIP_WAIT_MS = 2_000L
         const val PROCESS_SIGNAL_TIMEOUT_MS = 1_000L
         const val DEFAULT_PTY_COLS = 120
         const val DEFAULT_PTY_ROWS = 40

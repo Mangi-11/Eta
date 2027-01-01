@@ -1,6 +1,9 @@
 package io.github.mangi.eta.agent.terminal
 
 import io.github.mangi.eta.core.AgentLogger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
@@ -99,26 +102,71 @@ internal class ConsoleSessionController(
             ) {
                 return OpenResult.Failed("LINUX_ENVIRONMENT_NOT_READY", "Linux 工具环境尚未安装")
             }
-            val process = processSupervisor.startShellProcess(
-                identity = identity,
-                command = null,
-                mergeStderr = true,
-                environment = environment,
-                linuxRootfsPath = environmentRootfsPath,
-                linuxSharedMounts = if (environment.isLinux) {
-                    linuxSharedMountsProvider()
-                } else {
-                    emptyList()
-                },
-                pty = true,
-                ptyCols = cols,
-                ptyRows = rows,
-            ) ?: return OpenResult.Failed("PROCESS_START_FAILED", "无法启动控制台进程，请检查所选环境和终端组件")
-
+            val sharedMounts = if (environment.isLinux) {
+                linuxSharedMountsProvider()
+            } else {
+                emptyList()
+            }
             val sessionId = "c${++nextSessionNumber}"
+            val startedProcess = AtomicReference<Process?>()
+            val openAborted = AtomicBoolean(false)
+            val startedLatch = CountDownLatch(1)
+            val registeredSession = AtomicReference<PtySession?>()
+            val registeredLatch = CountDownLatch(1)
+            // 由与会话同生共死的 waiter 线程亲自拉起 PTY 子进程并持续 waitFor，
+            // 避免调用方处于 Dispatchers.IO 等会回收空闲线程的线程池中导致父线程提前退出。
+            val waiterThread = thread(name = "console-pty-waiter-$sessionId", isDaemon = true) {
+                val started = runCatching {
+                    processSupervisor.startShellProcess(
+                        identity = identity,
+                        command = null,
+                        mergeStderr = true,
+                        environment = environment,
+                        linuxRootfsPath = environmentRootfsPath,
+                        linuxSharedMounts = sharedMounts,
+                        pty = true,
+                        ptyCols = cols,
+                        ptyRows = rows,
+                    )
+                }.getOrNull()
+                if (openAborted.get()) {
+                    if (started != null) {
+                        processSupervisor.terminateAndReap(started)
+                        processSupervisor.unregisterProcess(started)
+                    }
+                    startedLatch.countDown()
+                    return@thread
+                }
+                startedProcess.set(started)
+                startedLatch.countDown()
+                if (started == null) return@thread
+                val _ = runCatching { started.waitFor() }
+                val _ = runCatching { registeredLatch.await() }
+                registeredSession.get()?.closed = true
+                processSupervisor.retireExitedProcess(started)
+                onExit(sessionId)
+            }
+            try {
+                startedLatch.await()
+            } catch (_: InterruptedException) {
+                openAborted.set(true)
+                Thread.currentThread().interrupt()
+            }
+            val process = if (openAborted.get()) null else startedProcess.get()
+            if (process == null) {
+                startedProcess.getAndSet(null)?.let { leaked ->
+                    processSupervisor.terminateAndReap(leaked)
+                    processSupervisor.unregisterProcess(leaked)
+                }
+                registeredLatch.countDown()
+                return OpenResult.Failed("PROCESS_START_FAILED", "无法启动控制台进程，请检查所选环境和终端组件")
+            }
+
             val newSession = PtySession(environment, process, identity)
+            newSession.waiterThread = waiterThread
             sessions[sessionId] = newSession
-            newSession.readerThread = thread(name = "console-pty-reader", isDaemon = true) {
+            registeredSession.set(newSession)
+            newSession.readerThread = thread(name = "console-pty-reader-$sessionId", isDaemon = true) {
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 try {
                     while (true) {
@@ -130,12 +178,7 @@ internal class ConsoleSessionController(
                     // 进程死亡或关闭时读端断开，交给 waiter 统一上报退出。
                 }
             }
-            newSession.waiterThread = thread(name = "console-pty-waiter", isDaemon = true) {
-                runCatching { process.waitFor() }
-                newSession.closed = true
-                processSupervisor.retireExitedProcess(process)
-                onExit(sessionId)
-            }
+            registeredLatch.countDown()
             // 落到环境默认工作目录；clear 清掉这条引导命令本身的回显。
             // 用户工具的安装器常把 PATH 写进 profile；控制台 shell 不是 login shell，这里显式补齐。
             val defaultCwd = if (environment.isLinux) "/workspace" else TerminalRuntime.workspace(identity)

@@ -133,9 +133,11 @@ int main(int argc, char **argv) {
     sigaction(SIGCHLD, &action, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    /* 父进程可能在注册死亡信号前退出，注册后再核对一次以封闭竞态。 */
-    pid_t parent = getppid();
-    if (prctl(PR_SET_PDEATHSIG, SIGTERM) < 0 || parent == 1 || getppid() != parent) return 71;
+    /*
+     * 包装进程由多线程 JVM（如协程线程池）拉起，Linux 的 PR_SET_PDEATHSIG 绑定的是创建它的
+     * 那条父线程而非父进程，空闲工作线程回收时会误杀存活中的 PTY 会话；因此这里不依赖
+     * PR_SET_PDEATHSIG，改由主循环监听 STDOUT_FILENO 管道对端关闭（POLLERR/POLLHUP）检测父进程退出。
+     */
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0) {
         fprintf(stderr, "ETA_PTY_OPEN_FAILED\n");
@@ -188,15 +190,17 @@ int main(int argc, char **argv) {
         siginfo_t child_info = {0};
         if (!child_exited && !waitid(P_PID, child, &child_info, WEXITED | WNOHANG | WNOWAIT)
             && child_info.si_pid == child) child_exited = 1;
-        struct pollfd descriptors[2] = {
+        struct pollfd descriptors[3] = {
             {.fd = master, .events = POLLIN},
-            {.fd = input_open && !child_exited ? STDIN_FILENO : -1, .events = POLLIN}
+            {.fd = input_open && !child_exited ? STDIN_FILENO : -1, .events = POLLIN},
+            {.fd = STDOUT_FILENO, .events = 0}
         };
-        int ready = poll(descriptors, 2, child_exited ? 0 : 250);
+        int ready = poll(descriptors, 3, child_exited ? 0 : 250);
         if (ready < 0) {
             if (errno == EINTR) continue;
             break;
         }
+        if (descriptors[2].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
         if (!ready && child_exited) break;
         if (descriptors[0].revents & (POLLIN | POLLHUP | POLLERR)) {
             ssize_t read_size = read(master, buffer, sizeof(buffer));
