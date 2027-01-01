@@ -75,7 +75,7 @@ Bring your own API key (**BYOK**). Runs on **Android 14+** devices across phone 
 - Queues messages mid-run, accepts live `Steer` intervention, and branches conversations from any turn, with `/` slash commands and `@` context autocomplete (project files, past chats, MCP tools, and memory docs) in the composer.
 - Spawns isolated concurrent `Subagent`s (read-only sandboxing and `Prompt Cache`-preserving `fork`) and runs one-time, recurring, or Cron scheduled tasks.
 - Ships an Alpine / Debian Linux environment (rootless `PRoot` or root `su -mm` `chroot` with workspace directory tracking and one-tap `uv`, Node.js, OpenSSH, and APK analysis toolchains).
-- Includes a native touch **PTY terminal** built for mobile screens to run TUI agents such as Claude Code and Codex on the phone, or pair with root shell for `logcat` debugging and building Magisk modules.
+- Includes a native touch **PTY terminal** powered by **libghostty-vt** to run modern TUI agents such as Claude Code, Codex, and OpenCode on the phone, or pair with root shell for `logcat` debugging and building Magisk modules.
 
 ### Models, Bidirectional MCP & Extensions
 
@@ -108,7 +108,7 @@ Each tier builds on the one above it:
 *(Documents below are in Chinese unless noted otherwise.)*
 
 - [Why I Built Eta](docs/WHY_ETA_EN.md): Project motivation, mobile AI ecosystem boundaries, and the Agentic OS vision *(English)*
-- [Native Terminal Components](docs/TERMINAL_NATIVE.md): Building bundled PTY and PRoot native binaries
+- [Native Terminal Components](docs/TERMINAL_NATIVE.md): Building bundled libghostty-vt, PTY, and PRoot native binaries
 - [Third-Party Notices](docs/THIRD_PARTY_NOTICES.md): Third-party libraries, fonts, icons, and open-source licenses
 
 ## Sponsor
@@ -132,6 +132,7 @@ Ongoing development and maintenance carry high token costs. If you find Eta usef
 
 - [Pi Coding Agent](https://github.com/earendil-works/pi): primary reference for Eta's Agent Runtime, including the agent loop, tool calling, steering, and transcript state management.
 - [OmniBot](https://github.com/omnimind-ai/OmniBot): early reference for the GUI Agent.
+- [Ghostty (libghostty-vt)](https://github.com/ghostty-org/ghostty): native VT parsing and terminal emulation engine powering the built-in terminal.
 - [libxposed API](https://github.com/libxposed/api): modern Xposed hooking API.
 - [Miuix](https://github.com/compose-miuix-ui/miuix): Compose UI component library.
 

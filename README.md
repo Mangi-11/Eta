@@ -75,7 +75,7 @@
 - 任务运行中可排队消息、`Steer` 实时插话或从任意节点拉出对话分支；输入框提供 `/` 斜杠命令与 `@` 引用补全（项目文件、历史会话、MCP、记忆文档）。
 - 可并行派发隔离上下文的 `Subagent`（只读沙箱、复用父会话 `Prompt Cache` 的 `fork` 派生），或配置单次、周期与 Cron 定时任务。
 - 提供 Alpine / Debian Linux 环境（免 Root `PRoot` / Root `su -mm` `chroot`，自动跟随项目目录，支持一键安装 `uv`、Node.js、OpenSSH 与 APK 逆向工具链）。
-- 针对移动触控重写的原生 **PTY 终端**可在手机上运行 Claude Code、Codex 等 TUI，配合 Root Shell 现场抓 `logcat` 排错或编写刷入 Magisk 模块。
+- 基于 **libghostty-vt** 原生引擎打造的移动触控 **PTY 终端**，可在手机上流畅运行 Claude Code、Codex、OpenCode 等现代 TUI，配合 Root Shell 现场抓 `logcat` 排错或编写刷入 Magisk 模块。
 
 ### 模型、双向 MCP 与扩展
 
@@ -106,7 +106,7 @@
 ## 更多文档
 
 - [为什么做 Eta](docs/WHY_ETA.md)：项目初衷、手机 AI 生态观察与 Agentic OS 展望
-- [终端原生组件](docs/TERMINAL_NATIVE.md)：PTY 与 PRoot 原生组件构建方式
+- [终端原生组件](docs/TERMINAL_NATIVE.md)：libghostty-vt、PTY 与 PRoot 原生组件构建方式
 - [第三方声明](docs/THIRD_PARTY_NOTICES.md)：第三方组件、字体、图标与开源许可证
 
 ## 赞赏支持
@@ -130,6 +130,7 @@
 
 - [Pi Coding Agent](https://github.com/earendil-works/pi)：Eta Agent Runtime 的核心参考，包括 Agent Loop、Tool Calling、steering 与 transcript 状态管理。
 - [OmniBot](https://github.com/omnimind-ai/OmniBot)：项目早期 GUI Agent 的参考。
+- [Ghostty (libghostty-vt)](https://github.com/ghostty-org/ghostty)：内置终端的底层 VT 引擎。
 - [libxposed API](https://github.com/libxposed/api)：现代 Xposed API。
 - [Miuix](https://github.com/compose-miuix-ui/miuix)：UI 组件库。
 
