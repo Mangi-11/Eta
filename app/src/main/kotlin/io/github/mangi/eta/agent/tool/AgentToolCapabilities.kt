@@ -148,15 +148,15 @@ internal data class AgentToolCapabilities(
         if (name != AppFunctionsTool.TOOL_NAME || providers.isNullOrEmpty()) return
         val preview = buildString {
             providers.take(MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).forEachIndexed { index, pkg ->
-                if (index > 0) append("、")
+                if (index > 0) append(", ")
                 append(pkg)
             }
             if (providers.size > MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS) {
-                append(" 等 ").append(providers.size).append(" 个应用")
+                append(" (+").append(providers.size - MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).append(" more)")
             }
         }
         val base = function.optString("description")
-        function.put("description", "$base 已检测应用：$preview。")
+        function.put("description", "$base Detected apps: $preview.")
     }
 
     companion object {

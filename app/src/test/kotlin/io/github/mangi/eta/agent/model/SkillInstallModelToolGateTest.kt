@@ -23,9 +23,10 @@ class SkillInstallModelToolGateTest {
         ).forEach { prompt ->
             val provider = CapturingProvider()
             complete(prompt, provider)
-            assertTrue(prompt, "skills_list_curated" in provider.toolNames)
-            assertTrue(prompt, "skills_inspect_github" in provider.toolNames)
-            assertTrue(prompt, "skills_install_from_github" in provider.toolNames)
+            assertTrue(prompt, AgentToolLoadout.GATEWAY_TOOL_NAME in provider.toolNames)
+            assertTrue(prompt, provider.systemText.contains("skills_list_curated"))
+            assertTrue(prompt, provider.systemText.contains("skills_inspect_github"))
+            assertTrue(prompt, provider.systemText.contains("skills_install_from_github"))
         }
     }
 
@@ -54,6 +55,7 @@ class SkillInstallModelToolGateTest {
             toolResultImages = false,
         )
         var toolNames: Set<String> = emptySet()
+        var systemText: String = ""
 
         override fun complete(
             request: ProviderRequest,
@@ -61,6 +63,8 @@ class SkillInstallModelToolGateTest {
             onEvent: (ProviderEvent) -> Unit,
         ): ProviderResponse {
             toolNames = request.tools.mapTo(mutableSetOf()) { it.name }
+            systemText = request.messages.filterIsInstance<AgentMessage.System>()
+                .joinToString("\n") { it.content }
             return ProviderResponse(AgentMessage.assistant(content = "完成", rawStopReason = "stop"))
         }
     }

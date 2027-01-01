@@ -58,11 +58,11 @@ class AgentRoleplayRuntimeTest {
         val provider = provider { request ->
             val text = request.messages.toString()
             assertTrue(text.contains("林舟"))
-            assertTrue(text.contains("工具合同"))
-            assertFalse(text.contains("你是 Eta。"))
+            assertTrue(text.contains("<roleplay_boundary>"))
+            assertFalse(text.contains("Eta is an open-source Android agent harness and personal assistant"))
             assertFalse(text.contains("PROVIDER_IDENTITY"))
             assertFalse(text.contains("现实工具操作仍由 Eta 完成"))
-            assertTrue(text.contains("执行现实任务时也保持角色的身份和语气"))
+            assertTrue(text.contains("Stay in the character persona that follows"))
             val names = request.tools.map { it.name }
             assertTrue("observe_screen" in names)
             assertTrue("memory_get" in names)

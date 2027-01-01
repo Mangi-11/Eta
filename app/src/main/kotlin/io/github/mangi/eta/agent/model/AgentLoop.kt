@@ -45,6 +45,7 @@ internal class AgentLoop(
     private val traceFormatter: AgentTraceFormatter,
     private val onEvent: (AgentEvent) -> Unit,
     private val toolsForRound: (() -> List<AgentToolDefinition>)? = null,
+    private val missingToolHint: ((String) -> String?)? = null,
     private val modelRetry: AgentModelRetry = AgentModelRetry(),
     private val sessionId: String = java.util.UUID.randomUUID().toString(),
     private val transcript: MutableList<AgentMessage> = mutableListOf(),
@@ -625,7 +626,11 @@ internal class AgentLoop(
     }
 
     private fun collectLocalWebSources(outcome: ToolOutcome) {
-        val name = outcome.call.name
+        val name = if (outcome.call.name == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+            AgentToolLoadout.unwrapCall(outcome.call.argumentsJson)?.first ?: outcome.call.name
+        } else {
+            outcome.call.name
+        }
         if (name == AgentSubagentToolCatalog.TOOL_NAME) {
             val payload = runCatching { JSONObject(outcome.result.content) }.getOrNull() ?: return
             val sources = payload.optJSONArray("sources") ?: return
@@ -794,11 +799,12 @@ internal class AgentLoop(
     ): ToolOutcome {
         runController.throwIfCancelled()
         if (toolCall.name !in availableToolNames) {
+            val hint = missingToolHint?.invoke(toolCall.name)
             return rejectedToolOutcome(
                 round = round,
                 toolCall = toolCall,
                 code = "TOOL_NOT_AVAILABLE",
-                message = "工具未在本轮能力目录中提供，请使用当前可用工具",
+                message = hint ?: "工具未在本轮能力目录中提供，请使用当前可用工具",
             )
         }
         val roundCall = if (toolCall.round == round) toolCall else toolCall.copy(round = round)

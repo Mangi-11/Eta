@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.subagent
 
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
@@ -62,6 +63,11 @@ internal object SubagentToolGuard {
         readonly: Boolean,
     ): ToolExecutionDecision {
         val normalized = toolName.trim()
+        if (normalized == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+            val unwrapped = AgentToolLoadout.unwrapCall(argumentsJson)
+                ?: return ToolExecutionDecision.Allow
+            return evaluate(unwrapped.first, unwrapped.second, readonly)
+        }
         if (normalized.isEmpty()) {
             return ToolExecutionDecision.Reject(
                 code = "UNKNOWN_TOOL",

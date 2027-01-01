@@ -10,7 +10,7 @@ internal object AgentGestureToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "tap",
-                    description = "点击坐标。能用节点时优先 tap_element；看截图定位时用 coordinate_space=normalized（0–999），坐标来自 ui_nodes 时用 screen。",
+                    description = "Tap coordinates (prefer tap_element when a UI node is available).",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -18,15 +18,15 @@ internal object AgentGestureToolCatalog {
                             JSONObject()
                                 .put("x", JSONObject().put("type", "integer"))
                                 .put("y", JSONObject().put("type", "integer"))
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x").put("y").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x").put("y").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "tap_area",
-                    description = "点击矩形区域中心。大按钮、大列表项和可见文字区域优先用这个工具；坐标系同 tap，必须显式填写 coordinate_space。",
+                    description = "Tap the center of a rectangular area; ideal for large buttons, list rows, and visible text blocks.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -36,40 +36,30 @@ internal object AgentGestureToolCatalog {
                                 .put("y1", JSONObject().put("type", "integer"))
                                 .put("x2", JSONObject().put("type", "integer"))
                                 .put("y2", JSONObject().put("type", "integer"))
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "tap_element",
-                    description = "点击指定观察快照中的 UI 节点。index 与 observation_id 必须来自同一次最近的 observe_screen；若观察已过期，先重新观察。Runtime 会在执行前确认 Eta 无障碍服务已经连接。",
+                    description = "Tap a UI node from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "同一次 observe_screen 返回的 UI 节点 index。")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "与 index 来自同一次最近 observe_screen 的 observation_id。")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation")),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "long_press",
-                    description = "长按坐标。能用节点时优先 long_press_element；坐标系同 tap，必须显式填写 coordinate_space。",
+                    description = "Long-press coordinates (prefer long_press_element when a UI node is available).",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -81,48 +71,38 @@ internal object AgentGestureToolCatalog {
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "长按时长，300 到 3000，默认 800")
+                                        .put("description", "Press duration in ms, 300–3000 (default 800)"),
                                 )
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x").put("y").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x").put("y").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "long_press_element",
-                    description = "长按指定观察快照中的 UI 节点。index 与 observation_id 必须来自同一次最近的 observe_screen；若观察已过期，先重新观察。Runtime 会在执行前确认 Eta 无障碍服务已经连接。",
+                    description = "Long-press a UI node from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "同一次 observe_screen 返回的 UI 节点 index。")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "与 index 来自同一次最近 observe_screen 的 observation_id。")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation"))
                                 .put(
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "长按时长，300 到 3000，默认 800")
-                                )
+                                        .put("description", "Press duration in ms, 300–3000 (default 800)"),
+                                ),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "swipe",
-                    description = "从一个坐标拖到另一个坐标（手指方向），用于拖动滑块、轮播、地图等精确手势。浏览列表请用 scroll。坐标系同 tap，必须显式填写 coordinate_space。",
+                    description = "Drag from start to end coordinates (finger direction) for sliders, carousels, or maps; use scroll for lists.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -136,17 +116,17 @@ internal object AgentGestureToolCatalog {
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "滑动时长，100 到 2000，默认 500")
+                                        .put("description", "Swipe duration in ms, 100–2000 (default 500)"),
                                 )
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "scroll",
-                    description = "按内容浏览方向滚动当前屏幕的主列表：down 显示下方内容，up 显示上方内容，left/right 同理。结果里 moved=false 且 at_boundary=true 表示已到底，换方向或结束；页面有多个列表时用 scroll_element 指定目标。",
+                    description = "Scroll the main list by content direction (down reveals content below, up reveals content above, left/right likewise). moved=false with at_boundary=true means the end is reached; use scroll_element when multiple lists exist.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -156,57 +136,47 @@ internal object AgentGestureToolCatalog {
                                     "direction",
                                     JSONObject()
                                         .put("type", "string")
-                                        .put("enum", JSONArray().put("up").put("down").put("left").put("right"))
+                                        .put("enum", JSONArray().put("up").put("down").put("left").put("right")),
                                 )
                                 .put(
                                     "amount",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("page").put("small"))
-                                        .put("description", "page 约翻一屏（默认），small 只露出少量新内容，用于把目标项微调进视野。"),
-                                )
+                                        .put("description", "page (default, ~1 screen) or small (nudge item into view)."),
+                                ),
                         )
-                        .put("required", JSONArray().put("direction"))
-                )
+                        .put("required", JSONArray().put("direction")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "scroll_element",
-                    description = "按内容浏览方向滚动指定观察快照中的可滚动 UI 节点：down 显示下方内容，up 显示上方内容，left 显示左侧内容，right 显示右侧内容。index 与 observation_id 必须来自同一次最近的 observe_screen；若观察已过期，先重新观察。Runtime 会在执行前确认 Eta 无障碍服务已经连接。",
+                    description = "Scroll a scrollable UI node by content direction (down reveals content below, up reveals content above) from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "同一次 observe_screen 返回的可滚动 UI 节点 index。")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "与 index 来自同一次最近 observe_screen 的 observation_id。")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "Scrollable UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation"))
                                 .put(
                                     "direction",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("up").put("down").put("left").put("right"))
-                                        .put("description", "内容浏览方向；down 显示下方内容，up 显示上方内容。")
+                                        .put("description", "Content direction: down reveals below, up reveals above."),
                                 )
                                 .put(
                                     "amount",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("page").put("small"))
-                                        .put("description", "page 约翻一屏（默认），small 只露出少量新内容，用于把目标项微调进视野。"),
-                                )
+                                        .put("description", "page (default, ~1 screen) or small (nudge item into view)."),
+                                ),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id").put("direction"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id").put("direction")),
+                ),
             )
     }
 }

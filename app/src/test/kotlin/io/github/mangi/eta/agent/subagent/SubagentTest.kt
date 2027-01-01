@@ -195,22 +195,46 @@ class SubagentTest {
             assertNotNull(request)
 
             // 验证 System Messages 与父会话完全一致（不在系统提示词层注入差异化角色文本）。
+            val fullTools = io.github.mangi.eta.agent.model.catalog.AgentToolCatalog.build(
+                terminalTools = baseConfig.terminalTools,
+                browserTools = baseConfig.browserTools,
+                deviceDirectTools = baseConfig.deviceDirectTools,
+                deviceSensitiveReadTools = baseConfig.deviceSensitiveReadTools,
+                deviceSensitiveActionTools = baseConfig.deviceSensitiveActionTools,
+                skillGitHubDiscovery = true,
+                skillGitHubInstall = true,
+                memoryTools = false,
+                memoryWritable = true,
+                capabilities = AgentToolCapabilities(rootAvailable = true),
+                localWebSearch = !baseConfig.usesHostedWebSearch,
+            ).also { array ->
+                array.put(AgentSubagentToolCatalog.schema())
+                array.put(mcpTool)
+            }
+            val expectedLoadout = io.github.mangi.eta.agent.model.AgentToolLoadout.build(
+                io.github.mangi.eta.agent.model.AgentToolDefinition.fromJsonArray(fullTools),
+                hasInstalledSkills = false,
+            )
             val expectedSystemMessages = AgentPromptBuilder.buildSystemMessages(
                 config = baseConfig,
                 skillContext = SkillContext.EMPTY,
                 memoryContext = AgentMemoryContext.DISABLED,
                 rootAvailable = true,
                 executionContext = null,
+                visibleToolNames = expectedLoadout.directToolNames,
+                allReachableToolNames = expectedLoadout.allToolNames,
+                deferredSummary = expectedLoadout.renderDeferredSummary(),
             )
             val actualSystemMessages = request!!.messages.filterIsInstance<AgentMessage.System>()
             assertEquals(expectedSystemMessages, actualSystemMessages)
 
-            // 验证 Tools Schema 保留完整目录（含 subagent 与 MCP），不因只读模式做动态裁剪破坏缓存前缀。
+            // 验证 Tools Schema 保留与父会话一致的稳定前缀（含 subagent 与扩展网关），不因只读模式做动态裁剪破坏缓存前缀。
             val requestedToolNames = request.tools.map { it.name }.toSet()
             assertTrue("subagent" in requestedToolNames)
             assertTrue("write_file" in requestedToolNames)
             assertTrue("terminal" in requestedToolNames)
-            assertTrue("mcp_docs__lookup" in requestedToolNames)
+            assertTrue(io.github.mangi.eta.agent.model.AgentToolLoadout.GATEWAY_TOOL_NAME in requestedToolNames)
+            assertTrue(actualSystemMessages.joinToString("\n") { it.content }.contains("mcp_docs__lookup"))
 
             // 验证首条 User 消息头部注入 <subagent_context> 零轮次环境快照。
             val firstUser = request.messages.filterIsInstance<AgentMessage.User>().single()

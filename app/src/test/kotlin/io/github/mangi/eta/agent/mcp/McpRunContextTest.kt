@@ -193,7 +193,7 @@ class McpRunContextTest {
             assertEquals(McpCatalogTools.SEARCH_TOOL, searchTool.getString("name"))
             assertEquals(McpCatalogTools.CALL_TOOL, callTool.getString("name"))
             assertTrue(searchTool.getString("description").contains("84"))
-            assertTrue(searchTool.getString("description").contains("LocalMT（67 个）"))
+            assertTrue(searchTool.getString("description").contains("LocalMT (67)"))
 
             val executor = McpToolExecutor(snapshot)
             val routing = RoutingToolExecutor(

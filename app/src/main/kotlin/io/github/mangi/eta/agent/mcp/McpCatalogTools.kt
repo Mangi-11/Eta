@@ -37,51 +37,51 @@ internal object McpCatalogTools {
         val summaries = snapshot.serverSummaries()
         val serverPreview = buildString {
             summaries.take(MAX_DESCRIPTION_SERVERS).forEachIndexed { index, (name, count) ->
-                if (index > 0) append("、")
+                if (index > 0) append(", ")
                 val safeName = name.replace(Regex("[\\r\\n]+"), " ").trim().take(40)
-                append(safeName).append("（").append(count).append(" 个）")
+                append(safeName).append(" (").append(count).append(")")
             }
             if (summaries.size > MAX_DESCRIPTION_SERVERS) {
-                append(" 等 ").append(summaries.size).append(" 台服务器")
+                append(", and ").append(summaries.size - MAX_DESCRIPTION_SERVERS).append(" more (")
+                    .append(summaries.size).append(" servers total)")
             }
         }
         destination.put(
             AgentToolSchema.function(
                 name = SEARCH_TOOL,
-                description = "检索本次会话已启用的 MCP 工具目录并获取参数 Schema。当前共启用 ${snapshot.tools.size} 个 MCP 工具" +
-                    "（已按目录模式加载，包含：$serverPreview）。调用前先按关键词或服务器名搜索，再将返回的 tool 名传入 $CALL_TOOL 执行。",
+                description = "Search enabled MCP tools and fetch their input schemas. ${snapshot.tools.size} MCP tools are loaded in catalog mode ($serverPreview). Search by keyword or server name first, then pass the returned tool identifier to $CALL_TOOL.",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
                         JSONObject()
-                            .put("query", prop("string", "可选关键词（空格分词），按服务器名、工具名或说明过滤；省略则按顺序列出。"))
-                            .put("server", prop("string", "可选服务器名称，仅搜索指定 MCP 服务器的工具。"))
+                            .put("query", prop("string", "Optional space-separated keywords matching server, tool name, or description; omit to list in order."))
+                            .put("server", prop("string", "Optional MCP server name filter."))
                             .put(
                                 "limit",
-                                prop("integer", "单次最多返回数量（1–$MAX_LIMIT，默认 $DEFAULT_LIMIT）。")
+                                prop("integer", "Max results per call (1-$MAX_LIMIT, default $DEFAULT_LIMIT).")
                                     .put("minimum", 1)
                                     .put("maximum", MAX_LIMIT),
                             )
-                            .put("offset", prop("integer", "分页起始偏移，默认 0。").put("minimum", 0))
-                            .put("include_schema", prop("boolean", "是否返回参数 input_schema，默认 true；仅浏览名称列表时可设 false。")),
+                            .put("offset", prop("integer", "Pagination offset (default 0).").put("minimum", 0))
+                            .put("include_schema", prop("boolean", "Include input_schema (default true); set false to browse names only.")),
                     ),
             ),
         )
         destination.put(
             AgentToolSchema.function(
                 name = CALL_TOOL,
-                description = "调用已启用的 MCP 工具。优先传入 $SEARCH_TOOL 返回的 tool 标识，arguments 按其 input_schema 填写。",
+                description = "Invoke an enabled MCP tool. Prefer the tool identifier returned by $SEARCH_TOOL, with arguments matching its input_schema.",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
                         "properties",
                         JSONObject()
-                            .put("tool", prop("string", "$SEARCH_TOOL 返回的 tool 标识，或唯一的原始工具名。"))
-                            .put("server", prop("string", "可选服务器名称，仅在传入原始工具名且跨服务器重名时用于消歧。"))
+                            .put("tool", prop("string", "Tool identifier from $SEARCH_TOOL, or a unique raw tool name."))
+                            .put("server", prop("string", "Optional server name to disambiguate duplicate raw tool names."))
                             .put(
                                 "arguments",
-                                prop("object", "传给目标 MCP 工具的 JSON 参数对象；无参数时省略或传 {}。")
+                                prop("object", "JSON arguments object for the MCP tool (omit or pass {} if none).")
                                     .put("additionalProperties", true),
                             ),
                     )

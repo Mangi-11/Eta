@@ -654,7 +654,12 @@ class AgentContextCompactionTest {
         val chatRequest = capturedRequests.first { it.purpose == ProviderRequestPurpose.CHAT }
         val compactRequest = capturedRequests.first { it.purpose == ProviderRequestPurpose.COMPACTION }
         val compactToolNames = compactRequest.effectiveTools.map { it.name }
-        assertTrue(AgentConversationToolCatalog.READ_HISTORY in compactToolNames)
+        assertTrue(AgentToolLoadout.GATEWAY_TOOL_NAME in compactToolNames)
+        assertTrue(
+            compactRequest.messages.filterIsInstance<AgentMessage.System>()
+                .joinToString("\n") { it.content }
+                .contains(AgentConversationToolCatalog.READ_HISTORY),
+        )
         assertEquals(chatRequest.effectiveTools, compactRequest.effectiveTools)
     }
 

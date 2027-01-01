@@ -517,7 +517,7 @@ class AppFunctionsTest {
             .getString("description")
         assertTrue(manyDesc.contains("com.example.app8"))
         assertFalse(manyDesc.contains("com.example.app9"))
-        assertTrue(manyDesc.contains("等 10 个应用"))
+        assertTrue(manyDesc.contains("(+2 more)"))
     }
 
     @Test

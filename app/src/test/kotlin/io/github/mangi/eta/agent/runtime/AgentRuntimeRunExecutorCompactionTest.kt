@@ -156,7 +156,8 @@ class AgentRuntimeRunExecutorCompactionTest {
                 compactTools.getJSONObject(index).getJSONObject("function").getString("name")
             }
 
-            assertTrue(AgentConversationToolCatalog.READ_HISTORY in compactToolNames)
+            assertTrue(io.github.mangi.eta.agent.model.AgentToolLoadout.GATEWAY_TOOL_NAME in compactToolNames)
+            assertTrue(compactBody.getJSONArray("messages").toString().contains(AgentConversationToolCatalog.READ_HISTORY))
             assertEquals(chatTools.length(), compactTools.length())
             assertEquals(chatTools.toString(), compactTools.toString())
             assertEquals("none", compactBody.getString("tool_choice"))

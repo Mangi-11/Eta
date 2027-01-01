@@ -22,9 +22,7 @@ internal object AgentSubagentToolCatalog {
     }
 
     fun schema(): JSONObject {
-        val description = "派发独立子智能体执行聚焦子任务并返回汇总结果，将冗长的中间工具输出隔离在子上下文之外。" +
-            "互不依赖的多个子任务可在同一轮并行调用。readonly=true 启用只读沙箱，适合多源检索与取证；" +
-            "fork=true 继承当前会话已完成轮次并复用前缀缓存，fork=false 以干净上下文启动。"
+        val description = "Delegate a focused subtask to an isolated subagent and return its summary, keeping verbose tool outputs out of the main context. Call multiple independent subtasks in parallel. Use readonly=true for research/evidence gathering; fork=true inherits completed turns and reuses the prefix cache, while fork=false starts clean."
         val properties = JSONObject()
             .put(
                 "description",
@@ -32,7 +30,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 120)
-                    .put("description", "展示在时间线上的简短任务标题（3–8 字，使用用户语言）。"),
+                    .put("description", "Short timeline title in the user's language (3-8 words/chars)."),
             )
             .put(
                 "name",
@@ -41,7 +39,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 32)
                     .put(
                         "description",
-                        "可选的语义化短名，在当前会话内唯一：1–32 位小写字母、数字或连字符，以小写字母开头（如 \"crash-log\"、\"ui-fixer\"），不能为 \"lead\"；省略时默认 \"agent-1\"、\"agent-2\"。",
+                        "Optional unique slug within this conversation: 1-32 lowercase letters, digits, or hyphens starting with a letter (e.g. \"crash-log\", \"ui-fixer\"), cannot be \"lead\"; defaults to \"agent-1\", \"agent-2\".",
                     ),
             )
             .put(
@@ -50,7 +48,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 24_000)
-                    .put("description", "交给子智能体的任务指令：fork=false 时写清目标、路径、范围与验收标准；fork=true 或使用 resume 时只写增量指令。"),
+                    .put("description", "Task instructions: include goal, paths, scope, and done criteria when fork=false; write only incremental instructions when using fork=true or resume."),
             )
             .put(
                 "readonly",
@@ -58,7 +56,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "boolean")
                     .put(
                         "description",
-                        "可选（默认 false）。设为 true 启用执行器级只读沙箱，阻止文件写入、终端执行、设备修改与屏幕手势，适合纯调研与取证。",
+                        "Optional (default false). Enables an executor-level read-only sandbox blocking file writes, shell commands, device changes, and screen gestures.",
                     ),
             )
             .put(
@@ -67,7 +65,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "boolean")
                     .put(
                         "description",
-                        "可选（默认 false）。设为 true 时继承当前会话截至本轮前已完成的全部轮次并复用缓存；不可与 resume 同时使用。",
+                        "Optional (default false). Inherits completed turns from the current conversation and reuses the prefix cache; cannot be combined with resume.",
                     ),
             )
             .put(
@@ -77,7 +75,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 64)
                     .put(
                         "description",
-                        "可选，传入当前会话先前返回的 subagent_id（如 \"crash-log\" 或 \"agent-1\"）以续接其上下文。",
+                        "Optional subagent_id returned earlier in this conversation (e.g. \"crash-log\" or \"agent-1\") to continue its context.",
                     ),
             )
         val parameters = JSONObject()

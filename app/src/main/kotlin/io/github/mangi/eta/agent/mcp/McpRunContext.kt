@@ -58,9 +58,9 @@ internal class McpRunSnapshot(
         }
         tools.forEach { tool ->
             val description = buildString {
-                append("MCP 服务器「").append(tool.server.name).append("」提供的工具")
+                append("Tool from MCP server '").append(tool.server.name).append("'")
                 tool.definition.description.trim().takeIf { it.isNotBlank() }?.let {
-                    append("。 ").append(it)
+                    append(". ").append(it)
                 }
             }
             destination.put(

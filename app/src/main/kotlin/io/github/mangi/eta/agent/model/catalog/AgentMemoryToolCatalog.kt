@@ -11,7 +11,7 @@ internal object AgentMemoryToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "memory_get",
-                    description = "读取跨会话持久记忆 MEMORY.md。当 <memory_headings> 中有与当前话题相关的章节，或需要了解用户详细背景、经历、偏好、回答记住了什么或冲突刷新时调用；优先用 query 按需检索，避免整文件通读。",
+                    description = "Read persistent cross-session MEMORY.md. Call when <memory> headings match the topic, when background or preferences are needed, when asked what is remembered, or to refresh after a revision conflict. Prefer query over reading the whole file.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -22,14 +22,14 @@ internal object AgentMemoryToolCatalog {
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 500)
-                                        .put("description", "可选的全文检索词（不区分大小写）。"),
+                                        .put("description", "Optional case-insensitive search term."),
                                 )
                                 .put(
                                     "start_line",
                                     JSONObject()
                                         .put("type", "integer")
                                         .put("minimum", 1)
-                                        .put("description", "未传 query 时的分页起始行（从 1 开始，默认 1）。"),
+                                        .put("description", "1-based start line for pagination when query is omitted (default 1)."),
                                 )
                                 .put(
                                     "max_chars",
@@ -37,7 +37,7 @@ internal object AgentMemoryToolCatalog {
                                         .put("type", "integer")
                                         .put("minimum", AgentMemoryStore.MIN_READ_CHARS)
                                         .put("maximum", AgentMemoryStore.MAX_READ_CHARS)
-                                        .put("description", "最多返回字符数，默认 12000，上限 32000。"),
+                                        .put("description", "Max characters to return (default 12000, max 32000)."),
                                 ),
                         ),
                 ),
@@ -47,7 +47,7 @@ internal object AgentMemoryToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "memory_write",
-                    description = "原子更新持久记忆 MEMORY.md。仅保存跨对话复用的长期事实、偏好、关系与持续项目，禁止保存密钥、凭据、验证码或一次性请求。保持 '# 核心记忆' 精炼，优先替换已有章节并纠偏，不盲目重复追加。revision 使用最近一次 memory_write/memory_get 返回值或会话快照值。",
+                    description = "Atomically update persistent MEMORY.md. Store only durable facts, preferences, relationships, and ongoing projects—never secrets, credentials, OTPs, or one-off asks. Keep '# 核心记忆' concise and prefer updating existing sections over appending duplicates. Pass the latest revision from memory_get/memory_write or the session snapshot.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -64,7 +64,7 @@ internal object AgentMemoryToolCatalog {
                                                 .put("append")
                                                 .put("clear"),
                                         )
-                                        .put("description", "replace_range 替换起止行（含两端，1 起始）；append 追加独立章节；clear 清空全部记忆。"),
+                                        .put("description", "replace_range replaces inclusive 1-based lines; append adds a section; clear wipes all memory."),
                                 )
                                 .put(
                                     "revision",
@@ -72,28 +72,28 @@ internal object AgentMemoryToolCatalog {
                                         .put("type", "string")
                                         .put("minLength", 64)
                                         .put("maxLength", 64)
-                                        .put("description", "最近一次 memory_write/memory_get 或会话快照返回的 64 位 SHA-256 revision。"),
+                                        .put("description", "64-char SHA-256 revision from the latest memory_get/memory_write or session snapshot."),
                                 )
                                 .put(
                                     "start_line",
                                     JSONObject()
                                         .put("type", "integer")
                                         .put("minimum", 1)
-                                        .put("description", "replace_range 必填，起始行号（从 1 开始，含）。"),
+                                        .put("description", "Required for replace_range: 1-based start line (inclusive)."),
                                 )
                                 .put(
                                     "end_line",
                                     JSONObject()
                                         .put("type", "integer")
                                         .put("minimum", 1)
-                                        .put("description", "replace_range 必填，结束行号（从 1 开始，含）。"),
+                                        .put("description", "Required for replace_range: 1-based end line (inclusive)."),
                                 )
                                 .put(
                                     "content",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", AgentMemoryStore.MAX_WRITE_CONTENT_CHARS)
-                                        .put("description", "替换或追加的 Markdown 正文，最多 3500 字；replace_range 传空字符串表示删除对应行段。"),
+                                        .put("description", "Markdown content to write (max 3500 chars); pass empty string with replace_range to delete lines."),
                                 ),
                         )
                         .put("required", JSONArray().put("mode").put("revision")),

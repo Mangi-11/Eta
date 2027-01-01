@@ -36,7 +36,7 @@ internal object ScheduledTaskToolCatalog {
                     .put("enum", JSONArray(listOf("list", "create", "update", "delete", "run_now")))
                     .put(
                         "description",
-                        "操作类型：list 列出全部定时任务；create 创建新定时任务；update 修改已有任务或切换开关；delete 删除任务；run_now 立即试跑一次。",
+                        "Operation: list, create, update (edit or toggle), delete, or run_now (test run immediately).",
                     ),
             )
             .put(
@@ -44,28 +44,28 @@ internal object ScheduledTaskToolCatalog {
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 128)
-                    .put("description", "目标任务 ID（update / delete / run_now 必填）。"),
+                    .put("description", "Target task ID (required for update, delete, run_now)."),
             )
             .put(
                 "name",
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 80)
-                    .put("description", "简短清晰的任务名称（如“每日晚间简报”、“商品补货监控”）。"),
+                    .put("description", "Short task name (e.g. 'Daily Evening Brief', 'Restock Monitor')."),
             )
             .put(
                 "prompt",
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 8000)
-                    .put("description", "每次触发时交由后台 Eta 执行的完整自包含指令；尽量写清目标、数据源与交付格式。"),
+                    .put("description", "Self-contained instructions executed by Eta on each trigger, specifying goal, sources, and output format."),
             )
             .put(
                 "trigger_kind",
                 JSONObject()
                     .put("type", "string")
                     .put("enum", JSONArray(listOf("once", "daily", "weekdays", "weekly", "interval", "cron")))
-                    .put("description", "触发频率：once 一次性、daily 每天、weekdays 工作日、weekly 按星期、interval 固定间隔、cron 自定义 5 段表达式。"),
+                    .put("description", "Schedule kind: once, daily, weekdays, weekly, interval, or 5-field cron."),
             )
             .put(
                 "hour",
@@ -73,7 +73,7 @@ internal object ScheduledTaskToolCatalog {
                     .put("type", "integer")
                     .put("minimum", 0)
                     .put("maximum", 23)
-                    .put("description", "本地小时（0-23），用于 daily / weekdays / weekly。"),
+                    .put("description", "Local hour (0-23) for daily, weekdays, or weekly."),
             )
             .put(
                 "minute",
@@ -81,14 +81,14 @@ internal object ScheduledTaskToolCatalog {
                     .put("type", "integer")
                     .put("minimum", 0)
                     .put("maximum", 59)
-                    .put("description", "本地分钟（0-59），用于 daily / weekdays / weekly。"),
+                    .put("description", "Local minute (0-59) for daily, weekdays, or weekly."),
             )
             .put(
                 "days_of_week",
                 JSONObject()
                     .put("type", "array")
                     .put("items", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 7))
-                    .put("description", "重复星期列表（1=周一 .. 7=周日），用于 weekly。"),
+                    .put("description", "Days of week (1=Mon .. 7=Sun) for weekly."),
             )
             .put(
                 "interval_minutes",
@@ -96,7 +96,7 @@ internal object ScheduledTaskToolCatalog {
                     .put("type", "integer")
                     .put("minimum", ScheduledTaskScheduleCalculator.MIN_INTERVAL_MINUTES)
                     .put("maximum", ScheduledTaskScheduleCalculator.MAX_INTERVAL_MINUTES)
-                    .put("description", "固定间隔分钟数（最少 5 分钟），用于 interval。"),
+                    .put("description", "Fixed interval in minutes (min 5) for interval."),
             )
             .put(
                 "delay_minutes",
@@ -104,53 +104,53 @@ internal object ScheduledTaskToolCatalog {
                     .put("type", "integer")
                     .put("minimum", 1)
                     .put("maximum", 43_200)
-                    .put("description", "一次性任务的相对延迟分钟数（如 60 表示 1 小时后），用于 once。"),
+                    .put("description", "Relative delay in minutes for once (e.g. 60 for 1 hour later)."),
             )
             .put(
                 "trigger_at",
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 64)
-                    .put("description", "一次性任务的绝对触发时间（ISO-8601 或本地 yyyy-MM-dd HH:mm），用于 once。"),
+                    .put("description", "Absolute trigger time (ISO-8601 or local yyyy-MM-dd HH:mm) for once."),
             )
             .put(
                 "cron",
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 80)
-                    .put("description", "标准 5 段 Cron 表达式（分 时 日 月 周，如 '0 9 * * 1-5'），用于 cron。"),
+                    .put("description", "Standard 5-field cron expression (min hour dom mon dow, e.g. '0 9 * * 1-5') for cron."),
             )
             .put(
                 "delivery_mode",
                 JSONObject()
                     .put("type", "string")
                     .put("enum", JSONArray(listOf("always", "on_change", "silent")))
-                    .put("description", "通知方式：always 每次完成后通知（早报/提醒）；on_change 仅发现变化时通知（监控/巡检）；silent 静默归档。"),
+                    .put("description", "Notification policy: always (briefings/reminders), on_change (monitors), or silent (archive only)."),
             )
             .put(
                 "show_running_notification",
                 JSONObject()
                     .put("type", "boolean")
-                    .put("description", "任务运行期间是否显示前台进度通知与状态栏胶囊；默认 false（静默后台运行，仅在完成后按 delivery_mode 发送结果通知）。"),
+                    .put("description", "Show foreground progress notification while running (default false)."),
             )
             .put(
                 "session_mode",
                 JSONObject()
                     .put("type", "string")
                     .put("enum", JSONArray(listOf("isolated", "dedicated")))
-                    .put("description", "会话归属：isolated 每次独立归档不刷主聊天（默认）；dedicated 归入固定专属对话频道。"),
+                    .put("description", "Session archival: isolated (separate archive per run, default) or dedicated (fixed thread)."),
             )
             .put(
                 "enabled",
                 JSONObject()
                     .put("type", "boolean")
-                    .put("description", "是否启用该定时任务（create 默认 true，update 可用于暂停或恢复）。"),
+                    .put("description", "Whether the task is enabled (default true on create; toggle on update)."),
             )
             .put(
                 "allow_gui",
                 JSONObject()
                     .put("type", "boolean")
-                    .put("description", "是否允许后台操作第三方应用界面（GUI），默认 false 以确保锁屏时静默安全执行。"),
+                    .put("description", "Allow background third-party app GUI automation (default false for safe lock-screen runs)."),
             )
             .put(
                 "timeout_seconds",
@@ -158,14 +158,12 @@ internal object ScheduledTaskToolCatalog {
                     .put("type", "integer")
                     .put("minimum", 30)
                     .put("maximum", 1800)
-                    .put("description", "单次运行墙钟超时秒数（默认 300）。"),
+                    .put("description", "Per-run wall-clock timeout in seconds (default 300)."),
             )
 
         return AgentToolSchema.function(
             name = TOOL_MANAGE,
-            description = "管理本机的 Eta 定时任务：列出、创建、修改、开关、删除或立即试跑定时任务。" +
-                "当用户要求定时/每天/每周/每隔一段时间/稍后几分钟或几点自动执行某项工作，或者要求把刚才完成的工作转为定时任务时使用本工具。" +
-                "创建前若时间不明确再简短确认；创建或修改完成后，用通俗中文告知排期、通知方式和下一次执行时间。",
+            description = "Manage local Eta scheduled tasks: list, create, update, toggle, delete, or run now. Use when the user asks to automate something on a schedule, after a delay, or turn recent work into a recurring task. Clarify ambiguous timing before creating, and report the schedule, delivery mode, and next run time in plain language.",
             parameters = JSONObject()
                 .put("type", "object")
                 .put("properties", properties)
@@ -180,11 +178,11 @@ internal object ScheduledTaskToolCatalog {
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 16_000)
-                    .put("description", "要保存为本任务最新私有小记事本的完整文本（如上次检查时间戳、最新条目 ID 或价格基线；传空字符串清空）。"),
+                    .put("description", "Full text for this task's private memo (e.g. last check timestamp, cursor ID, or price baseline; empty string clears)."),
             )
         return AgentToolSchema.function(
             name = TOOL_UPDATE_MEMO,
-            description = "更新当前定时任务的私有小记事本（Task Memo），用于持久化本次检查的游标、状态或已播报摘要，供下次定时运行对比避免重复提醒。严禁写入密钥或敏感凭据。",
+            description = "Update this scheduled task's private memo to persist cursors, baselines, or reported summaries across runs and avoid duplicate alerts. Never store secrets or credentials.",
             parameters = JSONObject()
                 .put("type", "object")
                 .put("properties", properties)
@@ -199,18 +197,18 @@ internal object ScheduledTaskToolCatalog {
                 JSONObject()
                     .put("type", "string")
                     .put("enum", JSONArray(listOf("deliver", "no_change")))
-                    .put("description", "deliver 表示有结果需要通知用户；no_change 表示巡检未发现值得关注的变化，系统将保持静默不发通知。"),
+                    .put("description", "deliver notifies the user; no_change stays silent when nothing notable changed."),
             )
             .put(
                 "summary",
                 JSONObject()
                     .put("type", "string")
                     .put("maxLength", 300)
-                    .put("description", "1 到 2 句精炼结论摘要，用于通知栏预览和运行时间线展示。"),
+                    .put("description", "1-2 sentence concise summary for notification preview and run timeline."),
             )
         return AgentToolSchema.function(
             name = TOOL_REPORT,
-            description = "向定时任务调度器上报本次执行的结构化交付结论：在「仅变动提醒」模式下无变化时务必传 outcome=\"no_change\" 以静默；需要通知用户时可传 outcome=\"deliver\" 并提供精炼通知摘要。",
+            description = "Report the structured delivery outcome to the scheduler: pass outcome=\"no_change\" in on_change mode when nothing changed to stay silent, or outcome=\"deliver\" with a concise summary when notifying the user.",
             parameters = JSONObject()
                 .put("type", "object")
                 .put("properties", properties)

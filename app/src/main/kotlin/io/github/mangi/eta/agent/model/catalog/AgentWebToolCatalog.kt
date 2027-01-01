@@ -8,25 +8,25 @@ internal object AgentWebToolCatalog {
     fun appendTo(tools: JSONArray, includeSearch: Boolean = true) {
         if (includeSearch) tools.put(AgentToolSchema.function(
             name = "web_search",
-            description = "搜索公开网页，返回标题、链接与摘要，支持 site:、-site:、引号语法；需全文时再调 fetch_url。遇限流或验证如实报告。",
+            description = "Search public web pages, returning titles, URLs, and snippets. Supports site:, -site:, and quoted phrases. Use fetch_url for full page text, and report rate limits or verification blocks honestly.",
             parameters = JSONObject()
                 .put("type", "object")
                 .put("properties", JSONObject()
-                    .put("query", text("要检索的关键词或问题。", 2_000))
-                    .put("max_results", integer("最多返回结果数，默认 5。", 1, 10).put("default", 5)))
+                    .put("query", text("Search query or keywords.", 2_000))
+                    .put("max_results", integer("Maximum results to return (default 5).", 1, 10).put("default", 5)))
                 .put("required", JSONArray().put("query"))
                 .put("additionalProperties", false),
         ))
         tools.put(AgentToolSchema.function(
             name = "fetch_url",
-            description = "读取 HTTP(S) 网页静态正文（不执行 JS，不继承浏览器登录态）。首次传 url；续页仅传返回的 document_id 与 next_offset_chars，缓存失效再重传 url；需登录或动态交互改用 browser_use。",
+            description = "Fetch static HTTP(S) page text without running JS or inheriting browser cookies. Pass url on the first call; for subsequent pages pass only document_id and next_offset_chars (re-pass url if the cache expires). Use browser_use for login or interactive pages.",
             parameters = JSONObject()
                 .put("type", "object")
                 .put("properties", JSONObject()
-                    .put("url", text("首次读取的 HTTP(S) URL，与 document_id 二选一。", 8_192))
-                    .put("document_id", text("本次运行内先前返回的文档 ID，与 url 二选一；用于读取同一份缓存正文。", 128))
-                    .put("offset_chars", integer("正文起始字符偏移，默认 0；续页使用上次 next_offset_chars。", 0, Int.MAX_VALUE).put("default", 0))
-                    .put("max_chars", integer("本页最多正文字符数，默认 12000。", 1_000, 16_000).put("default", 12_000)))
+                    .put("url", text("HTTP(S) URL for the initial fetch (mutually exclusive with document_id).", 8_192))
+                    .put("document_id", text("Cached document ID returned earlier in this run (mutually exclusive with url).", 128))
+                    .put("offset_chars", integer("Starting character offset (default 0; use next_offset_chars for pagination).", 0, Int.MAX_VALUE).put("default", 0))
+                    .put("max_chars", integer("Maximum characters to return per page (default 12000).", 1_000, 16_000).put("default", 12_000)))
                 .put("additionalProperties", false),
         ))
     }

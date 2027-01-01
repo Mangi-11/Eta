@@ -13,12 +13,12 @@ class AgentFileVisionToolCatalogTest {
         assertFalse("show_image" in names(terminalTools = false, sensitiveReads = true))
         assertTrue("show_image" in names(terminalTools = true, sensitiveReads = false))
         val readDescription = toolDescription("read_image")
-        assertTrue(readDescription.contains("同一轮最多调用一次"))
-        assertTrue(readDescription.contains("下一轮读取下一张"))
-        assertTrue(readDescription.contains("不会在用户聊天界面显示"))
+        assertTrue(readDescription.contains("at most once per turn"))
+        assertTrue(readDescription.contains("before reading another"))
+        assertTrue(readDescription.contains("does not show a card in chat"))
         assertTrue(readDescription.contains("show_image"))
         val showDescription = toolDescription("show_image")
-        assertTrue(showDescription.contains("直接展示在用户聊天界面中"))
+        assertTrue(showDescription.contains("image card in chat"))
         assertTrue(showDescription.contains("read_image"))
     }
 

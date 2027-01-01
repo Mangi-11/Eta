@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider.gemini
 import io.github.mangi.eta.agent.model.AgentContextCompactor
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.SignedToolContext
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -158,8 +159,10 @@ class GeminiRuntimeIntegrationTest {
                     val names = request.tools.map { it.name }
                     assertEquals(!expected, "web_search" in names)
                     assertTrue("fetch_url" in names)
-                    assertTrue("browser_use" in names)
-                    assertEquals(expected, request.messages.toString().contains("托管的 google_search"))
+                    assertFalse("browser_use" in names)
+                    assertTrue(AgentToolLoadout.GATEWAY_TOOL_NAME in names)
+                    assertTrue(request.messages.toString().contains("browser_use"))
+                    assertEquals(expected, request.messages.toString().contains("provider-hosted `google_search`"))
                     AgentMessage.assistant(content = "完成", rawStopReason = "stop")
                 },
             )

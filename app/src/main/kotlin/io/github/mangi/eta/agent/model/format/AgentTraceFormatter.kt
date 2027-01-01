@@ -12,6 +12,7 @@ import java.net.URI
 import java.util.Locale
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
+import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
@@ -23,6 +24,12 @@ import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 /** 工具摘要面向用户展示，不包含敏感参数；终端命令通过独立字段提供给用户核对。 */
 internal class AgentTraceFormatter {
     fun summarizeArguments(toolCall: AgentModelClient.ToolCall): String {
+        if (toolCall.name == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+            AgentToolLoadout.unwrapCall(toolCall.argumentsJson)?.let { (targetName, targetArgs) ->
+                return summarizeArguments(toolCall.copy(name = targetName, argumentsJson = targetArgs))
+            }
+            return summarizeQueryArguments("检索扩展工具", toolCall.argumentsJson)
+        }
         if (AgentConsolidatedTools.find(toolCall.name) != null) {
             val resolved = runCatching {
                 AgentConsolidatedTools.resolve(toolCall.name, JSONObject(toolCall.argumentsJson.ifBlank { "{}" }))
@@ -158,8 +165,14 @@ internal class AgentTraceFormatter {
     }
 
     /** 命令以脱敏后的用户可见投影进入运行轨迹；日志仍只记录长度。 */
-    fun displayCommand(toolCall: AgentModelClient.ToolCall): String? =
-        if (toolCall.name == AgentSubagentToolCatalog.TOOL_NAME) {
+    fun displayCommand(toolCall: AgentModelClient.ToolCall): String? {
+        if (toolCall.name == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+            AgentToolLoadout.unwrapCall(toolCall.argumentsJson)?.let { (targetName, targetArgs) ->
+                return displayCommand(toolCall.copy(name = targetName, argumentsJson = targetArgs))
+            }
+            return null
+        }
+        return if (toolCall.name == AgentSubagentToolCatalog.TOOL_NAME) {
             SubagentActivitySnapshot.initialFromArguments(toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
@@ -180,6 +193,7 @@ internal class AgentTraceFormatter {
         } else {
             null
         }
+    }
 
     private fun String.redactDisplaySecrets(): String {
         val redacted = AppStrings.get(R.string.trace_redacted, "<已隐藏>")
@@ -394,6 +408,15 @@ internal class AgentTraceFormatter {
         toolCall: AgentModelClient.ToolCall,
         result: AgentModelClient.ToolResult,
     ): String {
+        if (toolCall.name == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+            AgentToolLoadout.unwrapCall(toolCall.argumentsJson)?.let { (targetName, targetArgs) ->
+                return summarizeResult(toolCall.copy(name = targetName, argumentsJson = targetArgs), result)
+            }
+            val json = parseResultJson(result)
+            if (!isSuccessResult(result)) return summarizeFailure(json)
+            val returned = json?.optInt("returned", 0) ?: 0
+            return if (returned > 0) "找到 $returned 个扩展工具" else "未找到匹配扩展工具"
+        }
         val resolvedName = AgentConsolidatedTools.resolveName(toolCall.name, toolCall.argumentsJson)
             ?: toolCall.name
         return summarizeResult(resolvedName, result)
