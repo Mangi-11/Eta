@@ -123,7 +123,7 @@ internal data class ConsoleUiState(
 /** 从终端引擎提取一帧视口级渲染快照。 */
 internal fun snapshotConsoleFrame(
     engine: TerminalEngine,
-    overscanAbove: Int = ConsoleStore.VIEWPORT_OVERSCAN_ROWS,
+    overscanAbove: Int = ConsoleStore.VIEWPORT_OVERSCAN_ABOVE_ROWS,
     overscanBelow: Int = ConsoleStore.VIEWPORT_OVERSCAN_ROWS,
     onlyIfDirty: Boolean = false,
     respectSyncOutput: Boolean = true,
@@ -154,6 +154,8 @@ internal class ConsoleStore(
         const val SYNCHRONIZED_OUTPUT_TIMEOUT_MS = TerminalEngine.DEFAULT_SYNC_OUTPUT_TIMEOUT_MS
         const val SCROLLBACK_LINES = 3_000
         const val VIEWPORT_OVERSCAN_ROWS = TerminalEngine.DEFAULT_OVERSCAN_ROWS
+        /** 视口上方预留足够滚回缓冲行，键盘收起展开画布时首帧即连续显现历史行，无顶部白屏与延迟跳入。 */
+        const val VIEWPORT_OVERSCAN_ABOVE_ROWS = 32
         const val MIN_FONT_SIZE_SP = 10f
         const val MAX_FONT_SIZE_SP = 24f
         private const val CLIPBOARD_WRITE_BUFFER_CAPACITY = 16
@@ -923,7 +925,7 @@ internal class ConsoleStore(
         val engine = engineFor(sessionId) ?: return
         val frame = snapshotConsoleFrame(
             engine = engine,
-            overscanAbove = VIEWPORT_OVERSCAN_ROWS,
+            overscanAbove = VIEWPORT_OVERSCAN_ABOVE_ROWS,
             overscanBelow = VIEWPORT_OVERSCAN_ROWS,
             onlyIfDirty = onlyIfDirty,
             respectSyncOutput = respectSyncOutput,

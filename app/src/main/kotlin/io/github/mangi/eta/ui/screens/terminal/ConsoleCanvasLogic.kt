@@ -220,6 +220,51 @@ internal fun computeMaxScrollOffsetPx(
     return (lineCount * cellHeightPx - viewportHeightPx).coerceAtLeast(0f)
 }
 
+/**
+ * 计算视口临时收缩（例如软键盘弹出动画尚未触发 PTY resize）时应参与贴底锚定的有效行数：
+ * 跳过光标与末行有效内容之后的尾部空白行，避免清屏或仅有数行输出时软键盘升起把提示符顶出屏幕上方。
+ */
+internal fun effectiveScrollableRowCount(
+    frame: TerminalFrame,
+    viewportHeightPx: Float,
+    cellHeightPx: Float,
+): Int {
+    if (frame.totalRows <= 0) return 0
+    if (frame.alternateScreenActive || !frame.viewportActive || cellHeightPx <= 0f || viewportHeightPx <= 0f) {
+        return frame.totalRows
+    }
+    if (viewportHeightPx >= frame.viewportRows * cellHeightPx - 1f) {
+        return frame.totalRows
+    }
+    var lastNonBlankRow = -1
+    for (i in frame.rows.lastIndex downTo 0) {
+        val row = frame.rows[i]
+        if (rowHasVisibleContent(row)) {
+            lastNonBlankRow = row.absoluteRow
+            break
+        }
+    }
+    val cursorAbsRow = if (frame.cursorViewportRow >= 0) {
+        frame.viewportTopRow + frame.cursorViewportRow
+    } else {
+        -1
+    }
+    return maxOf(lastNonBlankRow + 1, cursorAbsRow + 1, frame.viewportTopRow)
+        .coerceIn(0, frame.totalRows)
+}
+
+private fun rowHasVisibleContent(row: TerminalRow): Boolean {
+    for (col in 0 until row.cols) {
+        if (row.bgArgb(col) != 0 || row.isInverse(col)) return true
+        if (row.hasText(col)) {
+            if (row.isGrapheme(col)) return true
+            val cp = row.codepoint(col)
+            if (cp != 0 && cp != ' '.code) return true
+        }
+    }
+    return false
+}
+
 /** 计算虚拟像素滚动偏移对应的原生视口顶行号。 */
 internal fun computeTargetViewportTopRow(
     scrollOffsetPx: Float,

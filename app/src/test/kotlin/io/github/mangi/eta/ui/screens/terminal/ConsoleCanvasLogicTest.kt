@@ -93,6 +93,28 @@ class ConsoleCanvasLogicTest {
     }
 
     @Test
+    fun effectiveScrollableRowCountSkipsTrailingBlankRowsDuringImeShrink() {
+        // 仅有前 2 行内容、光标在行 1，视口临时从 26 行收缩到 12 行（键盘弹起动画中）：
+        // 有效行数应只算到第 2 行，避免将提示符顶出屏幕上方显示空白。
+        val (freshEngine, freshFrame) = frameOf(cols = 40, rows = 26, input = "line0\r\nprompt $ ")
+        assertEquals(2, effectiveScrollableRowCount(freshFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
+        // 稳态高度下保持完整 totalRows。
+        assertEquals(26, effectiveScrollableRowCount(freshFrame, viewportHeightPx = 26f * 20f, cellHeightPx = 20f))
+        freshEngine.close()
+
+        // 已有 16 行输出（超过收缩后的 12 行）：有效行数为 16，键盘越过第 16 行后自然平滑托起。
+        val halfText = (1..15).joinToString("\r\n") { "row $it" } + "\r\nprompt $ "
+        val (halfEngine, halfFrame) = frameOf(cols = 40, rows = 26, input = halfText)
+        assertEquals(16, effectiveScrollableRowCount(halfFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
+        halfEngine.close()
+
+        // 备用屏全屏 TUI 保留完整视口行数，不裁切底栏。
+        val (altEngine, altFrame) = frameOf(cols = 40, rows = 26, input = "\u001B[?1049hhello")
+        assertEquals(26, effectiveScrollableRowCount(altFrame, viewportHeightPx = 12f * 20f, cellHeightPx = 20f))
+        altEngine.close()
+    }
+
+    @Test
     fun pixelToDocumentCellAndCellTopLeftRoundTrip() {
         val (engine, frame) = frameOf(cols = 20, rows = 10, input = "0123456789\r\nabcdefghij")
         val viewport = ConsoleViewportMetrics(

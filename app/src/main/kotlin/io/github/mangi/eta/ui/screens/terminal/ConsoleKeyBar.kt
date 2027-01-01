@@ -1,6 +1,15 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -222,6 +232,8 @@ internal fun ConsoleKeyBar(
                 if (keyboardVisible) R.string.terminal_keyboard_hide else R.string.terminal_keyboard_show,
             ),
             subtle = true,
+            animateIconChange = true,
+            animateIconSlideUp = !keyboardVisible,
             onPress = onToggleKeyboard,
             modifier = Modifier.padding(start = 6.dp, end = 10.dp),
         )
@@ -239,6 +251,8 @@ private fun KeyCap(
     monospace: Boolean = false,
     sticky: StickyModifier = StickyModifier.OFF,
     subtle: Boolean = false,
+    animateIconChange: Boolean = false,
+    animateIconSlideUp: Boolean = false,
     repeatable: Boolean = false,
     onLongPress: (() -> Unit)? = null,
 ) {
@@ -257,16 +271,30 @@ private fun KeyCap(
             pressed -> colors.surfaceContainerHighest
             else -> idle
         },
+        animationSpec = tween(120),
         label = "keyBackground",
     )
-    val content = when (sticky) {
-        StickyModifier.LOCKED -> colors.onPrimary
-        StickyModifier.ONCE -> colors.primary
-        StickyModifier.OFF -> if (subtle) colors.onSurfaceVariantSummary else colors.onSurface
-    }
+    val content by animateColorAsState(
+        targetValue = when (sticky) {
+            StickyModifier.LOCKED -> colors.onPrimary
+            StickyModifier.ONCE -> colors.primary
+            StickyModifier.OFF -> if (subtle) colors.onSurfaceVariantSummary else colors.onSurface
+        },
+        animationSpec = tween(120),
+        label = "keyContent",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "keyPressScale",
+    )
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .height(KEY_HEIGHT)
             .widthIn(min = KEY_MIN_WIDTH)
             .squircleBackground(background, KEY_CORNER)
@@ -309,6 +337,24 @@ private fun KeyCap(
         contentAlignment = Alignment.Center,
     ) {
         when {
+            icon != null && animateIconChange -> AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    val direction = if (animateIconSlideUp) 1 else -1
+                    (fadeIn(tween(150)) + slideInVertically(tween(160)) { it / 3 * direction })
+                        .togetherWith(fadeOut(tween(100)) + slideOutVertically(tween(120)) { -it / 3 * direction })
+                },
+                label = "keyCapIcon",
+            ) { currentIcon ->
+                Icon(
+                    painter = rememberSymbolPainter(currentIcon),
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(iconRotation),
+                )
+            }
             icon != null -> Icon(
                 painter = rememberSymbolPainter(icon),
                 contentDescription = null,

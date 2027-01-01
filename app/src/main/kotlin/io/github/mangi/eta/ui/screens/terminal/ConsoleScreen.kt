@@ -1,6 +1,12 @@
 package io.github.mangi.eta.ui.screens.terminal
 
 import android.content.ClipData
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +48,7 @@ import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.state.ConsoleStore
 import io.github.mangi.eta.ui.state.UserTerminalStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -66,21 +73,36 @@ internal fun TerminalEntryScreen(
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.surface),
         )
-        consoleMode && consoleState.ptySupported == true -> ConsoleScreen(
-            store = consoleStore,
-            terminalStore = terminalStore,
-            onExitConsole = { consoleMode = false },
-            onOpenEnvironment = onOpenEnvironment,
-        )
-        else -> UserTerminalScreen(
-            store = terminalStore,
-            onOpenEnvironment = onOpenEnvironment,
-            onOpenConsole = if (consoleState.ptySupported == true) {
-                { consoleMode = true }
-            } else {
-                null
-            },
-        )
+        else -> {
+            val showConsole = consoleMode && consoleState.ptySupported == true
+            AnimatedContent(
+                targetState = showConsole,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.985f, animationSpec = tween(200)))
+                        .togetherWith(fadeOut(tween(120)))
+                },
+                label = "terminalModeSwitch",
+            ) { isConsole ->
+                if (isConsole) {
+                    ConsoleScreen(
+                        store = consoleStore,
+                        terminalStore = terminalStore,
+                        onExitConsole = { consoleMode = false },
+                        onOpenEnvironment = onOpenEnvironment,
+                    )
+                } else {
+                    UserTerminalScreen(
+                        store = terminalStore,
+                        onOpenEnvironment = onOpenEnvironment,
+                        onOpenConsole = if (consoleState.ptySupported == true) {
+                            { consoleMode = true }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -141,7 +163,17 @@ internal fun ConsoleScreen(
         }
     }
 
-    LaunchedEffect(keyboard) { keyboard.show() }
+    // 等待导航入场动效落定后再唤起软键盘，避免页面横滑中途键盘斜向弹出；断开/未就绪占位页自动收起键盘。
+    val disconnected = state.exited || state.failMessage != null
+    LaunchedEffect(keyboard) {
+        delay(280L)
+        if (!state.exited && state.failMessage == null) {
+            keyboard.show()
+        }
+    }
+    LaunchedEffect(disconnected) {
+        if (disconnected) keyboard.hide()
+    }
     LaunchedEffect(store, clipboard) {
         store.clipboardWrites.collect { text ->
             try {
@@ -194,7 +226,10 @@ internal fun ConsoleScreen(
                 showTasks = true
             },
             modeTarget = TerminalModeTarget.BLOCKS,
-            onSwitchMode = onExitConsole,
+            onSwitchMode = {
+                keyboard.hide()
+                onExitConsole()
+            },
         )
         ConsoleCanvas(
             state = state,

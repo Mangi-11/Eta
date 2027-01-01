@@ -7,12 +7,18 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,12 +31,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -519,6 +527,7 @@ private enum class GesturePhase {
  * - 完整富样式：宽字符/Spacer、Grapheme/Emoji ZWJ、24-bit/256/16 色、粗/斜/淡/隐/反/删/上划线、
  *   5 种下划线形态（含波浪下划线）与自定义下划线色、DECSCUSR 四种光标与 OSC 8 点击/选区。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConsoleCanvas(
     state: ConsoleUiState,
@@ -629,10 +638,31 @@ internal fun ConsoleCanvas(
         )
         val cellWidthIntPx = metrics.width.roundToInt().coerceAtLeast(1)
         val cellHeightIntPx = metrics.height.roundToInt().coerceAtLeast(1)
+        val imeBottomPx = WindowInsets.ime.getBottom(density)
+        val imeTargetBottomPx = WindowInsets.imeAnimationTarget.getBottom(density)
+        val isImeAnimating = imeBottomPx != imeTargetBottomPx
+        var deferredResizeFromIme by remember { mutableStateOf(false) }
 
-        LaunchedEffect(gridSize.cols, gridSize.rows, cellWidthIntPx, cellHeightIntPx, isPinching) {
-            if (isPinching || gridSize.cols <= 0 || gridSize.rows <= 0) return@LaunchedEffect
-            if (hasSession) delay(RESIZE_SETTLE_MS)
+        LaunchedEffect(
+            state.environment,
+            hasSession,
+            gridSize.cols,
+            gridSize.rows,
+            cellWidthIntPx,
+            cellHeightIntPx,
+            isPinching,
+            isImeAnimating,
+        ) {
+            if (gridSize.cols <= 0 || gridSize.rows <= 0) return@LaunchedEffect
+            if (isImeAnimating) {
+                deferredResizeFromIme = true
+                return@LaunchedEffect
+            }
+            if (isPinching) return@LaunchedEffect
+            val fromIme = deferredResizeFromIme
+            deferredResizeFromIme = false
+            // 软键盘升降动画结束后立即同步一次 PTY 尺寸；其余缩放/旋转保留防抖避免频繁 SIGWINCH。
+            if (hasSession && !fromIme) delay(RESIZE_SETTLE_MS)
             currentOnGridSize(gridSize.cols, gridSize.rows, cellWidthIntPx, cellHeightIntPx)
         }
 
@@ -696,8 +726,13 @@ internal fun ConsoleCanvas(
                     newFrame = terminalFrame,
                     keepBottomAnchored = scrollState.keepBottomAnchored,
                 )
+                val scrollableRows = effectiveScrollableRowCount(
+                    frame = terminalFrame,
+                    viewportHeightPx = viewportHeightPx,
+                    cellHeightPx = metrics.height,
+                )
                 scrollState.reconcile(
-                    newTotalRows = terminalFrame.totalRows,
+                    newTotalRows = scrollableRows,
                     newViewportRows = terminalFrame.viewportRows,
                     newCellHeightPx = metrics.height,
                     newViewportHeightPx = viewportHeightPx,
@@ -820,11 +855,27 @@ internal fun ConsoleCanvas(
             val latestDisconnected by rememberUpdatedState(disconnected)
 
             val canvasBackdrop = rememberGlassBackdrop()
+            var showZoomHud by remember { mutableStateOf(false) }
+            LaunchedEffect(isPinching, liveFontSizeSp) {
+                if (isPinching) {
+                    showZoomHud = true
+                } else if (showZoomHud) {
+                    delay(650L)
+                    showZoomHud = false
+                }
+            }
             val scrollButtonTransition = updateTransition(
                 targetState = scrollState.showScrollToBottom && !disconnected && selection == null,
                 label = "consoleCanvasScrollToBottom",
             )
-            val buttonActive = scrollButtonTransition.currentState || scrollButtonTransition.targetState
+            val zoomHudTransition = updateTransition(
+                targetState = showZoomHud && !disconnected,
+                label = "consoleCanvasZoomHud",
+            )
+            val captureCanvasBackdrop = scrollButtonTransition.currentState ||
+                scrollButtonTransition.targetState ||
+                zoomHudTransition.currentState ||
+                zoomHudTransition.targetState
 
             val dispatchMouseAtPos: (TerminalMouseButton, TerminalMouseAction, Offset) -> Unit = remember {
                 { button, action, pos ->
@@ -901,12 +952,14 @@ internal fun ConsoleCanvas(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { canvasBoundsInWindow = it.boundsInWindow() }
-                    .captureGlassBackdrop(if (buttonActive) canvasBackdrop else null),
+                    .onGloballyPositioned { canvasBoundsInWindow = it.boundsInWindow() },
             ) {
+                // 背景与画布作为独立底层被捕获，避免回底按钮与缩放胶囊落入自身 backdrop 造成玻璃自采样透明。
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(colors.surface)
+                        .captureGlassBackdrop(if (captureCanvasBackdrop) canvasBackdrop else null)
                         .clipToBounds()
                         .pointerInput(scrollState, state.activeSessionId) {
                             awaitEachGesture {
@@ -1035,6 +1088,7 @@ internal fun ConsoleCanvas(
                                 var lastCentroidY = 0f
                                 var pinchStartFontSizeSp = latestLiveFontSizeSp
                                 var longPressSelectAnchorHandle = ConsoleSelectionHandle.END
+                                var longPressDragUnlocked = false
                                 var longPressAutoScrollJob: Job? = null
                                 val longPressDeadlineMs = downUptimeMs + longPressTimeoutMs
 
@@ -1133,9 +1187,9 @@ internal fun ConsoleCanvas(
                                         if (wordSelection != null) {
                                             updateSelection(wordSelection, tf)
                                             longPressSelectAnchorHandle = ConsoleSelectionHandle.END
+                                            longPressDragUnlocked = false
                                             isDraggingHandle = true
                                             phase = GesturePhase.LONG_PRESS_SELECT
-                                            startLongPressSelectAutoScroll()
                                         }
                                     }
                                 }
@@ -1487,6 +1541,23 @@ internal fun ConsoleCanvas(
                                                 primary.consume()
                                             }
                                             GesturePhase.LONG_PRESS_SELECT -> {
+                                                if (!longPressDragUnlocked) {
+                                                    if (hypot(pos.x - downPos.x, pos.y - downPos.y) <= touchSlop) {
+                                                        primary.consume()
+                                                        prevSinglePos = pos
+                                                        continue
+                                                    }
+                                                    longPressDragUnlocked = true
+                                                    longPressSelectAnchorHandle = if (
+                                                        pos.x < downPos.x &&
+                                                        abs(pos.y - downPos.y) < latestMetrics.height
+                                                    ) {
+                                                        ConsoleSelectionHandle.START
+                                                    } else {
+                                                        ConsoleSelectionHandle.END
+                                                    }
+                                                    startLongPressSelectAutoScroll()
+                                                }
                                                 val tf = latestFrame.terminal
                                                 val targetCell = pixelToDocumentCell(
                                                     xPx = pos.x,
@@ -1559,6 +1630,15 @@ internal fun ConsoleCanvas(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp),
                 )
+
+                ConsoleZoomHudPill(
+                    transition = zoomHudTransition,
+                    fontSizeSp = liveFontSizeSp,
+                    backdrop = canvasBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp),
+                )
             }
 
             // 选区悬浮操作胶囊：经 TopLayer 提升到全窗顶层，避免被顶栏/键条裁剪。
@@ -1623,7 +1703,11 @@ internal fun ConsoleCanvas(
             }
         }
 
-        if (disconnected) {
+        AnimatedVisibility(
+            visible = disconnected,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(120)),
+        ) {
             TerminalPlaceholder(
                 icon = MiuixIcons.Symbol.Computer,
                 message = state.failMessage ?: stringResource(R.string.terminal_session_closed),
@@ -2359,7 +2443,7 @@ private fun ConsoleSelectionActionOverlay(
     val pillShape = remember { GlassShape(ACTION_BAR_CORNER) }
     val entryProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        entryProgress.animateTo(1f, animationSpec = tween(150))
+        entryProgress.animateTo(1f, animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f))
     }
 
     val norm = selection.normalized()
@@ -2468,6 +2552,68 @@ private fun ConsoleSelectionActionOverlay(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleZoomHudPill(
+    transition: Transition<Boolean>,
+    fontSizeSp: Float,
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    modifier: Modifier = Modifier,
+) {
+    val alpha = transition.animateFloat(
+        transitionSpec = { if (targetState) tween(140) else tween(200) },
+        label = "consoleZoomHudAlpha",
+    ) { visible -> if (visible) 1f else 0f }
+    val scale = transition.animateFloat(
+        transitionSpec = {
+            if (targetState) spring(dampingRatio = 0.82f, stiffness = 500f) else tween(160)
+        },
+        label = "consoleZoomHudScale",
+    ) { visible -> if (visible) 1f else 0.9f }
+
+    if (transition.currentState || transition.targetState) {
+        val colors = MiuixTheme.colorScheme
+        val isDark = colors.surface.luminance() < 0.5f
+        val shadow = GlassShadows.Regular
+        val shadowOutsets = rememberGlassShadowOutsets(shadow)
+        val pillShape = remember { GlassShape(16.dp) }
+        Box(
+            modifier = modifier
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    outsets = shadowOutsets
+                }
+                .glassPanel(
+                    backdrop = backdrop,
+                    shape = pillShape,
+                    style = GlassDefaults.style(isDark),
+                    material = GlassPopupDefaults.material(),
+                    stroke = GlassPopupDefaults.stroke(),
+                    shadow = shadow,
+                    shading = false,
+                    fallback = Modifier
+                        .squircleSurface(color = colors.surfaceContainer, cornerRadius = 16.dp)
+                        .squircleBorder(
+                            width = 0.5.dp,
+                            color = colors.outline.copy(alpha = 0.4f),
+                            cornerRadius = 16.dp,
+                        ),
+                )
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "${fontSizeSp.roundToInt()} sp",
+                style = MiuixTheme.textStyles.footnote1.copy(fontFamily = EtaMonospace),
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+                maxLines = 1,
+            )
         }
     }
 }

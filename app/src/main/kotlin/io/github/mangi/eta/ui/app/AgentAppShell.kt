@@ -161,8 +161,12 @@ internal fun AgentAppShell(
     }
 
     val pageContent: @Composable () -> Unit = {
-        // 首页顶栏高度固定，不参与折叠；未绑定顶栏的滚动行为会吞掉聊天列表的单向滑动。
-        val scrollBehavior = if (currentRoute is AppRoute.Home) null else MiuixScrollBehavior()
+        // 首页与终端顶栏高度固定，不参与折叠；未绑定折叠顶栏的滚动行为会干扰列表与终端画布滑动。
+        val scrollBehavior = if (currentRoute is AppRoute.Home || currentRoute is AppRoute.Terminal) {
+            null
+        } else {
+            MiuixScrollBehavior()
+        }
         val pageBackdrop = rememberGlassBackdrop()
         val horizontalCutoutSides = LocalHorizontalCutoutSides.current
         Scaffold(

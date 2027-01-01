@@ -1,5 +1,11 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +77,9 @@ internal fun DaemonTasksDialog(
         } else {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                 items(items = tasks, key = { it.id }) { task ->
-                    DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
+                    Box(modifier = Modifier.animateItem()) {
+                        DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
+                    }
                 }
             }
         }
@@ -192,7 +200,11 @@ private fun DaemonTaskRow(
                 )
             }
         }
-        if (logsExpanded) {
+        AnimatedVisibility(
+            visible = logsExpanded,
+            enter = expandVertically(animationSpec = tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(animationSpec = tween(140)) + fadeOut(tween(110)),
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.terminal
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,12 +75,14 @@ internal fun SessionListDialog(
         } else {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                 items(items = rows, key = { it.id }) { row ->
-                    SessionRow(
-                        row = row,
-                        onSelect = { onSelect(row.id); onDismiss() },
-                        onRestart = { onRestart(row.id) },
-                        onClose = { onClose(row.id) },
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        SessionRow(
+                            row = row,
+                            onSelect = { onSelect(row.id); onDismiss() },
+                            onRestart = { onRestart(row.id) },
+                            onClose = { onClose(row.id) },
+                        )
+                    }
                 }
             }
         }
