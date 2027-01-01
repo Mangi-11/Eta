@@ -93,6 +93,23 @@ struct EtaVtSession {
     bool force_full_dirty;
     uint32_t generation;
 
+    bool has_last_snapshot;
+    uint16_t last_cols;
+    uint16_t last_viewport_rows;
+    int32_t last_cursor_vp_x;
+    int32_t last_cursor_vp_y;
+    uint16_t last_active_cx;
+    uint16_t last_active_cy;
+    int32_t last_cursor_style;
+    uint32_t last_visual_flags;
+    int32_t last_mouse_mode;
+    GhosttyKittyKeyFlags last_kitty_flags;
+    uint32_t last_default_fg_argb;
+    uint32_t last_default_bg_argb;
+    uint32_t last_cursor_argb;
+    uint64_t last_sb_offset;
+    uint64_t last_sb_total;
+
     EtaByteBuf pty_reply;
     EtaClipboardQueue clipboard;
     int32_t bell_count;
@@ -551,6 +568,7 @@ static void on_reset(GhosttyTerminal terminal, void *userdata) {
     s->pwd_dirty = true;
     s->sync_output_held = false;
     s->force_full_dirty = true;
+    s->has_last_snapshot = false;
 }
 
 /* ---- Mode query helpers (caller holds session->lock) ---- */
@@ -869,6 +887,7 @@ void eta_vt_reset(EtaVtSession *session) {
     session->pwd_dirty = true;
     session->sync_output_held = false;
     session->force_full_dirty = true;
+    session->has_last_snapshot = false;
     session->generation++;
     pthread_mutex_unlock(&session->lock);
 }
@@ -1201,10 +1220,6 @@ int eta_vt_snapshot_frame(EtaVtSession *session,
     if (session->force_full_dirty) {
         dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
     }
-    if (only_if_dirty && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
-        pthread_mutex_unlock(&session->lock);
-        return 0;
-    }
 
     uint16_t cols = 0;
     uint16_t viewport_rows = 0;
@@ -1225,6 +1240,52 @@ int eta_vt_snapshot_frame(EtaVtSession *session,
     (void)ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &active_cx);
     (void)ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &active_cy);
     (void)ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &kitty_flags);
+
+    int32_t cursor_vp_x = cursor.viewport_has_value ? (int32_t)cursor.viewport_x : -1;
+    int32_t cursor_vp_y = cursor.viewport_has_value ? (int32_t)cursor.viewport_y : -1;
+    int32_t cursor_style = (int32_t)cursor.visual_style;
+    uint32_t flags = collect_flags_locked(session, &cursor, colors.cursor_has_value);
+    const uint32_t pending_effect_mask =
+        ETA_VT_FLAG_BELL_PENDING |
+        ETA_VT_FLAG_TITLE_CHANGED |
+        ETA_VT_FLAG_PWD_CHANGED |
+        ETA_VT_FLAG_CLIPBOARD_PENDING |
+        ETA_VT_FLAG_PTY_REPLY_PENDING;
+    uint32_t visual_flags = flags & ~pending_effect_mask;
+    int32_t mouse_mode = query_mouse_tracking_mode_locked(session->terminal);
+    uint32_t default_fg_argb = eta_rgb_to_argb(colors.foreground);
+    uint32_t default_bg_argb = eta_rgb_to_argb(colors.background);
+    uint32_t cursor_argb = colors.cursor_has_value ? eta_rgb_to_argb(colors.cursor) : 0u;
+
+    /*
+     * libghostty-vt 的 render_state dirty 仅跟踪网格单元变化；纯光标移动（例如 bash 回显退格/左右方向键）、
+     * 光标显隐/形态切换（DECSCUSR/?25）或模式标志变化不会把网格标脏，此处显式比对快照元数据并提升为 PARTIAL，
+     * 既保证 UI 即时重绘光标，又允许行级缓存复用未改动行。
+     */
+    bool meta_changed =
+        !session->has_last_snapshot ||
+        session->last_cols != cols ||
+        session->last_viewport_rows != viewport_rows ||
+        session->last_cursor_vp_x != cursor_vp_x ||
+        session->last_cursor_vp_y != cursor_vp_y ||
+        session->last_active_cx != active_cx ||
+        session->last_active_cy != active_cy ||
+        session->last_cursor_style != cursor_style ||
+        session->last_visual_flags != visual_flags ||
+        session->last_mouse_mode != mouse_mode ||
+        session->last_kitty_flags != kitty_flags ||
+        session->last_default_fg_argb != default_fg_argb ||
+        session->last_default_bg_argb != default_bg_argb ||
+        session->last_cursor_argb != cursor_argb ||
+        session->last_sb_offset != sb.offset ||
+        session->last_sb_total != sb.total;
+    if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE && meta_changed) {
+        dirty = GHOSTTY_RENDER_STATE_DIRTY_PARTIAL;
+    }
+    if (only_if_dirty && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
+        pthread_mutex_unlock(&session->lock);
+        return 0;
+    }
 
     size_t captured_rows = (size_t)actual_overscan.above + (size_t)viewport_rows + (size_t)actual_overscan.below;
     size_t row_ids_len = 0;
@@ -1483,9 +1544,6 @@ int eta_vt_snapshot_frame(EtaVtSession *session,
     int64_t first_abs_row = (int64_t)sb.offset - (int64_t)actual_overscan.above;
     if (first_abs_row < 0) first_abs_row = 0;
 
-    uint32_t flags = collect_flags_locked(session, &cursor, colors.cursor_has_value);
-    int32_t mouse_mode = query_mouse_tracking_mode_locked(session->terminal);
-
     out_frame->meta[ETA_VT_META_DIRTY] = (int32_t)dirty;
     out_frame->meta[ETA_VT_META_COLS] = (int32_t)cols;
     out_frame->meta[ETA_VT_META_VIEWPORT_ROWS] = (int32_t)viewport_rows;
@@ -1495,17 +1553,17 @@ int eta_vt_snapshot_frame(EtaVtSession *session,
     out_frame->meta[ETA_VT_META_TOTAL_ROWS] = eta_clamp_i32_from_u64(sb.total);
     out_frame->meta[ETA_VT_META_VIEWPORT_TOP_ROW] = eta_clamp_i32_from_u64(sb.offset);
     out_frame->meta[ETA_VT_META_FIRST_CAPTURED_ABS_ROW] = eta_clamp_i32_from_u64((uint64_t)first_abs_row);
-    out_frame->meta[ETA_VT_META_CURSOR_VIEWPORT_COL] = cursor.viewport_has_value ? (int32_t)cursor.viewport_x : -1;
-    out_frame->meta[ETA_VT_META_CURSOR_VIEWPORT_ROW] = cursor.viewport_has_value ? (int32_t)cursor.viewport_y : -1;
+    out_frame->meta[ETA_VT_META_CURSOR_VIEWPORT_COL] = cursor_vp_x;
+    out_frame->meta[ETA_VT_META_CURSOR_VIEWPORT_ROW] = cursor_vp_y;
     out_frame->meta[ETA_VT_META_CURSOR_ACTIVE_COL] = (int32_t)active_cx;
     out_frame->meta[ETA_VT_META_CURSOR_ACTIVE_ROW] = (int32_t)active_cy;
-    out_frame->meta[ETA_VT_META_CURSOR_STYLE] = (int32_t)cursor.visual_style;
+    out_frame->meta[ETA_VT_META_CURSOR_STYLE] = cursor_style;
     out_frame->meta[ETA_VT_META_FLAGS] = (int32_t)flags;
     out_frame->meta[ETA_VT_META_MOUSE_TRACKING_MODE] = mouse_mode;
     out_frame->meta[ETA_VT_META_KITTY_KEYBOARD_FLAGS] = (int32_t)kitty_flags;
-    out_frame->meta[ETA_VT_META_DEFAULT_FG_ARGB] = (int32_t)eta_rgb_to_argb(colors.foreground);
-    out_frame->meta[ETA_VT_META_DEFAULT_BG_ARGB] = (int32_t)eta_rgb_to_argb(colors.background);
-    out_frame->meta[ETA_VT_META_CURSOR_ARGB] = colors.cursor_has_value ? (int32_t)eta_rgb_to_argb(colors.cursor) : 0;
+    out_frame->meta[ETA_VT_META_DEFAULT_FG_ARGB] = (int32_t)default_fg_argb;
+    out_frame->meta[ETA_VT_META_DEFAULT_BG_ARGB] = (int32_t)default_bg_argb;
+    out_frame->meta[ETA_VT_META_CURSOR_ARGB] = (int32_t)cursor_argb;
     out_frame->meta[ETA_VT_META_HYPERLINK_COUNT] = eta_clamp_i32_from_size(links.count);
     out_frame->meta[ETA_VT_META_TEXT_BYTES_LEN] = eta_clamp_i32_from_size(text_buf.len);
     out_frame->meta[ETA_VT_META_HYPERLINKS_BYTES_LEN] = eta_clamp_i32_from_size(links.bytes.len);
@@ -1524,6 +1582,22 @@ int eta_vt_snapshot_frame(EtaVtSession *session,
     out_frame->hyperlinks_utf8 = links.bytes.data;
     out_frame->hyperlinks_utf8_len = links.bytes.len;
 
+    session->has_last_snapshot = true;
+    session->last_cols = cols;
+    session->last_viewport_rows = viewport_rows;
+    session->last_cursor_vp_x = cursor_vp_x;
+    session->last_cursor_vp_y = cursor_vp_y;
+    session->last_active_cx = active_cx;
+    session->last_active_cy = active_cy;
+    session->last_cursor_style = cursor_style;
+    session->last_visual_flags = visual_flags;
+    session->last_mouse_mode = mouse_mode;
+    session->last_kitty_flags = kitty_flags;
+    session->last_default_fg_argb = default_fg_argb;
+    session->last_default_bg_argb = default_bg_argb;
+    session->last_cursor_argb = cursor_argb;
+    session->last_sb_offset = sb.offset;
+    session->last_sb_total = sb.total;
     session->force_full_dirty = false;
     (void)ghostty_render_state_clean(session->render_state);
     pthread_mutex_unlock(&session->lock);

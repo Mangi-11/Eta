@@ -145,6 +145,7 @@ if [[ "$eta_mode" == "host-test" ]]; then
         printf '编译本机 libghostty-vt 静态库（%s，ReleaseSafe 用于宿主测试）...\n' "$eta_zig_target"
         (
             cd "$eta_vt_src"
+            GIT_CEILING_DIRECTORIES="$eta_sources" \
             ZIG_GLOBAL_CACHE_DIR="$eta_host_global" \
             ZIG_LOCAL_CACHE_DIR="$eta_host_cache" \
             "$eta_zig" build \
@@ -228,6 +229,7 @@ if [[ "$eta_clean" -eq 1 || ! -f "$eta_android_prefix/lib/libghostty-vt.a" || "$
     printf '交叉编译 libghostty-vt 静态库（aarch64-linux-android.%s，%s）...\n' "$eta_api" "$eta_optimize"
     (
         cd "$eta_vt_src"
+        GIT_CEILING_DIRECTORIES="$eta_sources" \
         ZIG_GLOBAL_CACHE_DIR="$eta_android_global" \
         ZIG_LOCAL_CACHE_DIR="$eta_android_cache" \
         "$eta_zig" build \

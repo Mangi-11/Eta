@@ -855,6 +855,56 @@ static void test_safety_and_stress(void) {
     eta_vt_destroy(shared);
 }
 
+/* 16. Cursor-only movement, style & visibility changes must emit snapshots when only_if_dirty=true */
+static void test_cursor_only_moves_trigger_dirty_snapshot(void) {
+    EtaVtSession *s = eta_vt_create(40, 4, 50);
+    CHECK(s != NULL);
+
+    write_str(s, "opencode");
+    EtaVtFrame f;
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_CURSOR_VIEWPORT_COL], 8);
+    eta_vt_frame_free(&f);
+
+    /* Unchanged state must still be skipped when only_if_dirty=true */
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 0);
+
+    /* Pure cursor left via BS (0x08), as echoed by bash on Left arrow */
+    write_str(s, "\b");
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_CURSOR_VIEWPORT_COL], 7);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_DIRTY], 1); /* GHOSTTY_RENDER_STATE_DIRTY_PARTIAL */
+    eta_vt_frame_free(&f);
+
+    /* Pure cursor left/right via CSI D / CSI C */
+    write_str(s, "\x1b[3D");
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_CURSOR_VIEWPORT_COL], 4);
+    eta_vt_frame_free(&f);
+
+    write_str(s, "\x1b[2C");
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_CURSOR_VIEWPORT_COL], 6);
+    eta_vt_frame_free(&f);
+
+    /* No-op snapshot right after cursor move must return 0 */
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 0);
+
+    /* Cursor style change without cell edits */
+    write_str(s, "\x1b[5 q");
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK_EQ_INT(f.meta[ETA_VT_META_CURSOR_STYLE], 0); /* BAR */
+    eta_vt_frame_free(&f);
+
+    /* Cursor hide/show without cell edits */
+    write_str(s, "\x1b[?25l");
+    CHECK_EQ_INT(eta_vt_snapshot_frame(s, 0, 0, true, &f), 1);
+    CHECK(((uint32_t)f.meta[ETA_VT_META_FLAGS] & ETA_VT_FLAG_CURSOR_VISIBLE) == 0);
+    eta_vt_frame_free(&f);
+
+    eta_vt_destroy(s);
+}
+
 #define RUN_TEST(fn)                                    \
     do {                                                \
         fn();                                           \
@@ -878,6 +928,7 @@ int main(void) {
     RUN_TEST(test_synchronized_output);
     RUN_TEST(test_selection_word_and_tail_text);
     RUN_TEST(test_safety_and_stress);
+    RUN_TEST(test_cursor_only_moves_trigger_dirty_snapshot);
     printf("ALL %d NATIVE GHOSTTY-VT TESTS PASSED.\n", g_tests_run);
     return 0;
 }

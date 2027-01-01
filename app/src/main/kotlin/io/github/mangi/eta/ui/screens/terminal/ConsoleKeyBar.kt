@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -35,8 +37,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -153,9 +157,11 @@ private val BAR_KEYS: List<BarKey> = listOf(
 )
 
 private val KEY_HEIGHT = 36.dp
-private val KEY_MIN_WIDTH = 40.dp
+private val KEY_MIN_WIDTH = 36.dp
 private val KEY_CORNER = 10.dp
-private const val REPEAT_DELAY_MS = 380L
+private val SCROLL_INDICATOR_TRACK_WIDTH = 44.dp
+private val SCROLL_INDICATOR_HEIGHT = 2.5.dp
+private const val REPEAT_DELAY_MS = 320L
 private const val REPEAT_INTERVAL_MS = 55L
 
 @Composable
@@ -170,74 +176,113 @@ internal fun ConsoleKeyBar(
     onBeforeModifierChange: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
-    val fadeColor = MiuixTheme.colorScheme.surface
+    val colors = MiuixTheme.colorScheme
+    val fadeColor = colors.surface
+    val indicatorColor = colors.onSurface
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(top = 6.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fadingEnd(visible = { listState.canScrollForward }, color = fadeColor),
-            contentPadding = PaddingValues(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            items(BAR_KEYS) { key ->
-                when (key) {
-                    is BarKey.Special -> KeyCap(
-                        label = key.label,
-                        icon = key.icon,
-                        iconRotation = key.iconRotation,
-                        contentDescription = key.key.description(),
-                        repeatable = key.repeatable,
-                        onPress = { onKey(key.key) },
-                    )
-                    is BarKey.Symbol -> KeyCap(
-                        label = key.text,
-                        monospace = true,
-                        contentDescription = key.text,
-                        onPress = { onText(key.text) },
-                    )
-                    BarKey.Ctrl -> KeyCap(
-                        label = "Ctrl",
-                        sticky = modifierKeys.ctrl,
-                        contentDescription = "Ctrl",
-                        onPress = {
-                            onBeforeModifierChange()
-                            modifierKeys.tapCtrl()
-                        },
-                        onLongPress = {
-                            onBeforeModifierChange()
-                            modifierKeys.lockCtrl()
-                        },
-                    )
-                    BarKey.Alt -> KeyCap(
-                        label = "Alt",
-                        sticky = modifierKeys.alt,
-                        contentDescription = "Alt",
-                        onPress = {
-                            onBeforeModifierChange()
-                            modifierKeys.tapAlt()
-                        },
-                        onLongPress = {
-                            onBeforeModifierChange()
-                            modifierKeys.lockAlt()
-                        },
-                    )
-                    BarKey.Paste -> KeyCap(
-                        icon = MiuixIcons.Symbol.Paste,
-                        contentDescription = stringResource(R.string.terminal_key_paste),
-                        onPress = onPaste,
-                    )
+            LazyRow(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fadingHorizontalEdges(
+                        showStart = { listState.canScrollBackward },
+                        showEnd = { listState.canScrollForward },
+                        color = fadeColor,
+                    ),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                items(BAR_KEYS) { key ->
+                    when (key) {
+                        is BarKey.Special -> KeyCap(
+                            label = key.label,
+                            icon = key.icon,
+                            iconRotation = key.iconRotation,
+                            contentDescription = key.key.description(),
+                            repeatable = key.repeatable,
+                            onPress = { onKey(key.key) },
+                        )
+                        is BarKey.Symbol -> KeyCap(
+                            label = key.text,
+                            monospace = true,
+                            contentDescription = key.text,
+                            onPress = { onText(key.text) },
+                        )
+                        BarKey.Ctrl -> KeyCap(
+                            label = "Ctrl",
+                            sticky = modifierKeys.ctrl,
+                            contentDescription = "Ctrl",
+                            onPress = {
+                                onBeforeModifierChange()
+                                modifierKeys.tapCtrl()
+                            },
+                            onLongPress = {
+                                onBeforeModifierChange()
+                                modifierKeys.lockCtrl()
+                            },
+                        )
+                        BarKey.Alt -> KeyCap(
+                            label = "Alt",
+                            sticky = modifierKeys.alt,
+                            contentDescription = "Alt",
+                            onPress = {
+                                onBeforeModifierChange()
+                                modifierKeys.tapAlt()
+                            },
+                            onLongPress = {
+                                onBeforeModifierChange()
+                                modifierKeys.lockAlt()
+                            },
+                        )
+                        BarKey.Paste -> KeyCap(
+                            icon = MiuixIcons.Symbol.Paste,
+                            contentDescription = stringResource(R.string.terminal_key_paste),
+                            onPress = onPaste,
+                        )
+                    }
                 }
             }
+            // 仅在绘制阶段读取滚动信息，零额外重组，直观提示键条可左右滑动及当前位置。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .height(SCROLL_INDICATOR_HEIGHT)
+                    .drawBehind {
+                        val indicator = computeKeyBarScrollIndicator(listState) ?: return@drawBehind
+                        val trackWidth = SCROLL_INDICATOR_TRACK_WIDTH.toPx().coerceAtMost(size.width)
+                        val trackHeight = size.height
+                        val trackLeft = (size.width - trackWidth) * 0.5f
+                        val radius = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
+                        drawRoundRect(
+                            color = indicatorColor.copy(alpha = 0.12f),
+                            topLeft = Offset(trackLeft, 0f),
+                            size = Size(trackWidth, trackHeight),
+                            cornerRadius = radius,
+                        )
+                        val thumbWidth = (trackWidth * indicator.thumbFraction).coerceIn(trackHeight * 3f, trackWidth)
+                        val thumbLeft = trackLeft + (trackWidth - thumbWidth) * indicator.progress
+                        drawRoundRect(
+                            color = indicatorColor.copy(alpha = 0.36f),
+                            topLeft = Offset(thumbLeft, 0f),
+                            size = Size(thumbWidth, trackHeight),
+                            cornerRadius = radius,
+                        )
+                    },
+            )
         }
         Box(
             modifier = Modifier
-                .padding(horizontal = 2.dp)
+                .padding(top = 8.dp, start = 2.dp, end = 2.dp)
                 .width(0.5.dp)
                 .height(20.dp)
                 .background(MiuixTheme.colorScheme.dividerLine),
@@ -251,7 +296,7 @@ internal fun ConsoleKeyBar(
             animateIconChange = true,
             animateIconSlideUp = !keyboardVisible,
             onPress = onToggleKeyboard,
-            modifier = Modifier.padding(start = 6.dp, end = 10.dp),
+            modifier = Modifier.padding(start = 5.dp, end = 8.dp),
         )
     }
 }
@@ -287,7 +332,7 @@ private fun KeyCap(
             pressed -> colors.surfaceContainerHighest
             else -> idle
         },
-        animationSpec = tween(120),
+        animationSpec = tween(if (pressed) 45 else 130),
         label = "keyBackground",
     )
     val content by animateColorAsState(
@@ -322,12 +367,14 @@ private fun KeyCap(
                 detectTapGestures(
                     onPress = {
                         pressed = true
-                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                        // 可连发键按下即发送，长按后按固定节奏重复；其余键在抬起时才触发，以便区分长按。
+                        // 可连发键不在按下瞬间触发，避免横滑键条经过方向键时误移光标；
+                        // 短按抬起发送一次，按住超过阈值后持续连发，被横向滚动接管时立即取消。
+                        var didRepeat = false
                         val repeater = if (repeatable) {
-                            currentOnPress()
                             scope.launch {
                                 delay(REPEAT_DELAY_MS)
+                                didRepeat = true
+                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
                                 while (true) {
                                     currentOnPress()
                                     delay(REPEAT_INTERVAL_MS)
@@ -336,11 +383,20 @@ private fun KeyCap(
                         } else {
                             null
                         }
-                        tryAwaitRelease()
+                        val released = tryAwaitRelease()
                         repeater?.cancel()
                         pressed = false
+                        if (repeatable && released && !didRepeat) {
+                            haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            currentOnPress()
+                        }
                     },
-                    onTap = { if (!repeatable) currentOnPress() },
+                    onTap = {
+                        if (!repeatable) {
+                            haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            currentOnPress()
+                        }
+                    },
                     onLongPress = currentOnLongPress?.let { longPress ->
                         {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -349,7 +405,7 @@ private fun KeyCap(
                     },
                 )
             }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -392,11 +448,62 @@ private fun KeyCap(
     }
 }
 
-/** 还能向后滚动时在末端淡出，提示键条可横向滑动；滚动状态只在绘制阶段读取。 */
-private fun Modifier.fadingEnd(visible: () -> Boolean, color: Color): Modifier = drawWithContent {
+private data class KeyBarScrollIndicator(
+    val progress: Float,
+    val thumbFraction: Float,
+)
+
+private fun computeKeyBarScrollIndicator(listState: LazyListState): KeyBarScrollIndicator? {
+    val canBack = listState.canScrollBackward
+    val canForward = listState.canScrollForward
+    if (!canBack && !canForward) return null
+    val layoutInfo = listState.layoutInfo
+    val visibleItems = layoutInfo.visibleItemsInfo
+    if (visibleItems.isEmpty() || layoutInfo.totalItemsCount <= 0) return null
+    val viewportWidth = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
+    if (viewportWidth <= 0f) return null
+    val spacing = layoutInfo.mainAxisItemSpacing.toFloat()
+    val avgItemSize = visibleItems.sumOf { it.size }.toFloat() / visibleItems.size
+    val stride = (avgItemSize + spacing).coerceAtLeast(1f)
+    val estimatedTotal = (
+        stride * layoutInfo.totalItemsCount -
+            spacing +
+            layoutInfo.beforeContentPadding +
+            layoutInfo.afterContentPadding
+        ).coerceAtLeast(viewportWidth)
+    val maxScroll = (estimatedTotal - viewportWidth).coerceAtLeast(1f)
+    val first = visibleItems.first()
+    val scrolled = (first.index * stride - first.offset + layoutInfo.beforeContentPadding)
+        .coerceIn(0f, maxScroll)
+    val progress = when {
+        !canBack -> 0f
+        !canForward -> 1f
+        else -> (scrolled / maxScroll).coerceIn(0f, 1f)
+    }
+    val thumbFraction = (viewportWidth / estimatedTotal).coerceIn(0.22f, 0.85f)
+    return KeyBarScrollIndicator(progress = progress, thumbFraction = thumbFraction)
+}
+
+/** 可向左或向右继续滚动时在对应边缘柔和淡出；滚动状态只在绘制阶段读取。 */
+private fun Modifier.fadingHorizontalEdges(
+    showStart: () -> Boolean,
+    showEnd: () -> Boolean,
+    color: Color,
+): Modifier = drawWithContent {
     drawContent()
-    if (visible()) {
-        val fadeWidth = 28.dp.toPx()
+    val fadeWidth = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
+    if (showStart()) {
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(color, Color.Transparent),
+                startX = 0f,
+                endX = fadeWidth,
+            ),
+            topLeft = Offset.Zero,
+            size = Size(fadeWidth, size.height),
+        )
+    }
+    if (showEnd()) {
         drawRect(
             brush = Brush.horizontalGradient(
                 colors = listOf(Color.Transparent, color),
