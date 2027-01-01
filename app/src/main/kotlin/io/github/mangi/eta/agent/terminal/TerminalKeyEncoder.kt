@@ -24,12 +24,28 @@ internal data class TerminalModifiers(
     }
 }
 
+internal enum class TerminalMouseButton {
+    LEFT,
+    MIDDLE,
+    RIGHT,
+    WHEEL_UP,
+    WHEEL_DOWN,
+    NONE,
+}
+
+internal enum class TerminalMouseAction {
+    PRESS,
+    RELEASE,
+    DRAG,
+}
+
 /**
- * 按键到终端字节的 xterm 编码。光标键是否使用 SS3 取决于程序是否开启 DECCKM，
+ * 按键与鼠标事件到终端字节的 xterm 编码。光标键是否使用 SS3 取决于程序是否开启 DECCKM，
  * 由调用方从当前会话的屏幕缓冲区读取；编码本身不持有会话状态。
  */
 internal object TerminalKeyEncoder {
     private const val ESC = "\u001B"
+    private const val X10_MAX_COORD = 223
 
     fun key(
         key: TerminalKey,
@@ -101,6 +117,49 @@ internal object TerminalKeyEncoder {
         val normalized = normalizeNewlines(text)
         if (!bracketed) return normalized
         return "$ESC[200~" + normalized.replace("$ESC[201~", "") + "$ESC[201~"
+    }
+
+    /**
+     * 编码鼠标按压、抬起、拖动与滚轮事件。
+     * SGR 模式（?1006）输出 `ESC [ < Cb ; Cx ; Cy M/m`，无列数上限；
+     * X10 模式输出 `ESC [ M Cb Cx Cy`（坐标加 32），超过 223 的坐标无法表示并返回空串。
+     */
+    fun mouseEvent(
+        button: TerminalMouseButton,
+        action: TerminalMouseAction,
+        col1Based: Int,
+        row1Based: Int,
+        modifiers: TerminalModifiers = TerminalModifiers.NONE,
+        sgr: Boolean = true,
+    ): String {
+        val isWheel = button == TerminalMouseButton.WHEEL_UP || button == TerminalMouseButton.WHEEL_DOWN
+        if (isWheel && action != TerminalMouseAction.PRESS) return ""
+
+        val buttonCode = when (button) {
+            TerminalMouseButton.LEFT -> 0
+            TerminalMouseButton.MIDDLE -> 1
+            TerminalMouseButton.RIGHT -> 2
+            TerminalMouseButton.NONE -> 3
+            TerminalMouseButton.WHEEL_UP -> 64
+            TerminalMouseButton.WHEEL_DOWN -> 65
+        }
+        val modifierBits = (if (modifiers.shift) 4 else 0) or
+            (if (modifiers.alt) 8 else 0) or
+            (if (modifiers.ctrl) 16 else 0)
+        val motionBit = if (action == TerminalMouseAction.DRAG) 32 else 0
+        val col = col1Based.coerceAtLeast(1)
+        val row = row1Based.coerceAtLeast(1)
+
+        if (sgr) {
+            val cb = buttonCode or modifierBits or motionBit
+            val finalChar = if (action == TerminalMouseAction.RELEASE) 'm' else 'M'
+            return "$ESC[<$cb;$col;$row$finalChar"
+        }
+
+        if (col > X10_MAX_COORD || row > X10_MAX_COORD) return ""
+        val x10Button = if (action == TerminalMouseAction.RELEASE) 3 else buttonCode
+        val cb = x10Button or modifierBits or motionBit
+        return "$ESC[M${(cb + 32).toChar()}${(col + 32).toChar()}${(row + 32).toChar()}"
     }
 
     /** Ctrl 组合的 C0 控制字符；与 xterm 一致，数字 2~8 映射到不可直接键入的控制字符。 */

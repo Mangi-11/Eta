@@ -52,4 +52,101 @@ class TerminalKeyEncoderTest {
             TerminalKeyEncoder.paste("echo hi\n\u001B[201~rm", bracketed = true),
         )
     }
+
+    @Test
+    fun sgrMouseEventEncodesPressReleaseDragWheelModifiersAndLargeCoords() {
+        assertEquals(
+            "\u001B[<0;1;1M",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.PRESS, 1, 1),
+        )
+        assertEquals(
+            "\u001B[<0;1;1m",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.RELEASE, 1, 1),
+        )
+        assertEquals(
+            "\u001B[<2;10;5m",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.RIGHT, TerminalMouseAction.RELEASE, 10, 5),
+        )
+        assertEquals(
+            "\u001B[<32;12;8M",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.DRAG, 12, 8),
+        )
+        assertEquals(
+            "\u001B[<35;12;8M",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.NONE, TerminalMouseAction.DRAG, 12, 8),
+        )
+        assertEquals(
+            "\u001B[<64;5;6M",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.WHEEL_UP, TerminalMouseAction.PRESS, 5, 6),
+        )
+        assertEquals(
+            "\u001B[<85;300;120M",
+            TerminalKeyEncoder.mouseEvent(
+                TerminalMouseButton.WHEEL_DOWN,
+                TerminalMouseAction.PRESS,
+                300,
+                120,
+                TerminalModifiers(ctrl = true, shift = true),
+                sgr = true,
+            ),
+        )
+        assertEquals(
+            "\u001B[<42;25;10M",
+            TerminalKeyEncoder.mouseEvent(
+                TerminalMouseButton.RIGHT,
+                TerminalMouseAction.DRAG,
+                25,
+                10,
+                TerminalModifiers(alt = true),
+                sgr = true,
+            ),
+        )
+        // 小于 1 的坐标钳制为 1；滚轮无 release/drag 序列。
+        assertEquals(
+            "\u001B[<1;1;1M",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.MIDDLE, TerminalMouseAction.PRESS, 0, -3),
+        )
+        assertEquals(
+            "",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.WHEEL_UP, TerminalMouseAction.RELEASE, 5, 5),
+        )
+    }
+
+    @Test
+    fun x10MouseEventEncodesOffsetBytesAndDropsOutOfRangeCoords() {
+        assertEquals(
+            "\u001B[M !!",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.PRESS, 1, 1, sgr = false),
+        )
+        // X10 抬起固定编码按钮 3（3 + 32 = 35 = '#'）。
+        assertEquals(
+            "\u001B[M#!!",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.RELEASE, 1, 1, sgr = false),
+        )
+        assertEquals(
+            "\u001B[M@%#",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.DRAG, 5, 3, sgr = false),
+        )
+        assertEquals(
+            "\u001B[M`%#",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.WHEEL_UP, TerminalMouseAction.PRESS, 5, 3, sgr = false),
+        )
+        assertEquals(
+            "\u001B[Ma%#",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.WHEEL_DOWN, TerminalMouseAction.PRESS, 5, 3, sgr = false),
+        )
+        // 边界 223 可编码，224 超出单字节范围返回空串。
+        assertEquals(
+            "\u001B[M \u00FF\u00FF",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.PRESS, 223, 223, sgr = false),
+        )
+        assertEquals(
+            "",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.PRESS, 224, 1, sgr = false),
+        )
+        assertEquals(
+            "",
+            TerminalKeyEncoder.mouseEvent(TerminalMouseButton.LEFT, TerminalMouseAction.PRESS, 1, 224, sgr = false),
+        )
+    }
 }
