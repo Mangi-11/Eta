@@ -25,6 +25,7 @@ internal class VirtualDisplaySessionResources(
     val bridge: RootVirtualDisplayBridge?,
     val manager: DisplayManager?,
     val listener: DisplayManager.DisplayListener?,
+    val powerWakeLock: VirtualDisplayPowerKeeper.WakeLockHandle? = null,
 ) {
     fun close() {
         fun closePart(block: () -> Unit) {
@@ -40,6 +41,7 @@ internal class VirtualDisplaySessionResources(
         closePart { reader?.setOnImageAvailableListener(null, null) }
         closePart { reader?.close() }
         closePart { frameWorker?.quitSafely() }
+        closePart { powerWakeLock?.close() }
         closePart { virtualDisplay?.release() }
         closePart { bridge?.close() }
     }
@@ -54,11 +56,25 @@ internal class RootVirtualDisplayBridge private constructor(
     val isAlive: Boolean
         get() = !disconnected.get() && process.isAlive
 
+    fun wakeDisplay() {
+        if (!isAlive) return
+        try {
+            synchronized(process.outputStream) {
+                process.outputStream.write("wake\n".toByteArray(Charsets.UTF_8))
+                process.outputStream.flush()
+            }
+        } catch (_: Exception) {
+            // 管道已关闭时交由外层重建虚拟屏
+        }
+    }
+
     fun close() {
         try {
-            process.outputStream.write("release\n".toByteArray(Charsets.UTF_8))
-            process.outputStream.flush()
-            process.outputStream.close()
+            synchronized(process.outputStream) {
+                process.outputStream.write("release\n".toByteArray(Charsets.UTF_8))
+                process.outputStream.flush()
+                process.outputStream.close()
+            }
         } catch (_: Exception) {
             // 断开的管道交给下面的进程树回收处理。
         }

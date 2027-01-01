@@ -2,9 +2,12 @@ package io.github.mangi.eta.hook.system
 
 import android.hardware.display.VirtualDisplayConfig
 import android.os.Binder
+import android.os.IBinder
+import android.os.IInterface
 import android.view.Display
 import io.github.libxposed.api.XposedModule
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayPowerKeeper
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.hook.support.HookInstallation
 import io.github.mangi.eta.hook.support.HookRegistrar
@@ -26,8 +29,15 @@ internal object VirtualDisplaySystemHooks {
     private const val ATMS_CLASS = "com.android.server.wm.ActivityTaskManagerService"
     private const val ATS_CLASS = "com.android.server.wm.ActivityTaskSupervisor"
 
+    private data class ManagedVirtualDisplay(
+        val displayId: Int,
+        val wakeLock: VirtualDisplayPowerKeeper.WakeLockHandle?,
+        val deathRecipient: IBinder.DeathRecipient?,
+    )
+
     private val activeEtaDisplayCreation = ThreadLocal.withInitial { false }
     private val activeEtaDisplayIds = ConcurrentHashMap.newKeySet<Int>()
+    private val managedDisplays = ConcurrentHashMap<IBinder, ManagedVirtualDisplay>()
 
     fun install(
         module: XposedModule,
@@ -92,6 +102,7 @@ internal object VirtualDisplaySystemHooks {
             if (!isEta) {
                 return@intercept chain.proceed()
             }
+            val isInProcessEtaCaller = packageName == ModuleConfig.ETA_PACKAGE
             val upgraded = upgradeVirtualDisplayConfig(config) ?: config
             args[0] = upgraded
             args[3] = "android"
@@ -115,12 +126,39 @@ internal object VirtualDisplaySystemHooks {
                         return@intercept Display.INVALID_DISPLAY
                     }
                     activeEtaDisplayIds.add(result)
+                    val callbackBinder = extractCallbackBinder(args.getOrNull(1))
+                    if (callbackBinder != null) {
+                        // 进程内 LSPosed 路径在 system_server 以 SYSTEM_UID 持有定向屏幕锁，绕过 ColorOS HANS / Doze 丢锁；
+                        // Root 路径由子进程自身以 SYSTEM_UID 持锁，此处仅登记清理表。
+                        val wakeLock = if (isInProcessEtaCaller) {
+                            VirtualDisplayPowerKeeper.acquire(
+                                displayId = result,
+                                powerService = VirtualDisplayPowerKeeper.resolvePowerService(),
+                            ).also { acquired ->
+                                if (acquired == null) {
+                                    hooks.logger.warn("Virtual display system wake lock unavailable: displayId=$result")
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                        registerManagedDisplay(callbackBinder, result, wakeLock)
+                    }
                 }
                 result
             } finally {
                 Binder.restoreCallingIdentity(identityToken)
                 activeEtaDisplayCreation.set(false)
             }
+        }
+
+        hooks.intercept(
+            id = "system.virtual-display-release",
+            executable = releaseMethod,
+            description = "DisplayManagerService\$BinderService.releaseVirtualDisplay",
+        ) { chain ->
+            extractCallbackBinder(chain.args.getOrNull(0))?.let(::releaseManagedDisplay)
+            chain.proceed()
         }
 
         val checkPermMethod = HookSupport.findDeclaredMethods(dmsClass, makeAccessible = true) { method ->
@@ -171,6 +209,62 @@ internal object VirtualDisplaySystemHooks {
                 }
             }
         }
+    }
+
+    private fun extractCallbackBinder(callback: Any?): IBinder? = when (callback) {
+        is IBinder -> callback
+        is IInterface -> callback.asBinder()
+        else -> null
+    }
+
+    private fun registerManagedDisplay(
+        callbackBinder: IBinder,
+        displayId: Int,
+        wakeLock: VirtualDisplayPowerKeeper.WakeLockHandle?,
+    ) {
+        val recipient = IBinder.DeathRecipient { releaseManagedDisplay(callbackBinder) }
+        val linked = try {
+            callbackBinder.linkToDeath(recipient, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        val entry = ManagedVirtualDisplay(
+            displayId = displayId,
+            wakeLock = wakeLock,
+            deathRecipient = if (linked) recipient else null,
+        )
+        managedDisplays.put(callbackBinder, entry)?.let { previous ->
+            cleanupManagedDisplay(callbackBinder, previous)
+        }
+        if (!linked && !callbackBinder.isBinderAlive) {
+            releaseManagedDisplay(callbackBinder)
+        }
+    }
+
+    private fun releaseManagedDisplay(callbackBinder: IBinder) {
+        val removed = managedDisplays.remove(callbackBinder) ?: return
+        cleanupManagedDisplay(callbackBinder, removed)
+    }
+
+    private fun cleanupManagedDisplay(
+        callbackBinder: IBinder,
+        entry: ManagedVirtualDisplay,
+    ) {
+        entry.deathRecipient?.let { recipient ->
+            try {
+                callbackBinder.unlinkToDeath(recipient, 0)
+            } catch (_: Exception) {
+                // 对端已死亡时忽略 unlink 失败
+            }
+        }
+        val identityToken = Binder.clearCallingIdentity()
+        try {
+            entry.wakeLock?.close()
+        } finally {
+            Binder.restoreCallingIdentity(identityToken)
+        }
+        activeEtaDisplayIds.remove(entry.displayId)
     }
 
     private fun applyDisplayImePolicyHide(displayId: Int): CanvasRoutingPolicy.ImePolicyCheckResult {

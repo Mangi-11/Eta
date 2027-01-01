@@ -14,6 +14,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.WindowManager
@@ -99,6 +100,10 @@ internal object VirtualDisplayController {
             if (existing != null) {
                 val bridge = synchronized(lock) { displayResources?.bridge }
                 if ((bridge == null || bridge.isAlive) && isDisplayUsable(manager, existing.displayId)) {
+                    val displayState = runCatching { manager.getDisplay(existing.displayId)?.state }.getOrNull()
+                    if (displayState != null && displayState != Display.STATE_ON) {
+                        bridge?.wakeDisplay()
+                    }
                     synchronized(lock) {
                         if (sessionState.isCurrent(existing.token)) return existing.displayId
                     }
@@ -111,6 +116,7 @@ internal object VirtualDisplayController {
             var inProcessDisplay: VirtualDisplay? = null
             var rootBridge: RootVirtualDisplayBridge? = null
             var listener: DisplayManager.DisplayListener? = null
+            var powerWakeLock: VirtualDisplayPowerKeeper.WakeLockHandle? = null
             var accepted = false
             try {
                 val (width, height, densityDpi) = resolvePhysicalDisplayMetrics(appContext)
@@ -159,10 +165,27 @@ internal object VirtualDisplayController {
                     )
                     return null
                 }
+                if (rootBridge == null) {
+                    // 进程内 LSPosed 路径：system_server Hook 会以 SYSTEM_UID 持主保活锁；这里另保一份 displayContext / 3 参兜底锁，
+                    // 兼容更新 APK 后尚未重启系统激活新版 Hook 的过渡期。
+                    runCatching { HiddenApiBypass.addHiddenApiExemptions("Landroid/os/") }
+                    val createdDisplay = inProcessDisplay?.display ?: runCatching { manager.getDisplay(id) }.getOrNull()
+                    powerWakeLock = VirtualDisplayPowerKeeper.acquire(
+                        powerManager = appContext.getSystemService(PowerManager::class.java),
+                        displayId = id,
+                        appContext = appContext,
+                        display = createdDisplay,
+                    )
+                    if (powerWakeLock == null) {
+                        AndroidAgentLogger.debug {
+                            "Virtual display app-side wake lock unavailable: displayId=$id"
+                        }
+                    }
+                }
                 synchronized(lock) {
                     if (rootBridge?.isAlive == false || !sessionState.activate(token, id)) return null
                     displayResources = VirtualDisplaySessionResources(
-                        frames, frameWorker, inProcessDisplay, rootBridge, manager, listener,
+                        frames, frameWorker, inProcessDisplay, rootBridge, manager, listener, powerWakeLock,
                     )
                     mutableSnapshots.value = VirtualDisplaySnapshot(
                         active = true,
@@ -181,7 +204,7 @@ internal object VirtualDisplayController {
                 if (!accepted) {
                     synchronized(lock) { sessionState.invalidate(token) }
                     VirtualDisplaySessionResources(
-                        reader, frameWorker, inProcessDisplay, rootBridge, manager, listener,
+                        reader, frameWorker, inProcessDisplay, rootBridge, manager, listener, powerWakeLock,
                     ).close()
                 }
             }
