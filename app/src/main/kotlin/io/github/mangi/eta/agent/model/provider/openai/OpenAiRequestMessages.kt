@@ -29,6 +29,13 @@ internal object OpenAiRequestMessages {
             toolResultImages = toolResultImages,
             chatToolCallIdFormat = compat.toolCallIdFormat,
         )
+        return forNormalizedChatCompletions(normalized, compat)
+    }
+
+    fun forNormalizedChatCompletions(
+        normalized: List<AgentMessage>,
+        compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
+    ): JSONArray {
         val system = collectInstructions(normalized)
         val instructionRole = if (compat.supportsDeveloperRole) "developer" else "system"
         return JSONArray().also { out ->

@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal data class AgentToolDefinition(
     val name: String,
     val description: String = "",
-    private val parametersJson: String = DEFAULT_OBJECT_SCHEMA_JSON,
+    val parametersJson: String = DEFAULT_OBJECT_SCHEMA_JSON,
 ) {
     init {
         require(name.isNotBlank()) { "工具名称不能为空" }

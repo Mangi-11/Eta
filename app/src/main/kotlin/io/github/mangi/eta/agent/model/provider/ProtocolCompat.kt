@@ -1,5 +1,9 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentUserContentPart
 import io.github.mangi.eta.agent.model.ProviderReplayOrigin
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -119,6 +123,10 @@ internal object ProtocolCompat {
     private const val CONTEXT_SAFETY_RATIO = 0.15
     private const val MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768
     private const val MIN_CLAMPED_MAX_TOKENS = 1_024
+    private const val ESTIMATED_IMAGE_TOKENS = 1_600
+    private const val ASCII_CHAR_WEIGHT = 1L
+    private const val NON_ASCII_CHAR_WEIGHT = 3L
+    private const val TOKEN_WEIGHT_DIVISOR = 4L
     const val OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
     // 仅旧代 Gemini 1.x / 2.x（如 2.5）使用 thinkingBudget，新一代及未来新命名模型默认使用离散 thinkingLevel。
@@ -250,7 +258,72 @@ internal object ProtocolCompat {
     }
 
     /**
-     * 按上下文窗口与估算输入字符长度裁切可选的最大输出上限。
+     * 基于结构化消息与工具定义估算输入 Token 占用。
+     *
+     * 直接统计文本与工具 Schema，跳过图片的 Data URL / Base64 载荷并按固定视觉预算计费，
+     * 避免把多张截图的 Base64 长度误算成数十万 Token 导致输出上限被错误压到下限，
+     * 同时免去每轮把整包消息 JSON 序列化为字符串的内存开销。
+     */
+    fun estimateInputTokens(
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition> = emptyList(),
+        extraText: String = "",
+    ): Int {
+        var textWeight = textTokenWeight(extraText)
+        var imageCount = 0
+        for (message in messages) {
+            when (message) {
+                is AgentMessage.System -> textWeight += textTokenWeight(message.content)
+                is AgentMessage.User -> {
+                    for (part in message.parts) {
+                        when (part) {
+                            is AgentUserContentPart.Text -> textWeight += textTokenWeight(part.text)
+                            is AgentUserContentPart.Image -> if (part.reference.isNotBlank()) imageCount++
+                        }
+                    }
+                }
+                is AgentMessage.Assistant -> {
+                    for (block in message.blocks) {
+                        when (block) {
+                            is AgentAssistantBlock.Text -> textWeight += textTokenWeight(block.text)
+                            is AgentAssistantBlock.Thinking -> {
+                                if (!block.redacted) textWeight += textTokenWeight(block.thinking)
+                            }
+                            is AgentAssistantBlock.ToolCall -> {
+                                textWeight += textTokenWeight(block.name)
+                                textWeight += textTokenWeight(block.argumentsJson)
+                            }
+                        }
+                    }
+                }
+                is AgentMessage.ToolResult -> {
+                    textWeight += textTokenWeight(message.toolName)
+                    textWeight += textTokenWeight(message.content)
+                    imageCount += message.images.count { it.reference.isNotBlank() }
+                }
+            }
+        }
+        for (tool in tools) {
+            textWeight += textTokenWeight(tool.name)
+            textWeight += textTokenWeight(tool.description)
+            textWeight += textTokenWeight(tool.parametersJson)
+        }
+        val textTokens = (textWeight + TOKEN_WEIGHT_DIVISOR - 1L) / TOKEN_WEIGHT_DIVISOR
+        val total = textTokens + imageCount.toLong() * ESTIMATED_IMAGE_TOKENS
+        return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun textTokenWeight(text: String): Long {
+        if (text.isEmpty()) return 0L
+        var weight = 0L
+        for (index in 0 until text.length) {
+            weight += if (text[index].code <= 0x7F) ASCII_CHAR_WEIGHT else NON_ASCII_CHAR_WEIGHT
+        }
+        return weight
+    }
+
+    /**
+     * 按上下文窗口与估算输入 Token 裁切可选的最大输出上限。
      *
      * 仅在模型存在有效输出上限时返回结果；若目录误标为不小于上下文窗口则先做半窗保护，
      * 再按当前请求占用动态收缩，避免长对话触发超窗 400。
@@ -258,7 +331,7 @@ internal object ProtocolCompat {
     fun resolveMaxOutputTokens(
         requestedMaxTokens: Int?,
         contextWindow: Int?,
-        estimatedInputChars: Int,
+        estimatedInputTokens: Int,
         minFloor: Int = 1,
     ): Int? {
         val raw = requestedMaxTokens?.takeIf { it > 0 } ?: return null
@@ -268,11 +341,10 @@ internal object ProtocolCompat {
         } else {
             raw
         }
-        val estimatedInputTokens = (estimatedInputChars / 4).coerceAtLeast(0)
         return clampMaxTokensToContext(
             requestedMaxTokens = capped,
             contextWindow = window,
-            estimatedInputTokens = estimatedInputTokens,
+            estimatedInputTokens = estimatedInputTokens.coerceAtLeast(0),
         ).coerceAtLeast(minFloor)
     }
 

@@ -99,13 +99,14 @@ internal object VertexGenerateContentRequest {
         generation.remove("thinkingConfig")
         generation.remove("thinking_config")
         if (!generation.has("maxOutputTokens") && !generation.has("max_output_tokens")) {
-            val estimatedChars = system.length +
-                body.optJSONArray("contents")?.toString().orEmpty().length +
-                declarations.toString().length
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
             )?.let { maxOut ->
                 generation.put("maxOutputTokens", maxOut)
             }

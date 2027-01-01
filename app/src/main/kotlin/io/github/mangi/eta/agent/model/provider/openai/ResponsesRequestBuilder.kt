@@ -63,11 +63,20 @@ internal object ResponsesRequestBuilder {
         ProviderReasoning.applyResponsesRequest(request, config)
         SubscriptionResponsesRequest.configure(request, config)
         if (compat.supportsMaxOutputTokens && !request.has("max_output_tokens")) {
-            val estimatedChars = instructions.length + input.toString().length + responseTools.toString().length
+            val fallbackInstructions = if (normalized.any { it is AgentMessage.System && it.content.isNotBlank() }) {
+                ""
+            } else {
+                instructions
+            }
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+                extraText = fallbackInstructions,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
                 minFloor = ProtocolCompat.OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
             )?.let { limit ->
                 request.put("max_output_tokens", limit)

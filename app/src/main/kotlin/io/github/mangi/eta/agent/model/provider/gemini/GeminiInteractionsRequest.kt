@@ -84,13 +84,14 @@ internal object GeminiInteractionsRequest {
         generation.remove("thinking_level")
         generation.remove("thinking_summaries")
         if (!generation.has("max_output_tokens") && !generation.has("maxOutputTokens")) {
-            val estimatedChars = system.length +
-                body.optJSONArray("input")?.toString().orEmpty().length +
-                converted.toString().length
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
             )?.let { maxOut ->
                 generation.put("max_output_tokens", maxOut)
             }
