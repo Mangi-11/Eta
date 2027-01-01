@@ -2,6 +2,7 @@ package io.github.mangi.eta.hook.system
 
 import io.github.mangi.eta.config.AssistantControlProtocol
 import io.github.mangi.eta.config.PowerAssistantTarget
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.ModuleConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,7 +94,7 @@ class AssistantBindingTest {
     }
 
     @Test
-    fun `preference changes configure managed targets and restore OEM`() {
+    fun `selection action requires auto config before configuring managed targets or restoring OEM`() {
         assertEquals(
             AssistantSelectionAction.CONFIGURE_MANAGED,
             assistantSelectionAction(true, PowerAssistantTarget.GEMINI),
@@ -103,12 +104,36 @@ class AssistantBindingTest {
             assistantSelectionAction(true, PowerAssistantTarget.ETA),
         )
         assertEquals(
+            AssistantSelectionAction.RESTORE_OEM,
+            assistantSelectionAction(true, PowerAssistantTarget.OEM),
+        )
+        assertEquals(
             AssistantSelectionAction.NONE,
             assistantSelectionAction(false, PowerAssistantTarget.GEMINI),
         )
         assertEquals(
-            AssistantSelectionAction.RESTORE_OEM,
+            AssistantSelectionAction.NONE,
+            assistantSelectionAction(false, PowerAssistantTarget.ETA),
+        )
+        // 关闭自动设置默认助理时，即便目标为系统默认也不得清空用户手动配置的助理（如 Google）。
+        assertEquals(
+            AssistantSelectionAction.NONE,
             assistantSelectionAction(false, PowerAssistantTarget.OEM),
+        )
+    }
+
+    @Test
+    fun `default assistant preferences do not mutate system default assistant`() {
+        val defaultAutoConfig = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.ASSISTANT_AUTO_CONFIG)
+        val defaultTarget = PowerAssistantTarget.resolve(
+            persistedValue = null,
+            legacyPowerKeyTakeover = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.POWER_KEY_TAKEOVER),
+        )
+        assertFalse(defaultAutoConfig)
+        assertEquals(PowerAssistantTarget.OEM, defaultTarget)
+        assertEquals(
+            AssistantSelectionAction.NONE,
+            assistantSelectionAction(defaultAutoConfig, defaultTarget),
         )
     }
 

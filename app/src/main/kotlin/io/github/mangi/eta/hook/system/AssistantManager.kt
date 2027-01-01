@@ -403,7 +403,14 @@ internal object AssistantManager {
         logger: ModuleLogger,
         handler: Handler,
     ): Boolean = handler.post {
-        if (Prefs.powerAssistantTarget() != PowerAssistantTarget.OEM) return@post
+        // 请求入队后目标或开关可能变化，真正执行前必须重新读取 RemotePreferences。
+        if (assistantSelectionAction(
+                autoConfigEnabled = Prefs.isEnabled(Prefs.Keys.ASSISTANT_AUTO_CONFIG),
+                target = Prefs.powerAssistantTarget(),
+            ) != AssistantSelectionAction.RESTORE_OEM
+        ) {
+            return@post
+        }
         restoreOemAssistantForUser(
             context = context,
             userId = userId ?: resolveCurrentUserId(),
@@ -491,9 +498,15 @@ internal object AssistantManager {
         finishLock: Boolean,
     ) {
         try {
-            if (Prefs.powerAssistantTarget() != PowerAssistantTarget.OEM) {
+            val currentAction = assistantSelectionAction(
+                autoConfigEnabled = Prefs.isEnabled(Prefs.Keys.ASSISTANT_AUTO_CONFIG),
+                target = Prefs.powerAssistantTarget(),
+            )
+            if (currentAction != AssistantSelectionAction.RESTORE_OEM) {
                 invalidateVerificationCache()
-                coordinator.markPendingResync(userId)
+                if (currentAction != AssistantSelectionAction.NONE) {
+                    coordinator.markPendingResync(userId)
+                }
                 return
             }
             invalidateVerificationCache()
@@ -649,8 +662,8 @@ internal object AssistantManager {
                 )
             ) {
                 invalidateVerificationCache()
-                if (currentTarget == PowerAssistantTarget.OEM ||
-                    shouldConfigureAssistant(autoConfigEnabled, currentTarget)
+                if (assistantSelectionAction(autoConfigEnabled, currentTarget) !=
+                    AssistantSelectionAction.NONE
                 ) {
                     coordinator.markPendingResync(userId)
                 }
@@ -671,8 +684,8 @@ internal object AssistantManager {
                 )
             ) {
                 invalidateVerificationCache()
-                if (targetAfterWrite == PowerAssistantTarget.OEM ||
-                    shouldConfigureAssistant(autoConfigAfterWrite, targetAfterWrite)
+                if (assistantSelectionAction(autoConfigAfterWrite, targetAfterWrite) !=
+                    AssistantSelectionAction.NONE
                 ) {
                     coordinator.markPendingResync(userId)
                 }

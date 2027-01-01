@@ -94,14 +94,17 @@ internal enum class AssistantSelectionAction {
     RESTORE_OEM,
 }
 
+/**
+ * 仅在开启自动设置默认助理时才执行默认助理写入或系统默认恢复；
+ * 关闭开关后保持用户手动设置的默认助理不变。
+ */
 internal fun assistantSelectionAction(
     autoConfigEnabled: Boolean,
     target: PowerAssistantTarget,
 ): AssistantSelectionAction = when {
+    !autoConfigEnabled -> AssistantSelectionAction.NONE
     target == PowerAssistantTarget.OEM -> AssistantSelectionAction.RESTORE_OEM
-    shouldConfigureAssistant(autoConfigEnabled, target) ->
-        AssistantSelectionAction.CONFIGURE_MANAGED
-    else -> AssistantSelectionAction.NONE
+    else -> AssistantSelectionAction.CONFIGURE_MANAGED
 }
 
 internal fun isAssistantConfigurationCurrent(
