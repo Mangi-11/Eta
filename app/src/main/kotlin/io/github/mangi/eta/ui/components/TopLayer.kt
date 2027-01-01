@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -37,20 +38,63 @@ internal class TopLayerState {
 @Stable
 internal class TopLayerEntry {
     var content by mutableStateOf<@Composable BoxScope.() -> Unit>({})
+    private var syncedToken by mutableStateOf<Any?>(null)
+    private var lastRenderedToken: Any? = null
+
+    fun recordRendered(token: Any) {
+        // 读取 syncedToken 将宿主重组作用域订阅到当前条目；跨 SubcomposeLayout 时即使
+        // ComposableLambda 的内部 scope 追踪在宿主 applyChanges 前失效，仍可稳定触发更新。
+        if (syncedToken !== token || lastRenderedToken !== token) {
+            lastRenderedToken = token
+        }
+    }
+
+    fun syncContent(content: @Composable BoxScope.() -> Unit, token: Any) {
+        this.content = content
+        if (lastRenderedToken !== token) {
+            syncedToken = token
+        }
+    }
 }
 
 /**
  * 将 [content] 提升到最近的 [TopLayerHost] 渲染；在独立测试等无顶层宿主的环境中回退为原地全尺寸容器。
  */
 @Composable
-internal fun TopLayer(content: @Composable BoxScope.() -> Unit) {
+internal inline fun TopLayer(crossinline content: @Composable BoxScope.() -> Unit) {
     val layer = LocalTopLayer.current
-    if (layer == null) {
+    val entry = rememberTopLayerEntry(layer)
+    val renderToken = if (entry != null) Any() else null
+    TopLayerRegistration(
+        layer = layer,
+        entry = entry,
+        renderToken = renderToken,
+        content = {
+            if (entry != null && renderToken != null) {
+                entry.recordRendered(renderToken)
+            }
+            content()
+        },
+    )
+}
+
+@Composable
+internal fun rememberTopLayerEntry(layer: TopLayerState?): TopLayerEntry? =
+    remember(layer) { if (layer != null) TopLayerEntry() else null }
+
+@Composable
+@NonRestartableComposable
+internal fun TopLayerRegistration(
+    layer: TopLayerState?,
+    entry: TopLayerEntry?,
+    renderToken: Any?,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (layer == null || entry == null || renderToken == null) {
         Box(modifier = Modifier.fillMaxSize(), content = content)
         return
     }
-    val entry = remember { TopLayerEntry() }
-    SideEffect { entry.content = content }
+    SideEffect { entry.syncContent(content, renderToken) }
     DisposableEffect(layer, entry) {
         layer.entries += entry
         onDispose { layer.entries -= entry }
