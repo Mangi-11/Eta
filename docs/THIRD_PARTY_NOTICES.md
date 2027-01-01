@@ -6,6 +6,12 @@ Eta 的免 Root Linux 后端以独立进程运行 [PRoot](https://github.com/ter
 
 APK 的 `assets/native-sources` 附带校验过的原始源码，以及从实际构建入口自动生成的脚本、PTY 源码和补丁包；`assets/licenses` 附带许可证全文。构建脚本与说明位于 [终端原生组件](TERMINAL_NATIVE.md)。这些独立第三方程序继续适用各自许可证。
 
+## 终端仿真引擎（libghostty-vt）
+
+Eta 内置终端的无头 VT 解析与状态引擎使用官方上游 [Ghostty](https://github.com/ghostty-org/ghostty) 发布的 `libghostty-vt` 1.1.0（tag `vt-1.1.0`，commit `62d5ea833c7cb469d5c67e75c5c7616433d5b4ba`，源码与离线依赖包来自 `https://release.files.ghostty.org/libghostty-vt/1.1.0/`），由 `scripts/build-ghostty-vt.sh` 静态编译后与 `app/src/main/cpp/eta_ghostty_vt.c` 链接为 `app/src/main/jniLibs/arm64-v8a/libeta_ghostty_vt.so`。
+
+`libghostty-vt` 采用 MIT License，版权归 Mitchell Hashimoto 与 Ghostty contributors；许可全文随 APK 保存在 [`assets/licenses/ghostty-MIT.txt`](../app/src/main/assets/licenses/ghostty-MIT.txt)。其静态链接的上游子依赖（见上游 `deps/libghostty-vt-third-party.json`）继续适用各自许可证：`simdutf` 9.0.0（Apache-2.0 OR MIT）、`highway` 1.2.0（Apache-2.0 OR BSD-3-Clause）与 `uucode` 0.2.0（MIT AND Unicode-3.0）。构建方式见 [终端原生组件](TERMINAL_NATIVE.md)。
+
 ## models.dev 模型目录
 
 Eta 的离线模型目录快照来自 [models.dev](https://models.dev/api.json)，由 `scripts/update-models-dev-catalog.py` 获取原始 JSON 并压缩后随 APK 分发。models.dev 的目录数据和源码采用 [MIT License](https://github.com/anomalyco/models.dev/blob/dev/LICENSE)，版权归 © 2025 models.dev。版权与许可全文随 APK 保存在 [`assets/licenses/models-dev-MIT.txt`](../app/src/main/assets/licenses/models-dev-MIT.txt)。

@@ -1,0 +1,6 @@
+{
+  global:
+    Java_io_github_mangi_eta_agent_terminal_GhosttyVtBridge_*;
+  local:
+    *;
+};
