@@ -41,13 +41,13 @@ internal object SessionStatusProtocol {
     data class Status(val exitCode: Int, val cwd: String?)
 }
 
-/** 有界输出收集器：读取线程持续排空管道，超过上限后丢弃后续内容并标记截断。 */
+/** 有界输出收集器：读取线程持续排空管道；默认留头截尾，keepTail=true 时滚动保留末尾字节。 */
 internal class ByteArrayOutputCollector {
     private val output = ByteArrayOutputStream()
     private var totalBytesRead = 0L
     private var truncated = false
 
-    fun readFrom(input: java.io.InputStream, maxBytes: Int = Int.MAX_VALUE) {
+    fun readFrom(input: java.io.InputStream, maxBytes: Int = Int.MAX_VALUE, keepTail: Boolean = false) {
         runCatching {
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             while (true) {
@@ -55,12 +55,37 @@ internal class ByteArrayOutputCollector {
                 if (read < 0) break
                 synchronized(this) {
                     totalBytesRead += read.toLong()
-                    val allowed = (maxBytes - output.size()).coerceAtLeast(0)
-                    if (allowed > 0) {
-                        output.write(buffer, 0, read.coerceAtMost(allowed))
-                    }
-                    if (read > allowed) {
+                    if (!keepTail) {
+                        val allowed = (maxBytes - output.size()).coerceAtLeast(0)
+                        if (allowed > 0) {
+                            output.write(buffer, 0, read.coerceAtMost(allowed))
+                        }
+                        if (read > allowed) {
+                            truncated = true
+                        }
+                    } else if (maxBytes <= 0) {
                         truncated = true
+                    } else if (read >= maxBytes) {
+                        output.reset()
+                        output.write(buffer, read - maxBytes, maxBytes)
+                        truncated = true
+                    } else {
+                        output.write(buffer, 0, read)
+                        // 超过 2 倍预算时压缩回最近 maxBytes，避免大输出长期占内存。
+                        if (output.size() > maxBytes) {
+                            truncated = true
+                            val limit = if (maxBytes <= Int.MAX_VALUE / 2) maxBytes * 2 else Int.MAX_VALUE
+                            if (output.size() >= limit) {
+                                compactTailLocked(maxBytes)
+                            }
+                        }
+                    }
+                }
+            }
+            if (keepTail && maxBytes > 0) {
+                synchronized(this) {
+                    if (output.size() > maxBytes) {
+                        compactTailLocked(maxBytes)
                     }
                 }
             }
@@ -69,9 +94,26 @@ internal class ByteArrayOutputCollector {
         }
     }
 
+    private fun compactTailLocked(maxBytes: Int) {
+        val current = output.toByteArray()
+        if (current.size <= maxBytes) return
+        val start = current.size - maxBytes
+        output.reset()
+        output.write(current, start, maxBytes)
+    }
+
     fun bytes(): ByteArray = synchronized(this) { output.toByteArray() }
 
-    fun text(): String = bytes().decodeToString()
+    fun text(): String {
+        val raw = bytes()
+        if (!isTruncated() || raw.isEmpty()) return raw.decodeToString()
+        // 尾部滚动截断可能落在 UTF-8 多字节字符中间，跳过开头的续字节（10xxxxxx）。
+        var start = 0
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) {
+            start++
+        }
+        return raw.decodeToString(startIndex = start)
+    }
 
     fun totalBytesRead(): Long = synchronized(this) { totalBytesRead }
 

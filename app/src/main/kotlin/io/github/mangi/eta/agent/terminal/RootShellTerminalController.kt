@@ -34,7 +34,8 @@ internal class RootShellTerminalController(
     companion object {
         private const val USER_STORAGE = "/storage/emulated/0"
         private const val MAX_TIMEOUT_SECONDS = 180
-        private const val MAX_OUTPUT_CHARS = 16_000
+        private const val MAX_OUTPUT_CHARS = 50_000
+        private const val MAX_OUTPUT_LINES = 2_000
         private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
 
         internal fun androidCommandNotFoundHint(
@@ -600,8 +601,10 @@ internal class RootShellTerminalController(
         } else {
             observation.text
         }
-        val stdout = rawStdout.truncateForJson()
-        val stderr = if (mergeStderr) "" else result.stderr.truncateForJson()
+        val stdout = rawStdout.truncateForJson(alreadyTruncated = result.outputTruncated || (mergeStderr && result.stderrTruncated))
+        val stderr = if (mergeStderr) "" else result.stderr.truncateForJson(alreadyTruncated = result.stderrTruncated)
+        val stdoutTruncated = result.outputTruncated || stdout != rawStdout || (mergeStderr && result.stderrTruncated)
+        val stderrTruncated = !mergeStderr && (result.stderrTruncated || stderr != result.stderr)
         return JSONObject()
             .put("ok", result.exitCode == 0)
             .put("tool", "terminal")
@@ -615,9 +618,9 @@ internal class RootShellTerminalController(
             .put("timed_out", result.exitCode == -2)
             .put("stdout", stdout)
             .put("stderr", stderr)
-            .put("stdout_truncated", result.outputTruncated || rawStdout.length > MAX_OUTPUT_CHARS || (mergeStderr && result.stderrTruncated))
-            .put("stderr_truncated", !mergeStderr && (result.stderrTruncated || result.stderr.length > MAX_OUTPUT_CHARS))
-            .put("output_truncated", result.outputTruncated || result.stderrTruncated || rawStdout.length > MAX_OUTPUT_CHARS || result.stderr.length > MAX_OUTPUT_CHARS)
+            .put("stdout_truncated", stdoutTruncated)
+            .put("stderr_truncated", stderrTruncated)
+            .put("output_truncated", stdoutTruncated || stderrTruncated)
             .also { json ->
                 androidCommandNotFoundHint(environment, result.exitCode, executionContext.linuxReady)
                     ?.let { json.put("hint", it) }
@@ -808,14 +811,24 @@ internal class RootShellTerminalController(
             stdin = null,
             environment = environment,
             maxOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
+            keepTail = true,
         )
         return ShellTextResult(
             exitCode = result.exitCode,
-            output = result.output.decodeToString().trimEnd(),
-            stderr = result.stderr.decodeToString().trimEnd(),
+            output = decodeTailSafe(result.output, result.outputTruncated).trimEnd(),
+            stderr = decodeTailSafe(result.stderr, result.stderrTruncated).trimEnd(),
             outputTruncated = result.outputTruncated,
             stderrTruncated = result.stderrTruncated,
         )
+    }
+
+    private fun decodeTailSafe(raw: ByteArray, truncated: Boolean): String {
+        if (!truncated || raw.isEmpty()) return raw.decodeToString()
+        var start = 0
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) {
+            start++
+        }
+        return raw.decodeToString(startIndex = start)
     }
 
     private fun runProcess(
@@ -825,6 +838,7 @@ internal class RootShellTerminalController(
         stdin: ByteArray?,
         environment: TerminalEnvironment,
         maxOutputBytes: Int = Int.MAX_VALUE,
+        keepTail: Boolean = false,
     ): OneShotShellResult =
         runOneShotShell(
             processSupervisor = processSupervisor,
@@ -836,10 +850,33 @@ internal class RootShellTerminalController(
             linuxRootfsPath = rootfsPathFor(environment),
             linuxSharedMounts = sharedMountsFor(environment),
             maxOutputBytes = maxOutputBytes,
+            keepTail = keepTail,
         )
 
-    private fun String.truncateForJson(): String =
-        if (length <= MAX_OUTPUT_CHARS) this else take(MAX_OUTPUT_CHARS) + "\n...[truncated]"
+    /** 终端输出保留尾部（最近 2000 行 / 50000 字），保证编译与测试报错始终可见。 */
+    private fun String.truncateForJson(alreadyTruncated: Boolean = false): String {
+        var tail = this
+        var cut = alreadyTruncated
+        val lines = tail.split('\n')
+        if (lines.size > MAX_OUTPUT_LINES) {
+            tail = lines.takeLast(MAX_OUTPUT_LINES).joinToString("\n")
+            cut = true
+        }
+        if (tail.length > MAX_OUTPUT_CHARS) {
+            var start = tail.length - MAX_OUTPUT_CHARS
+            if (start in 1 until tail.length && tail[start].isLowSurrogate() && tail[start - 1].isHighSurrogate()) {
+                start++
+            }
+            val nextNewline = tail.indexOf('\n', start)
+            tail = if (nextNewline in start until (start + 200).coerceAtMost(tail.length)) {
+                tail.substring(nextNewline + 1)
+            } else {
+                tail.substring(start)
+            }
+            cut = true
+        }
+        return if (!cut) this else "...[earlier output truncated]\n$tail"
+    }
 
     private fun errorJson(code: String, message: String): String =
         JSONObject()

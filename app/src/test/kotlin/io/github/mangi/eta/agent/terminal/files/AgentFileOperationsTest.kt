@@ -35,11 +35,20 @@ class AgentFileOperationsTest {
     @Test fun chineseAndSupplementaryCharactersSurviveByteBoundaries() {
         val original = "a".repeat(15_999) + "汉😀字"
         val file = temporary.newFile("utf8.txt").apply { writeText(original) }
-        val first = JSONObject(operations().readFile(file.name))
+        val first = JSONObject(operations().readFile(file.name, maxBytes = 16_000))
         assertEquals(15_999, first.getInt("bytes_read"))
-        val second = JSONObject(operations().readFile(file.name, offsetBytes = first.getLong("next_offset_bytes")))
+        val second = JSONObject(operations().readFile(file.name, offsetBytes = first.getLong("next_offset_bytes"), maxBytes = 16_000))
         assertEquals(original, first.getString("content") + second.getString("content"))
         assertEquals(file.length(), second.getLong("next_offset_bytes"))
+    }
+
+    @Test fun defaultReadFileCoversTypicalMediumSourceFileInOneCall() {
+        val source = (1..1_000).joinToString("\n") { "val item$it = $it" } + "\n"
+        val file = temporary.newFile("medium.kt").apply { writeText(source) }
+        val read = JSONObject(operations().readFile(file.name))
+        assertTrue(read.toString(), read.getBoolean("ok"))
+        assertFalse(read.getBoolean("truncated"))
+        assertEquals(source, read.getString("content"))
     }
 
     @Test fun invalidUtf8AndBinaryFilesHaveExplicitFailures() {
@@ -61,7 +70,7 @@ class AgentFileOperationsTest {
     }
 
     @Test fun lineRangeAndLargeSingleLineReturnRecoverableOffsets() {
-        val file = temporary.newFile("lines.txt").apply { writeText("一\n二\n" + "长".repeat(8_000) + "\n四") }
+        val file = temporary.newFile("lines.txt").apply { writeText("一\n二\n" + "长".repeat(25_000) + "\n四") }
         val second = JSONObject(operations().readFile(file.name, startLine = 2, maxLines = 1))
         assertEquals("二\n", second.getString("content"))
         assertEquals(3, second.getInt("next_line"))
@@ -69,7 +78,7 @@ class AgentFileOperationsTest {
         assertTrue(longLine.getBoolean("line_truncated"))
         assertEquals(3, longLine.getInt("next_line"))
         val remainder = JSONObject(operations().readFile(file.name, offsetBytes = longLine.getLong("next_offset_bytes")))
-        assertEquals("长".repeat(8_000) + "\n四", longLine.getString("content") + remainder.getString("content"))
+        assertEquals("长".repeat(25_000) + "\n四", longLine.getString("content") + remainder.getString("content"))
     }
 
     @Test fun directoryPagesEnumerateEveryEntryCleanly() {

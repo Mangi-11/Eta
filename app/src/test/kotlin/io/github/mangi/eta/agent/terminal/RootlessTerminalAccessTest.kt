@@ -73,7 +73,7 @@ class RootlessTerminalAccessTest {
         val file = File(TerminalRuntime.userWorkspacePath, "test-read-${System.nanoTime()}")
         try {
             file.parentFile!!.mkdirs()
-            file.writeText("a".repeat(20_000))
+            file.writeText("a".repeat(80_000))
             val first = JSONObject(controller.fileTool("read_file", JSONObject()
                 .put("path", file.path).put("max_bytes", 200_000)))
             assertTrue(first.getBoolean("truncated"))
@@ -82,7 +82,7 @@ class RootlessTerminalAccessTest {
                 .put("path", file.path).put("offset_bytes", first.getInt("bytes_read"))
                 .put("max_bytes", 200_000)))
             assertFalse(second.getBoolean("truncated"))
-            assertEquals(20_000, first.getString("content").length + second.getString("content").length)
+            assertEquals(80_000, first.getString("content").length + second.getString("content").length)
         } finally {
             controller.closeAll()
             file.delete()

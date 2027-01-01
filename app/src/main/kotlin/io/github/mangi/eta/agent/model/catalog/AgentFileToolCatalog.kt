@@ -15,9 +15,9 @@ internal object AgentFileToolCatalog {
                 properties()
                     .put("path", path())
                     .put("offset_bytes", integer("Byte offset (default 0; use prior next_offset_bytes to continue).", 0))
-                    .put("max_bytes", integer("Max bytes per call (default 16000, max 65536).", 4, 65_536))
+                    .put("max_bytes", integer("Max bytes per call (default 50000, max 65536).", 4, 65_536))
                     .put("start_line", integer("Optional 1-indexed start line (leave offset_bytes unset/0).", 1))
-                    .put("max_lines", integer("Max lines to return (default 200, max 2000; also byte-capped).", 1, 2_000)),
+                    .put("max_lines", integer("Max lines to return (default 2000, max 2000; also byte-capped).", 1, 2_000)),
                 listOf("path"),
             ),
         )

@@ -192,7 +192,7 @@ class RootShellTerminalControllerTest {
         try {
             val result = JSONObject(controller.executeTool("terminal", JSONObject()
                 .put("action", "exec")
-                .put("command", "awk 'BEGIN { for (i=0;i<16001;i++) printf \"x\" }'")
+                .put("command", "awk 'BEGIN { for (i=0;i<50001;i++) printf \"x\" }'")
                 .put("identity", "user")
                 .put("cwd", temporaryFolder.root.absolutePath)))
             assertTrue(result.toString(), result.getBoolean("ok"))
@@ -290,6 +290,32 @@ class RootShellTerminalControllerTest {
             assertEquals(TerminalEnvironment.DEBIAN, requestedEnvironment)
         } finally {
             debianController.closeAll()
+        }
+    }
+
+    @Test
+    fun longTerminalOutputKeepsTailSoBuildErrorsRemainVisible() {
+        val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
+        try {
+            val command = "i=1; while [ \"\$i\" -le 2200 ]; do printf 'progress line %04d\\n' \"\$i\"; i=\$((i+1)); done; printf 'FINAL_BUILD_ERROR: missing semicolon\\n'"
+            val result = JSONObject(
+                controller.executeTool(
+                    "terminal",
+                    JSONObject()
+                        .put("action", "exec")
+                        .put("command", command)
+                        .put("identity", "user")
+                        .put("cwd", temporaryFolder.root.absolutePath),
+                ),
+            )
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            assertTrue(result.getBoolean("stdout_truncated"))
+            val stdout = result.getString("stdout")
+            assertTrue("截断提示应在开头", stdout.startsWith("...[earlier output truncated]\n"))
+            assertTrue("末尾编译错误必须保留", stdout.contains("FINAL_BUILD_ERROR: missing semicolon"))
+            assertFalse("早期进度行应被裁掉", stdout.contains("progress line 0001"))
+        } finally {
+            controller.closeAll()
         }
     }
 

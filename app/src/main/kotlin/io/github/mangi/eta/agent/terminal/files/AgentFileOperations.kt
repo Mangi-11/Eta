@@ -491,10 +491,10 @@ internal class AgentFileOperations(
     )
 
     private companion object {
-        const val DEFAULT_READ_BYTES = 16_000
+        const val DEFAULT_READ_BYTES = 50_000
         const val MAX_READ_OUTPUT_BYTES = 65_536
         const val SCAN_CHUNK_BYTES = 65_536
-        const val DEFAULT_READ_LINES = 200
+        const val DEFAULT_READ_LINES = 2_000
         const val MAX_READ_LINES = 2_000
         const val MAX_EDIT_FILE_BYTES = 16 * 1024 * 1024L
         const val MAX_DIRECTORY_JSON_CHARS = 16_000
