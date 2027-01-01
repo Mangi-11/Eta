@@ -1,13 +1,16 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import android.text.Editable
 import android.text.InputType
+import android.text.Selection
 import android.view.KeyCharacterMap
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
@@ -83,6 +86,8 @@ internal class ConsoleTextInputNode(
     KeyInputModifierNode {
 
     private var session: Job? = null
+    private var activeConnection: ConsoleInputConnection? = null
+    private val keyDispatcher = ConsoleKeyDispatcher()
 
     /** 只保留最近一次显隐请求；会话尚未建立时留待建立后执行。 */
     private val keyboardRequests = Channel<Boolean>(Channel.CONFLATED)
@@ -102,6 +107,8 @@ internal class ConsoleTextInputNode(
 
     override fun onDetach() {
         if (controller.node === this) controller.node = null
+        activeConnection = null
+        keyDispatcher.reset()
         session = null
     }
 
@@ -113,6 +120,10 @@ internal class ConsoleTextInputNode(
     override fun onFocusEvent(focusState: FocusState) {
         if (focusState.isFocused == (session != null)) return
         session?.cancel()
+        if (!focusState.isFocused) {
+            activeConnection = null
+            keyDispatcher.reset()
+        }
         session = if (focusState.isFocused) startSession() else null
     }
 
@@ -130,14 +141,24 @@ internal class ConsoleTextInputNode(
             }
             startInputMethod { outAttributes ->
                 configureEditorInfo(outAttributes)
-                ConsoleInputConnection(view) { sink }
+                ConsoleInputConnection(
+                    view = view,
+                    sink = { sink },
+                    keyDispatcher = keyDispatcher,
+                    onClose = { connection ->
+                        if (activeConnection === connection) activeConnection = null
+                    },
+                ).also { activeConnection = it }
             }
         }
     }
 
     // 硬件键盘的按键经视图分发到焦点节点；软键盘按键走 InputConnection.sendKeyEvent。
-    override fun onKeyEvent(event: KeyEvent): Boolean =
-        dispatchKeyEvent(event.nativeKeyEvent, sink)
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val native = event.nativeKeyEvent
+        return activeConnection?.handleKeyEvent(native)
+            ?: keyDispatcher.dispatch(native, sink)
+    }
 
     override fun onPreKeyEvent(event: KeyEvent): Boolean = false
 }
@@ -147,7 +168,7 @@ internal class ConsoleTextInputNode(
  * 关闭联想与个性化学习，避免自动纠错改写命令，也不让输入法记住终端里敲过的内容。
  * 多行且不带编辑器动作，回车键表现为换行键并由连接转换为终端回车。
  */
-private fun configureEditorInfo(outAttributes: EditorInfo) {
+internal fun configureEditorInfo(outAttributes: EditorInfo) {
     outAttributes.inputType = InputType.TYPE_CLASS_TEXT or
         InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
         InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -157,87 +178,512 @@ private fun configureEditorInfo(outAttributes: EditorInfo) {
         EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     outAttributes.initialSelStart = 0
     outAttributes.initialSelEnd = 0
+    outAttributes.setInitialSurroundingText("")
 }
 
 /**
  * 编辑器只承载组字区：组字期间内容留在可编辑缓冲里供输入法改写，
- * 上屏后立即发送并清空。缓冲为空时的删除请求按退格/删除键转发。
+ * 上屏后立即发送并清空。缓冲为空或删除超出组字区时，剩余部分按退格/删除键转发。
  */
-private class ConsoleInputConnection(
+internal class ConsoleInputConnection(
     view: View,
     private val sink: () -> ConsoleInputSink,
+    private val keyDispatcher: ConsoleKeyDispatcher = ConsoleKeyDispatcher(),
+    private val onClose: (ConsoleInputConnection) -> Unit = {},
 ) : BaseInputConnection(view, true) {
 
-    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        editable?.clear()
-        sink().onComposingChange("")
-        text?.toString()?.takeIf { it.isNotEmpty() }?.let { sink().onText(it, TerminalModifiers.NONE) }
+    private var batchDepth = 0
+    private var composingDirty = false
+
+    override fun beginBatchEdit(): Boolean {
+        batchDepth += 1
         return true
+    }
+
+    override fun endBatchEdit(): Boolean {
+        if (batchDepth > 0) batchDepth -= 1
+        if (batchDepth == 0) flushComposing()
+        return batchDepth > 0
+    }
+
+    override fun closeConnection() {
+        batchDepth = 0
+        super.closeConnection()
+        onClose(this)
+    }
+
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = commitEdit { content ->
+        val safeText = text ?: ""
+        val safeCursor = clampCursorPosition(newCursorPosition, content.length)
+        super.commitText(safeText, safeCursor)
+    }
+
+    /**
+     * 适配 Android 14+ 语音上屏、滑行输入与纠错改词的直接替换回调。
+     * 父类默认实现只改写内部缓冲而不触发上屏，这里按边界裁剪后替换并立即提交到终端。
+     */
+    override fun replaceText(
+        start: Int,
+        end: Int,
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+    ): Boolean = commitEdit { content ->
+        removeComposingSpans(content)
+        val len = content.length
+        val clampedStart = start.coerceIn(0, len)
+        val clampedEnd = end.coerceIn(0, len)
+        content.replace(minOf(clampedStart, clampedEnd), maxOf(clampedStart, clampedEnd), text)
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        super.setComposingText(text, newCursorPosition)
-        sink().onComposingChange(editable?.toString().orEmpty())
-        return true
-    }
-
-    override fun finishComposingText(): Boolean {
-        val pending = editable?.toString().orEmpty()
-        editable?.clear()
-        sink().onComposingChange("")
-        if (pending.isNotEmpty()) sink().onText(pending, TerminalModifiers.NONE)
-        return true
-    }
-
-    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        if (!editable.isNullOrEmpty()) {
-            val handled = super.deleteSurroundingText(beforeLength, afterLength)
-            sink().onComposingChange(editable?.toString().orEmpty())
-            return handled
+        val content = editable ?: return false
+        keyDispatcher.reset()
+        val safeText = text ?: ""
+        val safeCursor = clampCursorPosition(newCursorPosition, content.length)
+        super.setComposingText(safeText, safeCursor)
+        if (content.isEmpty()) {
+            removeComposingSpans(content)
+            Selection.setSelection(content, 0)
         }
-        repeat(beforeLength) { sink().onKey(TerminalKey.BACKSPACE, TerminalModifiers.NONE) }
-        repeat(afterLength) { sink().onKey(TerminalKey.DELETE, TerminalModifiers.NONE) }
+        markComposingChanged()
         return true
     }
+
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        val content = editable ?: return false
+        val len = content.length
+        val clampedStart = start.coerceIn(0, len)
+        val clampedEnd = end.coerceIn(0, len)
+        val a = minOf(clampedStart, clampedEnd)
+        val b = maxOf(clampedStart, clampedEnd)
+        // 按 InputConnection 契约，裁剪后长度为 0 等价于结束组字。
+        if (a == b) return finishComposingText()
+        super.setComposingRegion(a, b)
+        markComposingChanged()
+        return true
+    }
+
+    override fun setSelection(start: Int, end: Int): Boolean {
+        val content = editable ?: return false
+        val len = content.length
+        if (start < 0 || end < 0 || start > len || end > len) return true
+        Selection.setSelection(content, start, end)
+        return true
+    }
+
+    override fun finishComposingText(): Boolean = commitEdit {}
+
+    // 纠错回调只用于高亮提示，实际文本替换由输入法随后通过 commitText/replaceText 发出，不重复上屏。
+    override fun commitCorrection(correctionInfo: CorrectionInfo?): Boolean = true
+
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+        deleteSurrounding(beforeLength, afterLength, inCodePoints = false)
 
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
-        deleteSurroundingText(beforeLength, afterLength)
+        deleteSurrounding(beforeLength, afterLength, inCodePoints = true)
+
+    private fun deleteSurrounding(beforeLength: Int, afterLength: Int, inCodePoints: Boolean): Boolean {
+        val before = beforeLength.coerceAtLeast(0)
+        val after = afterLength.coerceAtLeast(0)
+        if (before == 0 && after == 0) return true
+
+        val content = editable
+        if (content.isNullOrEmpty()) {
+            forwardDeletes(before, after)
+            return true
+        }
+
+        val (selStart, selEnd) = normalizedSelection(content)
+        val deleteStart: Int
+        val deletedBeforeCount: Int
+        val deleteEnd: Int
+        val deletedAfterCount: Int
+        if (inCodePoints) {
+            val backward = scanCodePointsBackward(content, selStart, before) ?: return true
+            val forward = scanCodePointsForward(content, selEnd, after) ?: return true
+            deleteStart = backward.first
+            deletedBeforeCount = backward.second
+            deleteEnd = forward.first
+            deletedAfterCount = forward.second
+        } else {
+            deletedBeforeCount = minOf(before, selStart)
+            deleteStart = selStart - deletedBeforeCount
+            deletedAfterCount = minOf(after, content.length - selEnd)
+            deleteEnd = selEnd + deletedAfterCount
+        }
+
+        val removedBeforeChars = selStart - deleteStart
+        val removedAfterChars = deleteEnd - selEnd
+        if (removedBeforeChars > 0) {
+            content.delete(deleteStart, selStart)
+        }
+        if (removedAfterChars > 0) {
+            content.delete(selEnd - removedBeforeChars, deleteEnd - removedBeforeChars)
+        }
+        if (removedBeforeChars > 0 || removedAfterChars > 0) {
+            if (content.isEmpty()) {
+                removeComposingSpans(content)
+                Selection.setSelection(content, 0)
+            }
+            markComposingChanged()
+        }
+        forwardDeletes(before - deletedBeforeCount, after - deletedAfterCount)
+        return true
+    }
 
     override fun sendKeyEvent(event: AndroidKeyEvent): Boolean {
-        dispatchKeyEvent(event, sink())
+        handleKeyEvent(event)
         return true
     }
 
     override fun performEditorAction(actionCode: Int): Boolean {
+        if (!editable.isNullOrEmpty()) finishComposingText()
         sink().onKey(TerminalKey.ENTER, TerminalModifiers.NONE)
         return true
     }
 
     // 不让输入法依据空缓冲推断句首而自动大写。
     override fun getCursorCapsMode(reqModes: Int): Int = 0
-}
 
-/** 返回是否消费；只在按下时发送，抬起事件对已识别的按键同样消费，避免触发焦点移动。 */
-private fun dispatchKeyEvent(event: AndroidKeyEvent, sink: ConsoleInputSink): Boolean {
-    val modifiers = TerminalModifiers(
-        ctrl = event.isCtrlPressed,
-        alt = event.isAltPressed,
-        shift = event.isShiftPressed,
-    )
-    val key = TERMINAL_KEYS[event.keyCode]
-    if (key != null) {
-        if (event.action == AndroidKeyEvent.ACTION_DOWN) sink.onKey(key, modifiers)
+    internal fun handleKeyEvent(event: AndroidKeyEvent): Boolean {
+        if (handleComposingKeyEvent(event)) return true
+        return keyDispatcher.dispatch(event, sink())
+    }
+
+    /** 组字区非空时先消费未修饰的退格/前向删除，避免越过组字区误删终端已有输入。 */
+    private fun handleComposingKeyEvent(event: AndroidKeyEvent): Boolean {
+        if (editable.isNullOrEmpty()) return false
+        val hasCtrlOrAlt = (event.metaState and MODIFIER_META_MASK) != 0
+        if (hasCtrlOrAlt) return false
+
+        return when (event.keyCode) {
+            AndroidKeyEvent.KEYCODE_DEL -> consumeComposingDelete(event, before = true)
+            AndroidKeyEvent.KEYCODE_FORWARD_DEL -> consumeComposingDelete(event, before = false)
+            AndroidKeyEvent.KEYCODE_ENTER,
+            AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.action == AndroidKeyEvent.ACTION_DOWN || isActionMultiple(event)) {
+                    finishComposingText()
+                }
+                false
+            }
+            else -> false
+        }
+    }
+
+    private fun consumeComposingDelete(event: AndroidKeyEvent, before: Boolean): Boolean {
+        return when {
+            event.action == AndroidKeyEvent.ACTION_DOWN -> {
+                deleteSingleUnitInComposing(before)
+                true
+            }
+            event.action == AndroidKeyEvent.ACTION_UP -> true
+            isActionMultiple(event) -> {
+                repeat(event.repeatCount.coerceAtLeast(1)) { deleteSingleUnitInComposing(before) }
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun deleteSingleUnitInComposing(before: Boolean) {
+        val content = editable
+        if (content.isNullOrEmpty()) {
+            forwardDeletes(if (before) 1 else 0, if (before) 0 else 1)
+            return
+        }
+        val (selStart, selEnd) = normalizedSelection(content)
+        val valid = if (before) {
+            scanCodePointsBackward(content, selStart, 1) != null
+        } else {
+            scanCodePointsForward(content, selEnd, 1) != null
+        }
+        if (valid) {
+            deleteSurrounding(if (before) 1 else 0, if (before) 0 else 1, inCodePoints = true)
+        } else {
+            // 组字区意外残留孤立代理字符时回退按码元删除，避免退格键卡死。
+            deleteSurrounding(if (before) 1 else 0, if (before) 0 else 1, inCodePoints = false)
+        }
+    }
+
+    private inline fun commitEdit(edit: (Editable) -> Unit): Boolean {
+        val content = editable ?: return false
+        keyDispatcher.reset()
+        val committed = editAndCollectCommit(content) { edit(content) }
+        markComposingChanged()
+        if (committed.isNotEmpty()) sink().onText(committed, TerminalModifiers.NONE)
         return true
     }
-    // 去掉 Ctrl/Alt 取得基础字符，再由编码器施加修饰，与软键盘修饰键走同一条编码路径。
-    val unicode = event.getUnicodeChar(event.metaState and MODIFIER_META_MASK.inv())
-    if (unicode <= 0 || unicode and KeyCharacterMap.COMBINING_ACCENT != 0) return false
-    if (event.action == AndroidKeyEvent.ACTION_DOWN) {
-        // Shift 已体现在字符本身（大写、符号），不再作为修饰传递。
-        sink.onText(String(Character.toChars(unicode)), modifiers.copy(shift = false))
+
+    private inline fun editAndCollectCommit(content: Editable, edit: () -> Unit): String {
+        batchDepth += 1
+        return try {
+            edit()
+            content.toString().also { clearBuffer(content) }
+        } finally {
+            batchDepth -= 1
+        }
     }
-    return true
+
+    private fun clearBuffer(content: Editable) {
+        removeComposingSpans(content)
+        if (content.isNotEmpty()) content.clear()
+        Selection.setSelection(content, 0)
+    }
+
+    private fun markComposingChanged() {
+        composingDirty = true
+        if (batchDepth == 0) flushComposing()
+    }
+
+    private fun flushComposing() {
+        if (!composingDirty) return
+        composingDirty = false
+        sink().onComposingChange(editable?.toString().orEmpty())
+    }
+
+    private fun forwardDeletes(before: Int, after: Int) {
+        repeat(before) { sink().onKey(TerminalKey.BACKSPACE, TerminalModifiers.NONE) }
+        repeat(after) { sink().onKey(TerminalKey.DELETE, TerminalModifiers.NONE) }
+    }
+
+    private fun normalizedSelection(content: Editable): Pair<Int, Int> {
+        val len = content.length
+        var start = Selection.getSelectionStart(content)
+        var end = Selection.getSelectionEnd(content)
+        if (start < 0 || end < 0) {
+            start = len
+            end = len
+        } else {
+            start = start.coerceIn(0, len)
+            end = end.coerceIn(0, len)
+            if (start > end) {
+                val tmp = start
+                start = end
+                end = tmp
+            }
+        }
+        return start to end
+    }
+
+    private fun clampCursorPosition(newCursorPosition: Int, contentLength: Int): Int {
+        val bound = contentLength.coerceAtMost(Int.MAX_VALUE / 2) + 1
+        return newCursorPosition.coerceIn(-bound, bound)
+    }
 }
+
+/**
+ * 硬件与软键盘按键分发器：维护死键组合重音状态，统一处理 ACTION_DOWN/UP/MULTIPLE 与修饰组合键。
+ * 只在按下或批量事件时发送，抬起事件对已识别的按键同样消费，避免触发焦点移动。
+ */
+internal class ConsoleKeyDispatcher {
+    private var pendingAccent = 0
+
+    fun reset() {
+        pendingAccent = 0
+    }
+
+    fun dispatch(event: AndroidKeyEvent, sink: ConsoleInputSink): Boolean {
+        val modifiers = extractModifiers(event.metaState)
+        if (isActionMultiple(event)) {
+            return dispatchMultiple(event, modifiers, sink)
+        }
+        val key = TERMINAL_KEYS[event.keyCode]
+        if (key != null) {
+            if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+                dispatchTerminalKey(key, modifiers, sink)
+            }
+            return true
+        }
+        return dispatchCharacter(
+            unicode = resolveUnicodeChar(event),
+            modifiers = modifiers,
+            emit = event.action == AndroidKeyEvent.ACTION_DOWN,
+            count = 1,
+            sink = sink,
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun dispatchMultiple(
+        event: AndroidKeyEvent,
+        modifiers: TerminalModifiers,
+        sink: ConsoleInputSink,
+    ): Boolean {
+        if (event.keyCode == AndroidKeyEvent.KEYCODE_UNKNOWN) {
+            val chars = event.characters
+            if (chars.isNullOrEmpty()) return false
+            emitMultipleText(chars, modifiers, sink)
+            return true
+        }
+        val count = event.repeatCount.coerceAtLeast(1)
+        val key = TERMINAL_KEYS[event.keyCode]
+        if (key != null) {
+            repeat(count) { dispatchTerminalKey(key, modifiers, sink) }
+            return true
+        }
+        return dispatchCharacter(
+            unicode = resolveUnicodeChar(event),
+            modifiers = modifiers,
+            emit = true,
+            count = count,
+            sink = sink,
+        )
+    }
+
+    private fun dispatchCharacter(
+        unicode: Int,
+        modifiers: TerminalModifiers,
+        emit: Boolean,
+        count: Int,
+        sink: ConsoleInputSink,
+    ): Boolean {
+        if (unicode == 0) return false
+        if ((unicode and KeyCharacterMap.COMBINING_ACCENT) != 0) {
+            if (emit) {
+                val accent = unicode and KeyCharacterMap.COMBINING_ACCENT_MASK
+                repeat(count) { handleCombiningAccent(accent, sink) }
+            }
+            return true
+        }
+        if (!Character.isValidCodePoint(unicode)) return false
+        if (emit) {
+            repeat(count) { emitUnicode(unicode, modifiers, sink) }
+        }
+        return true
+    }
+
+    private fun dispatchTerminalKey(
+        key: TerminalKey,
+        modifiers: TerminalModifiers,
+        sink: ConsoleInputSink,
+    ) {
+        if (key == TerminalKey.BACKSPACE && pendingAccent != 0 && modifiers.isEmpty) {
+            pendingAccent = 0
+            return
+        }
+        pendingAccent = 0
+        sink.onKey(key, modifiers)
+    }
+
+    private fun handleCombiningAccent(accent: Int, sink: ConsoleInputSink) {
+        if (accent == 0) return
+        val previous = pendingAccent
+        if (previous == 0) {
+            pendingAccent = accent
+            return
+        }
+        val combined = KeyCharacterMap.getDeadChar(previous, accent)
+        if (combined > 0) {
+            pendingAccent = 0
+            sink.onText(codePointToString(combined), TerminalModifiers.NONE)
+        } else {
+            pendingAccent = accent
+            sink.onText(codePointToString(deadKeyFallback(previous)), TerminalModifiers.NONE)
+        }
+    }
+
+    private fun emitUnicode(unicode: Int, modifiers: TerminalModifiers, sink: ConsoleInputSink) {
+        // Shift 已体现在字符本身（大写、符号），不再作为修饰传递。
+        val textModifiers = modifiers.copy(shift = false)
+        val accent = pendingAccent
+        if (accent != 0) {
+            pendingAccent = 0
+            if (!textModifiers.ctrl && !textModifiers.alt) {
+                val combined = KeyCharacterMap.getDeadChar(accent, unicode)
+                val output = if (combined > 0) {
+                    codePointToString(combined)
+                } else {
+                    codePointToString(deadKeyFallback(accent)) + codePointToString(unicode)
+                }
+                sink.onText(output, TerminalModifiers.NONE)
+                return
+            }
+        }
+        sink.onText(codePointToString(unicode), textModifiers)
+    }
+
+    private fun emitMultipleText(text: String, modifiers: TerminalModifiers, sink: ConsoleInputSink) {
+        if (text.codePointCount(0, text.length) == 1) {
+            emitUnicode(text.codePointAt(0), modifiers, sink)
+            return
+        }
+        val textModifiers = modifiers.copy(shift = false)
+        val accent = pendingAccent
+        pendingAccent = 0
+        val output = if (accent != 0 && !textModifiers.ctrl && !textModifiers.alt) {
+            codePointToString(deadKeyFallback(accent)) + text
+        } else {
+            text
+        }
+        sink.onText(output, textModifiers)
+    }
+
+    private fun deadKeyFallback(accent: Int): Int =
+        KeyCharacterMap.getDeadChar(accent, ' '.code).takeIf { it > 0 } ?: accent
+
+    private fun codePointToString(codePoint: Int): String = String(Character.toChars(codePoint))
+
+    private fun resolveUnicodeChar(event: AndroidKeyEvent): Int {
+        // 去掉 Ctrl/Alt 取得基础字符，再由编码器施加修饰，与软键盘修饰键走同一条编码路径。
+        val unicode = event.getUnicodeChar(event.metaState and MODIFIER_META_MASK.inv())
+        if (unicode != 0) return unicode
+        return if (event.keyCode == AndroidKeyEvent.KEYCODE_SPACE) ' '.code else 0
+    }
+
+    private fun extractModifiers(metaState: Int): TerminalModifiers = TerminalModifiers(
+        ctrl = (metaState and AndroidKeyEvent.META_CTRL_MASK) != 0,
+        alt = (metaState and AndroidKeyEvent.META_ALT_MASK) != 0,
+        shift = (metaState and AndroidKeyEvent.META_SHIFT_MASK) != 0,
+    )
+}
+
+/**
+ * 从 [from] 向左扫描最多 [maxCodePoints] 个 Unicode 码点。
+ * 返回 `(startIndex, countedCodePoints)`；范围内遇到孤立代理字符返回 `null`。
+ */
+internal fun scanCodePointsBackward(text: CharSequence, from: Int, maxCodePoints: Int): Pair<Int, Int>? {
+    if (from < 0 || from > text.length || maxCodePoints < 0) return null
+    var index = from
+    var counted = 0
+    while (counted < maxCodePoints && index > 0) {
+        val ch = text[--index]
+        if (Character.isLowSurrogate(ch)) {
+            if (index == 0 || !Character.isHighSurrogate(text[index - 1])) return null
+            index -= 1
+        } else if (Character.isHighSurrogate(ch)) {
+            return null
+        }
+        counted += 1
+    }
+    return index to counted
+}
+
+/**
+ * 从 [from] 向右扫描最多 [maxCodePoints] 个 Unicode 码点。
+ * 返回 `(endIndex, countedCodePoints)`；范围内遇到孤立代理字符返回 `null`。
+ */
+internal fun scanCodePointsForward(text: CharSequence, from: Int, maxCodePoints: Int): Pair<Int, Int>? {
+    if (from < 0 || from > text.length || maxCodePoints < 0) return null
+    var index = from
+    var counted = 0
+    val len = text.length
+    while (counted < maxCodePoints && index < len) {
+        val ch = text[index++]
+        if (Character.isHighSurrogate(ch)) {
+            if (index >= len || !Character.isLowSurrogate(text[index])) return null
+            index += 1
+        } else if (Character.isLowSurrogate(ch)) {
+            return null
+        }
+        counted += 1
+    }
+    return index to counted
+}
+
+@Suppress("DEPRECATION")
+private fun isActionMultiple(event: AndroidKeyEvent): Boolean =
+    event.action == AndroidKeyEvent.ACTION_MULTIPLE
 
 private const val MODIFIER_META_MASK = AndroidKeyEvent.META_CTRL_MASK or AndroidKeyEvent.META_ALT_MASK
 
