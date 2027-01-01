@@ -962,6 +962,7 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "user_supplement_received")
                 putInt("index", event.index)
                 putString("text", event.text)
+                putBoolean("display_in_ui", event.displayInUi)
             }
 
             is AgentEvent.ToolStarted -> {
@@ -1152,6 +1153,7 @@ internal object AgentRuntimeWire {
         "user_supplement_received" -> AgentEvent.UserSupplementReceived(
             index = bundle.getInt("index"),
             text = bundle.getString("text").orEmpty(),
+            displayInUi = bundle.getBoolean("display_in_ui", true),
         )
 
         "tool_started" -> AgentEvent.ToolStarted(

@@ -49,7 +49,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -499,6 +501,20 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 "Agent runtime keep-alive start failed: type=${throwable.safeLogType()}"
             }
         }
+        val isUiChatRun = request.operation == AgentRuntimeWire.OP_CHAT &&
+            request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
+        val isBackgroundWakeup = BackgroundJobWakeupCoordinator.shared.consumeWakeupRunId(request.runId)
+        if (isUiChatRun) {
+            if (isBackgroundWakeup) {
+                val queuedNotices = BackgroundJobWakeupCoordinator.shared.markWakeupAdmitted(run.conversationId)
+                queuedNotices.forEach { notice ->
+                    run.supplement(notice, displayInUi = false)
+                }
+                backgroundWakeupStartedState.tryEmit(run.conversationId)
+            } else {
+                BackgroundJobWakeupCoordinator.shared.recordUserTurn(run.conversationId)
+            }
+        }
         publishExecutionState()
         updateKeepScreenOn()
         return run
@@ -544,15 +560,28 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             onFinalizing = run::markFinalizing,
             persistArtifacts = ::persistRunArtifacts,
         ).execute(run.session, run.request)
+        val completedRequest = outcome.completedRequest
+        val completedResponse = outcome.response
+        if (completedRequest != null && completedResponse != null) {
+            BackgroundJobWakeupCoordinator.shared.recordCompletedTurn(
+                conversationId = run.conversationId,
+                request = completedRequest,
+                response = completedResponse,
+            )
+        } else if (run.request.operation == AgentRuntimeWire.OP_CHAT &&
+            run.request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
+        ) {
+            BackgroundJobWakeupCoordinator.shared.recordRunEndedWithoutCompletion(run.conversationId)
+        }
         if (!outcome.shouldUpdateHost) return
         postTerminalOverlay(
             run = run,
             result = outcome.result,
-            completedContext = outcome.response?.let { completedResponse ->
-                outcome.completedRequest?.let { completedRequest ->
+            completedContext = completedResponse?.let { response ->
+                completedRequest?.let { request ->
                     RuntimeRunRegistry.CompletedContext(
-                        request = completedRequest,
-                        response = completedResponse,
+                        request = request,
+                        response = response,
                     )
                 }
             },
@@ -1306,6 +1335,29 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         // 有活跃任务且开启常亮开关时为 true；同步投影到 App 前台窗口、悬浮窗并持有屏幕唤醒锁。
         private val keepScreenOnState = MutableStateFlow(false)
         val keepScreenOn = keepScreenOnState.asStateFlow()
+
+        private val backgroundWakeupStartedState = MutableSharedFlow<String>(extraBufferCapacity = 8)
+        val backgroundWakeupStarted = backgroundWakeupStartedState.asSharedFlow()
+
+        internal fun deliverBackgroundNotice(
+            conversationId: String,
+            notice: String,
+        ): BackgroundJobWakeupCoordinator.ActiveRunDelivery {
+            val instance = activeInstance ?: return BackgroundJobWakeupCoordinator.ActiveRunDelivery.NO_ACTIVE_RUN
+            if (instance.destroyed) return BackgroundJobWakeupCoordinator.ActiveRunDelivery.NO_ACTIVE_RUN
+            val active = instance.runs.all().firstOrNull { run ->
+                run.conversationId == conversationId &&
+                    run.request.operation == AgentRuntimeWire.OP_CHAT &&
+                    run.request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
+            } ?: return BackgroundJobWakeupCoordinator.ActiveRunDelivery.NO_ACTIVE_RUN
+            if (active.isEnding) return BackgroundJobWakeupCoordinator.ActiveRunDelivery.RUN_ENDING
+            val event = active.supplement(notice, displayInUi = false)
+                ?: return BackgroundJobWakeupCoordinator.ActiveRunDelivery.RUN_ENDING
+            AndroidAgentLogger.info(
+                "Agent runtime background job notice injected: index=${event.index}, chars=${event.text.length}",
+            )
+            return BackgroundJobWakeupCoordinator.ActiveRunDelivery.DELIVERED
+        }
 
         internal fun onEtaUiVisibilityChanged() {
             val instance = activeInstance ?: return

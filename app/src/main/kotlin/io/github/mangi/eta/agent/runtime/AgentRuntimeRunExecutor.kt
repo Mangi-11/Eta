@@ -284,6 +284,7 @@ internal class AgentRuntimeRunExecutor(
                 targetBrowserSession: io.github.mangi.eta.agent.browser.AgentBrowserSession? = null,
                 targetBrowserSessionProvider: (() -> io.github.mangi.eta.agent.browser.AgentBrowserSession)? = null,
                 targetGuiControl: GuiControlCoordinator.RunControl?,
+                targetConversationId: String? = null,
             ): AgentLocalTools = AgentLocalTools(
                 context = appContext,
                 logger = AndroidAgentLogger,
@@ -357,12 +358,18 @@ internal class AgentRuntimeRunExecutor(
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
                 terminalExecutionContextOverride = effectiveTerminalContext,
+                conversationId = targetConversationId,
             )
 
+            val interactiveConversationId = conversationId?.takeIf {
+                request.operation == AgentRuntimeWire.OP_CHAT &&
+                    request.handoff?.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE
+            }
             val executor = createLocalTools(
                 targetBrowserRunId = request.runId,
                 targetBrowserSession = targetBrowserSession,
                 targetGuiControl = guiRun,
+                targetConversationId = interactiveConversationId,
             )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,

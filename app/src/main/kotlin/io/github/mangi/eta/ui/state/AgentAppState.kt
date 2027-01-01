@@ -35,6 +35,7 @@ import io.github.mangi.eta.agent.runtime.AgentConversationIdentity.archiveConver
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
+import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.archive.AgentRunArchiveStore
 import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointStore
@@ -135,6 +136,7 @@ internal class AgentAppState(
     // 导入期间暂停保存：旧状态的增量保存会删除刚导入的会话；导入成功后整体重载，失败时数据库已回滚。
     private var persistencePaused = false
     private val runtimeRecoveryInProgress = AtomicBoolean(false)
+    private val runtimeRecoveryPending = AtomicBoolean(false)
     @Volatile
     private var conversationPersistence = AgentConversationPersistence(initialConversations)
     private var currentReasoningCapabilities: ModelReasoningCapabilities? = null
@@ -336,13 +338,14 @@ internal class AgentAppState(
         observeDefaultReasoningPreferences()
         observeCharacterUpdates()
         observeMindProactiveState()
-        runtimeRecoveryInProgress.set(true)
+        observeBackgroundWakeups()
+        refreshRuntimeResults()
+    }
+
+    private fun observeBackgroundWakeups() {
         scope.launch(Dispatchers.IO) {
-            try {
-                recoverRuntimeRuns()
-                importArchivedExternalRuns()
-            } finally {
-                runtimeRecoveryInProgress.set(false)
+            AgentRuntimeService.backgroundWakeupStarted.collect {
+                refreshRuntimeResults()
             }
         }
     }
@@ -560,13 +563,22 @@ internal class AgentAppState(
             ?: AgentModelPickerProjector.project(providers, defaultProviderId, defaultModelId).selectedModel?.id
 
     fun refreshRuntimeResults() {
-        if (!runtimeRecoveryInProgress.compareAndSet(false, true)) return
+        if (!runtimeRecoveryInProgress.compareAndSet(false, true)) {
+            runtimeRecoveryPending.set(true)
+            return
+        }
         scope.launch(Dispatchers.IO) {
             try {
-                recoverRuntimeRuns()
-                importArchivedExternalRuns()
+                do {
+                    runtimeRecoveryPending.set(false)
+                    recoverRuntimeRuns()
+                    importArchivedExternalRuns()
+                } while (runtimeRecoveryPending.get())
             } finally {
                 runtimeRecoveryInProgress.set(false)
+                if (runtimeRecoveryPending.compareAndSet(true, false)) {
+                    refreshRuntimeResults()
+                }
             }
         }
     }
@@ -2966,6 +2978,7 @@ internal class AgentAppState(
                                 runId = runId,
                                 messages = state.messages,
                                 replaySupplementIndexes = events.filterIsInstance<AgentEvent.UserSupplementReceived>()
+                                    .filter { it.displayInUi }
                                     .mapTo(mutableSetOf()) { it.index },
                             ),
                             liveTurnUsage = null,
@@ -3005,8 +3018,9 @@ internal class AgentAppState(
                 runStore.updateGuiStatus(runId, event.status)
                 refreshConversationSummaries()
             }
-            is AgentEvent.UserSupplementReceived ->
+            is AgentEvent.UserSupplementReceived -> if (event.displayInUi) {
                 insertSupplementMessage(runId, event.index, event.text, persist = persistSupplement)
+            }
             is AgentEvent.RunStarted -> if (runStore.isStopRequested(runId)) scope.launch(Dispatchers.IO) {
                 AgentRuntimeClient(appContext, AndroidAgentLogger).cancelRun(runId)
             }

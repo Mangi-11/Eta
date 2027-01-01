@@ -30,10 +30,13 @@ internal class RootShellTerminalController(
     },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     executionContext: TerminalExecutionContext? = null,
+    private val conversationId: String? = null,
 ) : AutoCloseable {
     companion object {
         private const val USER_STORAGE = "/storage/emulated/0"
-        private const val MAX_TIMEOUT_SECONDS = 180
+        private const val MAX_TIMEOUT_SECONDS = 600
+        private const val DEFAULT_EXEC_TIMEOUT_MS = 120_000
+        private const val DEFAULT_BACKGROUND_TIMEOUT_MS = 600_000L
         private const val MAX_OUTPUT_CHARS = 50_000
         private const val MAX_OUTPUT_LINES = 2_000
         private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
@@ -104,15 +107,23 @@ internal class RootShellTerminalController(
             cwd = args.optString("cwd").ifBlank { null },
             environment = args.optString("environment", "android"),
         )
-        "exec" -> execInTerminal(
-            command = args.requiredText("command"),
-            cwd = args.optString("cwd").ifBlank { null },
-            timeoutMs = args.optInt("timeout_ms", 30_000),
-            identity = args.optString("identity"),
-            environment = args.optString("environment", "android"),
-            mergeStderr = args.optBoolean("merge_stderr", false),
-            sessionId = args.optString("session_id").ifBlank { null },
-        )
+        "exec" -> if (args.optBoolean("background", false)) {
+            if (args.optString("session_id").isNotBlank()) {
+                errorJson("INVALID_ARGUMENT", "background=true runs in a fresh shell and cannot be combined with session_id")
+            } else {
+                startBackgroundJob(args)
+            }
+        } else {
+            execInTerminal(
+                command = args.requiredText("command"),
+                cwd = args.optString("cwd").ifBlank { null },
+                timeoutMs = args.optInt("timeout_ms", DEFAULT_EXEC_TIMEOUT_MS),
+                identity = args.optString("identity"),
+                environment = args.optString("environment", "android"),
+                mergeStderr = args.optBoolean("merge_stderr", false),
+                sessionId = args.optString("session_id").ifBlank { null },
+            )
+        }
         "close" -> closeTerminal(args.optString("session_id"))
         else -> errorJson("UNSUPPORTED_TERMINAL_ACTION", "terminal action 仅支持 exec/open/close")
     }
@@ -120,24 +131,38 @@ internal class RootShellTerminalController(
     private fun terminalJob(args: JSONObject): String {
         val jobs = backgroundJobs ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台命令宿主不可用")
         return when (args.optString("action").lowercase()) {
-            "start" -> {
-                if (processSupervisor.isClosing) return errorJson("TERMINAL_CLOSED", "当前运行已结束，不能再启动任务")
-                val launcher = detachedSupervisor ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台进程宿主不可用")
-                val environment = normalizeEnvironment(args.optString("environment", "android"))
-                val identity = normalizeIdentity(args.optString("identity").ifBlank { defaultIdentity(environment) })
-                environmentPreflight(identity, environment)?.let { return it }
-                val cwd = normalizeCwd(args.optString("cwd").ifBlank { null }, environment, identity)
-                val command = args.requiredText("command")
-                if (command.isBlank()) return errorJson("INVALID_ARGUMENT", "command 不能为空")
-                jobs.start(launcher, command, cwd, identity, environment,
-                    args.optString("description", "后台命令"), args.optLong("timeout_ms", 600_000))
-            }
+            "start" -> startBackgroundJob(args)
             "list" -> jobs.list(args.optBoolean("active_only", true))
-            "read" -> jobs.read(args.requiredText("job_id"), args.optInt("max_bytes", 16_000))
+            "read" -> jobs.read(args.requiredText("job_id"), args.optInt("max_bytes", BackgroundTerminalJobs.DEFAULT_LOG_READ_BYTES))
             "wait" -> jobs.waitFor(args.requiredText("job_id"), args.optLong("wait_ms", 30_000)) { processSupervisor.isClosing }
             "stop" -> jobs.stop(args.requiredText("job_id"))
             else -> errorJson("UNSUPPORTED_TERMINAL_ACTION", "terminal_job action 仅支持 start/list/read/wait/stop")
         }
+    }
+
+    private fun startBackgroundJob(args: JSONObject): String {
+        val jobs = backgroundJobs ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台命令宿主不可用")
+        if (processSupervisor.isClosing) return errorJson("TERMINAL_CLOSED", "当前运行已结束，不能再启动任务")
+        val launcher = detachedSupervisor ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台进程宿主不可用")
+        val environment = normalizeEnvironment(args.optString("environment", "android"))
+        val identity = normalizeIdentity(args.optString("identity").ifBlank { defaultIdentity(environment) })
+        environmentPreflight(identity, environment)?.let { return it }
+        val cwd = normalizeCwd(args.optString("cwd").ifBlank { null }, environment, identity)
+        val command = args.requiredText("command")
+        if (command.isBlank()) return errorJson("INVALID_ARGUMENT", "command 不能为空")
+        val description = args.optString("description").trim().ifBlank {
+            command.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "后台命令"
+        }
+        return jobs.start(
+            launcher = launcher,
+            command = command,
+            cwd = cwd,
+            identity = identity,
+            environment = environment,
+            description = description,
+            timeoutMs = args.optLong("timeout_ms", DEFAULT_BACKGROUND_TIMEOUT_MS),
+            conversationId = conversationId,
+        )
     }
 
     private fun terminalDaemon(args: JSONObject): String = when (args.optString("action").lowercase()) {

@@ -685,9 +685,11 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         var phase = state.phase
         when (event) {
             is AgentEvent.UserSupplementReceived -> {
-                val id = "user-$runId-supplement-${event.index}"
-                if (messages.none { it.id == id }) {
-                    messages = messages + UserMessageUi(id = id, content = event.text)
+                if (event.displayInUi) {
+                    val id = "user-$runId-supplement-${event.index}"
+                    if (messages.none { it.id == id }) {
+                        messages = messages + UserMessageUi(id = id, content = event.text)
+                    }
                 }
             }
             is AgentEvent.RunFailed -> phase = EtaVoicePhase.ERROR

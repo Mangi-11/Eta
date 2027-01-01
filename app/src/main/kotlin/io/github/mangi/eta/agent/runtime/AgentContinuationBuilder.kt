@@ -13,6 +13,7 @@ internal object AgentContinuationBuilder {
         supplement: String,
         newRunId: String = "run-${UUID.randomUUID()}",
         createdAt: Long = System.currentTimeMillis(),
+        displayInUi: Boolean = true,
     ): AgentRuntimeWire.RunRequest {
         require(request.operation == AgentRuntimeWire.OP_CHAT) { "该运行不是可继续的对话回合" }
         val uiPayload = request.handoff?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
@@ -31,6 +32,7 @@ internal object AgentContinuationBuilder {
                 index = (payload.supplements.maxOfOrNull { it.index } ?: 0) + 1,
                 text = supplement,
                 createdAt = createdAt,
+                displayInUi = displayInUi,
             )
             original.copy(
                 id = newRunId,

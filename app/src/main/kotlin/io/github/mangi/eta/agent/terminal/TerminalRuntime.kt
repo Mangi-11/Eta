@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.runtime.AgentExecutionService
+import io.github.mangi.eta.agent.runtime.BackgroundJobWakeupCoordinator
 import java.io.File
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 
@@ -23,19 +24,31 @@ internal object TerminalRuntime {
     @Synchronized
     fun backgroundJobs(context: Context): BackgroundTerminalJobs {
         val app = context.applicationContext
-        return backgroundJobs ?: BackgroundTerminalJobs(
-            supervisor = DetachedTaskSupervisor(AndroidAgentLogger, DetachedTaskSupervisor.defaultRecordsFile(app)),
-            logger = AndroidAgentLogger,
-            acquireLease = { onStop -> AgentExecutionService.acquire(app, "terminal-background-commands", onStop = onStop) },
-            releaseLease = { AgentExecutionService.release("terminal-background-commands") },
-            onCompleted = { BackgroundCommandNotification.show(app, it) },
-            completionNotificationsEnabled = { app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() },
-            onActiveChanged = { tasks ->
-                AgentExecutionService.updateBackgroundCommands(
-                    tasks.sortedByDescending { it.startedAt }.map { it.description.ifBlank { it.command } },
-                )
-            },
-        ).also { backgroundJobs = it }
+        return backgroundJobs ?: run {
+            val supervisor = DetachedTaskSupervisor(AndroidAgentLogger, DetachedTaskSupervisor.defaultRecordsFile(app))
+            BackgroundTerminalJobs(
+                supervisor = supervisor,
+                logger = AndroidAgentLogger,
+                acquireLease = { onStop -> AgentExecutionService.acquire(app, "terminal-background-commands", onStop = onStop) },
+                releaseLease = { AgentExecutionService.release("terminal-background-commands") },
+                onCompleted = { task ->
+                    BackgroundCommandNotification.show(app, task)
+                    val logs = supervisor.readLogs(task.id, BackgroundJobWakeupCoordinator.INLINE_TAIL_READ_BYTES)
+                    BackgroundJobWakeupCoordinator.onTaskCompleted(
+                        context = app,
+                        task = task,
+                        outputPath = supervisor.hostDaemonPath(task, task.logPath),
+                        logs = logs,
+                    )
+                },
+                completionNotificationsEnabled = { app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() },
+                onActiveChanged = { tasks ->
+                    AgentExecutionService.updateBackgroundCommands(
+                        tasks.sortedByDescending { it.startedAt }.map { it.description.ifBlank { it.command } },
+                    )
+                },
+            ).also { backgroundJobs = it }
+        }
     }
 
     fun acquireUserTask(id: String, onStop: () -> Unit): Boolean =

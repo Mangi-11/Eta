@@ -170,6 +170,94 @@ class BackgroundTerminalJobsTest {
         assertEquals(1, JSONObject(jobs.list(activeOnly = true)).getJSONArray("tasks").length())
     }
 
+    @Test fun terminalBackgroundTrueBindsConversationAndWaitReturnsOutput() {
+        val supervisor = supervisor()
+        val completedTasks = CopyOnWriteArrayList<DetachedTask>()
+        val jobs = BackgroundTerminalJobs(
+            supervisor = supervisor,
+            logger = NoopLogger,
+            onCompleted = { completedTasks += it },
+        ).also { hosts += it }
+        val ctrl = RootShellTerminalController(
+            logger = NoopLogger,
+            detachedSupervisor = supervisor,
+            backgroundJobs = jobs,
+            rootAvailable = { false },
+            conversationId = "conv-bg-1",
+        )
+        try {
+            val started = JSONObject(
+                ctrl.executeTool(
+                    "terminal",
+                    JSONObject()
+                        .put("command", "printf 'build-ok\\n'")
+                        .put("background", true)
+                        .put("description", "编译检查")
+                        .put("cwd", temporary.root.path),
+                ),
+            )
+            assertTrue(started.toString(), started.getBoolean("ok"))
+            assertTrue(started.getBoolean("auto_notify"))
+            assertTrue(started.optString("hint").contains("automatically"))
+            val jobId = started.getString("job_id")
+
+            val waited = JSONObject(
+                ctrl.executeTool(
+                    "terminal_job",
+                    JSONObject().put("action", "wait").put("job_id", jobId).put("wait_ms", 5_000),
+                ),
+            )
+            assertTrue(waited.toString(), waited.getBoolean("ok"))
+            assertFalse(waited.getBoolean("running"))
+            assertEquals("build-ok\n", waited.getString("output"))
+            assertFalse(waited.getBoolean("output_truncated"))
+            assertEquals("conv-bg-1", supervisor.findTask(jobId)?.conversationId)
+            assertEquals("conv-bg-1", completedTasks.single().conversationId)
+        } finally {
+            ctrl.closeAll()
+        }
+    }
+
+    @Test fun terminalBackgroundRejectsSessionId() {
+        val supervisor = supervisor()
+        val jobs = host(supervisor)
+        val ctrl = controller(supervisor, jobs)
+        try {
+            val rejected = JSONObject(
+                ctrl.executeTool(
+                    "terminal",
+                    JSONObject()
+                        .put("command", "echo hi")
+                        .put("background", true)
+                        .put("session_id", "term_1234"),
+                ),
+            )
+            assertFalse(rejected.getBoolean("ok"))
+            assertEquals("INVALID_ARGUMENT", rejected.getString("code"))
+        } finally {
+            ctrl.closeAll()
+        }
+    }
+
+    @Test fun detachedTaskJsonRoundTripPreservesAndDefaultsConversationId() {
+        val legacy = DetachedTask(
+            id = "job_legacy",
+            pid = 11L,
+            token = "tok",
+            command = "echo ok",
+            cwd = "/tmp",
+            identity = "user",
+            environment = TerminalEnvironment.ANDROID,
+            logPath = "/tmp/job_legacy.log",
+            startedAt = 100L,
+            commandTask = true,
+        ).toRecordJson().apply { remove("conversation_id") }
+        assertEquals(null, legacy.toDetachedTask().conversationId)
+
+        val bound = legacy.toDetachedTask().copy(conversationId = "conv-42").toRecordJson().toDetachedTask()
+        assertEquals("conv-42", bound.conversationId)
+    }
+
     private object NoopLogger : AgentLogger {
         override fun debug(message: () -> String) = Unit
         override fun info(message: String) = Unit

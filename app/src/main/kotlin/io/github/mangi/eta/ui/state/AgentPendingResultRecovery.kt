@@ -150,7 +150,7 @@ internal object AgentPendingResultRecovery {
         beforeLatestAssistant: Boolean = false,
     ): List<AgentChatMessageUi> {
         var updated = messages
-        supplements.sortedBy { it.index }.forEach { supplement ->
+        supplements.filter { it.displayInUi }.sortedBy { it.index }.forEach { supplement ->
             val id = supplementMessageId(runId, supplement.index)
             if (updated.any { it.id == id }) return@forEach
             val userMessage = UserMessageUi(id = id, content = supplement.text)

@@ -175,10 +175,11 @@ internal sealed interface AgentEvent {
 
     data class UserSupplementReceived(
         val index: Int,
-        val text: String
+        val text: String,
+        val displayInUi: Boolean = true,
     ) : AgentEvent {
         override fun toLogLine(): String =
-            "user_supplement_received index=$index, chars=${text.length}"
+            "user_supplement_received index=$index, chars=${text.length}, display_in_ui=$displayInUi"
     }
 
     data class ToolStarted(

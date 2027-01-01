@@ -40,18 +40,32 @@ internal class BackgroundTerminalJobs(
         environment: TerminalEnvironment,
         description: String,
         timeoutMs: Long,
+        conversationId: String? = null,
     ): String {
         if (closed) return failure("BACKGROUND_CLOSED", "后台命令宿主已关闭")
         if (!lease()) return failure("BACKGROUND_START_NOT_ALLOWED", "系统未允许启动后台执行，请返回 Eta 后重试")
+        val normalizedConversationId = conversationId?.takeIf { it.isNotBlank() }
         return when (val result = launcher.start(command, cwd, identity, environment,
-            commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0))) {
+            commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0),
+            conversationId = normalizedConversationId)) {
             is DaemonStartResult.Failed -> {
                 if (monitor == null) release()
                 failure(result.code, result.message)
             }
             is DaemonStartResult.Started -> {
                 monitor()
-                taskJson(result.task).put("action", "start").toString()
+                taskJson(result.task)
+                    .put("action", "start")
+                    .put("auto_notify", normalizedConversationId != null)
+                    .also { json ->
+                        if (normalizedConversationId != null) {
+                            json.put(
+                                "hint",
+                                "Running in the background. You can end your turn now; you will be notified automatically when it finishes.",
+                            )
+                        }
+                    }
+                    .toString()
             }
         }
     }
@@ -62,7 +76,7 @@ internal class BackgroundTerminalJobs(
         return base("list").put("tasks", JSONArray(tasks.map { taskJson(it.task) })).toString()
     }
 
-    fun read(id: String, maxBytes: Int = 16_000): String {
+    fun read(id: String, maxBytes: Int = DEFAULT_LOG_READ_BYTES): String {
         refresh()
         val task = supervisor.findTask(id)?.takeIf { it.commandTask }
             ?: return failure("JOB_NOT_FOUND", "未找到后台命令，请用 terminal_job 的 list 查看任务")
@@ -83,7 +97,7 @@ internal class BackgroundTerminalJobs(
     fun waitFor(id: String, timeoutMs: Long, isCancelled: () -> Boolean): String {
         resume()
         if (supervisor.findTask(id)?.commandTask != true) return failure("JOB_NOT_FOUND", "未找到后台命令")
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceIn(0, 60_000))
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceIn(0, MAX_WAIT_MS))
         waitLock.withLock {
             while (supervisor.findTask(id)?.completedAt == null) {
                 if (isCancelled()) return failure("CANCELLED", "已取消等待；后台命令仍保留，可单独停止")
@@ -93,7 +107,12 @@ internal class BackgroundTerminalJobs(
             }
         }
         val task = supervisor.findTask(id) ?: return failure("JOB_NOT_FOUND", "后台命令已清理")
-        return taskJson(task).put("action", "wait").put("wait_timed_out", task.completedAt == null).toString()
+        val result = taskJson(task).put("action", "wait").put("wait_timed_out", task.completedAt == null)
+        val logs = supervisor.readLogs(id, DEFAULT_LOG_READ_BYTES)
+        if (logs.ok) {
+            result.put("output", logs.text).put("output_truncated", logs.truncated)
+        }
+        return result.toString()
     }
 
     /** 重新打开 App 后从同一份任务记录恢复观察，不重新执行命令。 */
@@ -190,4 +209,9 @@ internal class BackgroundTerminalJobs(
     private fun base(action: String) = JSONObject().put("ok", true).put("tool", "terminal_job").put("action", action)
     private fun failure(code: String, message: String) = JSONObject().put("ok", false).put("tool", "terminal_job")
         .put("code", code).put("message", message).toString()
+
+    companion object {
+        const val DEFAULT_LOG_READ_BYTES = 32_000
+        const val MAX_WAIT_MS = 300_000L
+    }
 }
