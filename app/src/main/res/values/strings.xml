@@ -1181,6 +1181,8 @@
   <string name="chat_send">Send</string>
   <string name="chat_reasoning_effort">Reasoning effort: %1$s</string>
   <string name="status_unsupported">Unsupported</string>
+  <string name="attachment_camera">Take photo</string>
+  <string name="attachment_camera_unavailable">No camera app available</string>
   <string name="attachment_image">Image</string>
   <string name="attachment_file">File</string>
   <string name="attachment_folder">Folder</string>

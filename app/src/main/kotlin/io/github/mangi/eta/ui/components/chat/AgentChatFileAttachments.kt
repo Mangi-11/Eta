@@ -1,9 +1,12 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -19,7 +22,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -71,6 +74,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
@@ -93,6 +97,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Camera
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Widget
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -107,6 +112,28 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import java.io.File
+import java.util.UUID
+
+private const val CAMERA_CAPTURE_DIR = "camera_captures"
+private const val CAMERA_CAPTURE_PREFIX = "capture-"
+private const val CAMERA_CAPTURE_STALE_MS = 60L * 60L * 1000L
+
+private fun prepareCameraCaptureFile(context: Context): File? {
+    val dir = File(context.cacheDir, CAMERA_CAPTURE_DIR)
+    if (!dir.isDirectory && !dir.mkdirs()) return null
+    val cutoff = System.currentTimeMillis() - CAMERA_CAPTURE_STALE_MS
+    dir.listFiles()?.forEach { candidate ->
+        if (candidate.isFile && candidate.name.startsWith(CAMERA_CAPTURE_PREFIX) && candidate.lastModified() < cutoff) {
+            candidate.delete()
+        }
+    }
+    val file = File(dir, "$CAMERA_CAPTURE_PREFIX${UUID.randomUUID()}.jpg")
+    return if (runCatching { file.createNewFile() }.getOrDefault(false)) file else null
+}
+
+private fun cameraCaptureUri(context: Context, file: File) =
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
 internal val ChatInputPopupMargin = 8.dp
 internal val ChatInputActionSize = 40.dp
@@ -219,6 +246,24 @@ internal fun AgentAttachmentPickerButton(
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
+    var pendingCameraPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraUnavailableMessage = stringResource(R.string.attachment_camera_unavailable)
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val path = pendingCameraPhotoPath
+        pendingCameraPhotoPath = null
+        if (path != null) {
+            val file = File(path)
+            if (success && file.isFile && file.length() > 0L) {
+                runCatching { cameraCaptureUri(context, file) }
+                    .onSuccess { uri -> onAttachImage(uri.toString()) }
+                    .onFailure { file.delete() }
+            } else {
+                file.delete()
+            }
+        }
+    }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
@@ -244,6 +289,7 @@ internal fun AgentAttachmentPickerButton(
     }
 
     val options = listOf(
+        stringResource(R.string.attachment_camera),
         stringResource(R.string.attachment_image),
         stringResource(R.string.attachment_file),
         stringResource(R.string.attachment_folder),
@@ -251,12 +297,29 @@ internal fun AgentAttachmentPickerButton(
     )
     val onSelectOption: (Int) -> Unit = { index ->
         when (index) {
-            0 -> photoPicker.launch(
+            0 -> {
+                val photoFile = prepareCameraCaptureFile(context)
+                val photoUri = photoFile?.let { file ->
+                    runCatching { cameraCaptureUri(context, file) }.getOrNull()
+                }
+                if (photoFile == null || photoUri == null) {
+                    photoFile?.delete()
+                    Toast.makeText(context, cameraUnavailableMessage, Toast.LENGTH_SHORT).show()
+                } else {
+                    pendingCameraPhotoPath = photoFile.absolutePath
+                    runCatching { cameraLauncher.launch(photoUri) }.onFailure {
+                        pendingCameraPhotoPath = null
+                        photoFile.delete()
+                        Toast.makeText(context, cameraUnavailableMessage, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            1 -> photoPicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
-            1 -> filePicker.launch(arrayOf("*/*"))
-            2 -> folderPicker.launch(null)
-            3 -> {
+            2 -> filePicker.launch(arrayOf("*/*"))
+            3 -> folderPicker.launch(null)
+            4 -> {
                 pathInputState.clearText()
                 showPathDialog = true
             }
@@ -312,6 +375,7 @@ internal fun AgentAttachmentPickerButton(
         }
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
         val optionIcons = listOf(
+            rememberSymbolVector(MiuixIcons.Symbol.Camera),
             rememberSymbolVector(MiuixIcons.Symbol.Image),
             rememberSymbolVector(MiuixIcons.Symbol.File),
             rememberSymbolVector(MiuixIcons.Symbol.Folder),
@@ -348,7 +412,14 @@ internal fun AgentAttachmentPickerButton(
                     )
                 }
                 if (onTriggerReference != null || onTriggerCommand != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(
+                            horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                            vertical = GlassPopupDefaults.DividerPaddingVertical,
+                        ),
+                        thickness = GlassPopupDefaults.DividerThickness,
+                        color = MiuixTheme.colorScheme.dividerLine,
+                    )
                     if (onTriggerReference != null) {
                         GlassPopupItem(
                             text = "引用上下文 (@)",

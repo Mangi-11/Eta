@@ -1173,6 +1173,8 @@
   <string name="chat_send">发送</string>
   <string name="chat_reasoning_effort">思考强度，当前为 %1$s</string>
   <string name="status_unsupported">不支持</string>
+  <string name="attachment_camera">拍照</string>
+  <string name="attachment_camera_unavailable">未找到可用的相机应用</string>
   <string name="attachment_image">图片</string>
   <string name="attachment_file">文件</string>
   <string name="attachment_folder">文件夹</string>
