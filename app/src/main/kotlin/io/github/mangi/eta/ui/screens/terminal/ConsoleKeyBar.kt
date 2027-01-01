@@ -84,6 +84,9 @@ internal class ConsoleModifierKeys {
     var alt by mutableStateOf(StickyModifier.OFF)
         private set
 
+    val hasActive: Boolean
+        get() = ctrl != StickyModifier.OFF || alt != StickyModifier.OFF
+
     fun tapCtrl() {
         ctrl = if (ctrl == StickyModifier.OFF) StickyModifier.ONCE else StickyModifier.OFF
     }
@@ -164,6 +167,7 @@ internal fun ConsoleKeyBar(
     onPaste: () -> Unit,
     onToggleKeyboard: () -> Unit,
     modifier: Modifier = Modifier,
+    onBeforeModifierChange: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val fadeColor = MiuixTheme.colorScheme.surface
@@ -201,15 +205,27 @@ internal fun ConsoleKeyBar(
                         label = "Ctrl",
                         sticky = modifierKeys.ctrl,
                         contentDescription = "Ctrl",
-                        onPress = modifierKeys::tapCtrl,
-                        onLongPress = modifierKeys::lockCtrl,
+                        onPress = {
+                            onBeforeModifierChange()
+                            modifierKeys.tapCtrl()
+                        },
+                        onLongPress = {
+                            onBeforeModifierChange()
+                            modifierKeys.lockCtrl()
+                        },
                     )
                     BarKey.Alt -> KeyCap(
                         label = "Alt",
                         sticky = modifierKeys.alt,
                         contentDescription = "Alt",
-                        onPress = modifierKeys::tapAlt,
-                        onLongPress = modifierKeys::lockAlt,
+                        onPress = {
+                            onBeforeModifierChange()
+                            modifierKeys.tapAlt()
+                        },
+                        onLongPress = {
+                            onBeforeModifierChange()
+                            modifierKeys.lockAlt()
+                        },
                     )
                     BarKey.Paste -> KeyCap(
                         icon = MiuixIcons.Symbol.Paste,

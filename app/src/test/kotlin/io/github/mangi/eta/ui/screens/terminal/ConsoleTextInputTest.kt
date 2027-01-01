@@ -7,6 +7,9 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.TextAttribute
 import io.github.mangi.eta.agent.terminal.TerminalKey
 import io.github.mangi.eta.agent.terminal.TerminalKeyEncoder
@@ -29,6 +32,7 @@ class ConsoleTextInputTest {
         val keys = mutableListOf<Pair<TerminalKey, TerminalModifiers>>()
         val composingHistory = mutableListOf<String>()
         var latestComposing: String = ""
+        var activeModifiers: Boolean = false
 
         override fun onText(text: String, modifiers: TerminalModifiers) {
             texts += text to modifiers
@@ -42,6 +46,8 @@ class ConsoleTextInputTest {
             latestComposing = text
             composingHistory += text
         }
+
+        override fun hasActiveModifiers(): Boolean = activeModifiers
     }
 
     private fun newConnection(
@@ -302,9 +308,15 @@ class ConsoleTextInputTest {
         assertTrue(ic.commitText("好", 1))
         assertEquals(listOf("ni'好" to TerminalModifiers.NONE), sink.texts)
 
-        // 零长度范围等价于 finishComposingText。
+        // 显式零长度范围等价于 finishComposingText；非空越界范围（输入法持有陈旧偏移）不得误提交。
         ic.setComposingText("abc", 1)
         assertTrue(ic.setComposingRegion(10, 20))
+        assertEquals("abc", sink.latestComposing)
+        assertEquals(0, BaseInputConnection.getComposingSpanStart(ic.editable!!))
+        assertEquals(3, BaseInputConnection.getComposingSpanEnd(ic.editable!!))
+        assertEquals(1, sink.texts.size)
+
+        assertTrue(ic.setComposingRegion(2, 2))
         assertEquals("", sink.latestComposing)
         assertEquals("abc", sink.texts.last().first)
 
@@ -313,6 +325,106 @@ class ConsoleTextInputTest {
         assertTrue(ic.setComposingText("hi", Int.MIN_VALUE))
         assertTrue(ic.commitText("ok", Int.MAX_VALUE, TextAttribute.Builder().build()))
         assertEquals("ok", sink.texts.last().first)
+    }
+
+    @Test
+    fun staleOffsetComposingRegionAndSelectionSyncPreventDuplicateLetters() {
+        val sink = RecordingSink()
+        val selectionUpdates = mutableListOf<List<Int>>()
+        val extractedUpdates = mutableListOf<Pair<Int, String>>()
+        val view = View(RuntimeEnvironment.getApplication())
+        val ic = ConsoleInputConnection(
+            view = view,
+            sink = { sink },
+            onUpdateSelection = { ss, se, cs, ce -> selectionUpdates += listOf(ss, se, cs, ce) },
+            onUpdateExtractedText = { token, extracted ->
+                extractedUpdates += token to (extracted.text?.toString().orEmpty())
+            },
+        )
+
+        // 输入法注册监控并读取 ExtractedText。
+        val req = ExtractedTextRequest().apply { token = 7 }
+        val initial = ic.getExtractedText(req, InputConnection.GET_EXTRACTED_TEXT_MONITOR)
+        assertEquals("", initial?.text?.toString())
+        assertEquals(0, initial?.selectionStart)
+
+        // 模拟第三方输入法每击键先以陈旧偏移调用 setComposingRegion 再 setComposingText。
+        ic.beginBatchEdit()
+        ic.setComposingText("o", 1)
+        ic.endBatchEdit()
+        assertEquals(listOf(1, 1, 0, 1), selectionUpdates.last())
+        assertEquals(7 to "o", extractedUpdates.last())
+
+        ic.beginBatchEdit()
+        ic.setComposingRegion(12, 13)
+        ic.setComposingText("op", 1)
+        ic.endBatchEdit()
+
+        ic.beginBatchEdit()
+        ic.setComposingRegion(12, 14)
+        ic.setComposingText("ope", 1)
+        ic.endBatchEdit()
+
+        // 整个组字与改字期间不得提前向终端泄漏任何重复前缀。
+        assertTrue(sink.texts.isEmpty())
+        assertEquals("ope", sink.latestComposing)
+        assertEquals(listOf(3, 3, 0, 3), selectionUpdates.last())
+        assertEquals("ope", ic.getExtractedText(null, 0)?.text?.toString())
+
+        // 最终确认仅上屏一次，并同步通知输入法选区归零。
+        ic.beginBatchEdit()
+        ic.commitText("opencode", 1)
+        ic.endBatchEdit()
+        assertEquals(listOf("opencode" to TerminalModifiers.NONE), sink.texts)
+        assertEquals(listOf(0, 0, -1, -1), selectionUpdates.last())
+        assertEquals(7 to "", extractedUpdates.last())
+    }
+
+    @Test
+    fun batchZeroLengthComposingRegionDefersCommitAndActiveModifiersBypassComposing() {
+        val sink = RecordingSink()
+        var restartCount = 0
+        val view = View(RuntimeEnvironment.getApplication())
+        val ic = ConsoleInputConnection(
+            view = view,
+            sink = { sink },
+            onRestartInput = { restartCount += 1 },
+        )
+
+        // 批处理内先清零区间再紧跟 setComposingText 不得提前上屏。
+        ic.setComposingText("op", 1)
+        ic.beginBatchEdit()
+        ic.setComposingRegion(0, 0)
+        ic.setComposingText("ope", 1)
+        ic.endBatchEdit()
+        assertTrue(sink.texts.isEmpty())
+        assertEquals("ope", sink.latestComposing)
+
+        // 批处理内仅清零区间无后续组字时，在 endBatchEdit 提交。
+        ic.beginBatchEdit()
+        ic.setComposingRegion(0, 0)
+        ic.endBatchEdit()
+        assertEquals(listOf("ope" to TerminalModifiers.NONE), sink.texts)
+
+        // 键条 Ctrl/Alt 激活时，英文组字输入法发来的 setComposingText("c") 应直发快捷键并重置输入法。
+        sink.texts.clear()
+        sink.activeModifiers = true
+        assertTrue(ic.setComposingText("c", 1))
+        assertEquals(listOf("c" to TerminalModifiers.NONE), sink.texts)
+        assertEquals("", sink.latestComposing)
+        assertEquals(1, restartCount)
+
+        // 随后若输入法回放同一字符的 commitText，应被去重吞掉。
+        sink.activeModifiers = false
+        assertTrue(ic.commitText("c", 1))
+        assertEquals(1, sink.texts.size)
+
+        // 键条按 Tab/符号前调用 commitPendingComposingAndResetIme 会先落盘组字并通知输入法清零。
+        ic.setComposingText("sys", 1)
+        ic.commitPendingComposingAndResetIme()
+        assertEquals(listOf("c" to TerminalModifiers.NONE, "sys" to TerminalModifiers.NONE), sink.texts)
+        assertEquals("", sink.latestComposing)
+        assertEquals(2, restartCount)
     }
 
     @Test

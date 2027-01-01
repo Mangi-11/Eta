@@ -147,15 +147,18 @@ internal fun ConsoleScreen(
             override fun onComposingChange(text: String) {
                 composing = text
             }
+
+            override fun hasActiveModifiers(): Boolean = modifierKeys.hasActive
         }
     }
-    val pasteFromClipboard: () -> Unit = remember(store, clipboard, context, scope) {
+    val pasteFromClipboard: () -> Unit = remember(store, clipboard, context, scope, keyboard) {
         {
             scope.launch {
                 val clip = runCatching { clipboard.getClipEntry()?.clipData }.getOrNull() ?: return@launch
                 val text = (0 until clip.itemCount)
                     .joinToString("") { clip.getItemAt(it).coerceToText(context) }
                 if (text.isNotEmpty()) {
+                    keyboard.commitComposing()
                     followTrigger += 1
                     store.paste(text)
                 }
@@ -300,10 +303,17 @@ internal fun ConsoleScreen(
         ConsoleKeyBar(
             modifierKeys = modifierKeys,
             keyboardVisible = keyboardVisible,
-            onKey = { inputSink.onKey(it, TerminalModifiers.NONE) },
-            onText = { inputSink.onText(it, TerminalModifiers.NONE) },
+            onKey = { key ->
+                keyboard.commitComposing()
+                inputSink.onKey(key, TerminalModifiers.NONE)
+            },
+            onText = { text ->
+                keyboard.commitComposing()
+                inputSink.onText(text, TerminalModifiers.NONE)
+            },
             onPaste = pasteFromClipboard,
             onToggleKeyboard = { if (keyboardVisible) keyboard.hide() else keyboard.show() },
+            onBeforeModifierChange = keyboard::commitComposing,
         )
     }
 

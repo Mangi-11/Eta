@@ -9,9 +9,13 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import androidx.compose.runtime.Stable
+import kotlin.math.abs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequesterModifierNode
@@ -35,9 +39,11 @@ internal interface ConsoleInputSink {
     fun onText(text: String, modifiers: TerminalModifiers)
     fun onKey(key: TerminalKey, modifiers: TerminalModifiers)
     fun onComposingChange(text: String)
+    /** 键条上的 Ctrl/Alt 处于激活态时为 true，用于绕过输入法英文组字直发快捷键。 */
+    fun hasActiveModifiers(): Boolean = false
 }
 
-/** 由界面持有，向已挂载的输入节点请求显示或收起软键盘。 */
+/** 由界面持有，向已挂载的输入节点请求显示或收起软键盘，并在键条操作前同步输入法组字态。 */
 @Stable
 internal class ConsoleKeyboardController {
     internal var node: ConsoleTextInputNode? = null
@@ -48,6 +54,11 @@ internal class ConsoleKeyboardController {
 
     fun hide() {
         node?.requestKeyboard(show = false)
+    }
+
+    /** 键条发送功能键或符号前提交正在组字的文本并重置输入法候选栏；无组字时为零开销空操作。 */
+    fun commitComposing() {
+        node?.commitComposing()
     }
 }
 
@@ -117,6 +128,10 @@ internal class ConsoleTextInputNode(
         if (show) requestFocus()
     }
 
+    fun commitComposing() {
+        activeConnection?.commitPendingComposingAndResetIme()
+    }
+
     override fun onFocusEvent(focusState: FocusState) {
         if (focusState.isFocused == (session != null)) return
         session?.cancel()
@@ -145,6 +160,15 @@ internal class ConsoleTextInputNode(
                     view = view,
                     sink = { sink },
                     keyDispatcher = keyDispatcher,
+                    onUpdateSelection = { selStart, selEnd, compStart, compEnd ->
+                        inputMethodManager?.updateSelection(view, selStart, selEnd, compStart, compEnd)
+                    },
+                    onUpdateExtractedText = { token, extracted ->
+                        inputMethodManager?.updateExtractedText(view, token, extracted)
+                    },
+                    onRestartInput = {
+                        inputMethodManager?.restartInput(view)
+                    },
                     onClose = { connection ->
                         if (activeConnection === connection) activeConnection = null
                     },
@@ -189,11 +213,19 @@ internal class ConsoleInputConnection(
     view: View,
     private val sink: () -> ConsoleInputSink,
     private val keyDispatcher: ConsoleKeyDispatcher = ConsoleKeyDispatcher(),
+    private val onUpdateSelection: (selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) -> Unit = { _, _, _, _ -> },
+    private val onUpdateExtractedText: (token: Int, text: ExtractedText) -> Unit = { _, _ -> },
+    private val onRestartInput: () -> Unit = {},
     private val onClose: (ConsoleInputConnection) -> Unit = {},
 ) : BaseInputConnection(view, true) {
 
     private var batchDepth = 0
     private var composingDirty = false
+    private var selectionDirty = false
+    private var finishComposingPending = false
+    private var extractedTextToken = -1
+    private var extractedTextWithStyles = false
+    private var shortcutSuppressedReplay: String? = null
 
     override fun beginBatchEdit(): Boolean {
         batchDepth += 1
@@ -202,20 +234,70 @@ internal class ConsoleInputConnection(
 
     override fun endBatchEdit(): Boolean {
         if (batchDepth > 0) batchDepth -= 1
-        if (batchDepth == 0) flushComposing()
+        if (batchDepth == 0) {
+            if (finishComposingPending) {
+                finishComposingPending = false
+                finishComposingText()
+            }
+            flushPendingUpdates()
+        }
         return batchDepth > 0
     }
 
     override fun closeConnection() {
         batchDepth = 0
+        finishComposingPending = false
+        extractedTextToken = -1
+        shortcutSuppressedReplay = null
         super.closeConnection()
         onClose(this)
     }
 
-    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = commitEdit { content ->
-        val safeText = text ?: ""
-        val safeCursor = clampCursorPosition(newCursorPosition, content.length)
-        super.commitText(safeText, safeCursor)
+    /** 键条发送功能键或符号前提交未上屏组字并通知输入法清零候选态；无组字时直接跳过。 */
+    internal fun commitPendingComposingAndResetIme() {
+        val content = editable ?: return
+        if (content.isEmpty()) return
+        finishComposingPending = false
+        finishComposingText()
+        onRestartInput()
+    }
+
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
+        val content = editable ?: return null
+        if (request != null && (flags and InputConnection.GET_EXTRACTED_TEXT_MONITOR) != 0) {
+            extractedTextToken = request.token
+            extractedTextWithStyles = (flags and InputConnection.GET_TEXT_WITH_STYLES) != 0
+        }
+        return buildExtractedText(content, (flags and InputConnection.GET_TEXT_WITH_STYLES) != 0)
+    }
+
+    private fun buildExtractedText(content: Editable, withStyles: Boolean): ExtractedText {
+        val (selStart, selEnd) = normalizedSelection(content)
+        return ExtractedText().apply {
+            text = if (withStyles) content.subSequence(0, content.length) else content.toString()
+            startOffset = 0
+            partialStartOffset = -1
+            partialEndOffset = -1
+            selectionStart = selStart
+            selectionEnd = selEnd
+            flags = 0
+        }
+    }
+
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        val safeText = text?.toString() ?: ""
+        if (shortcutSuppressedReplay != null) {
+            val replay = shortcutSuppressedReplay
+            shortcutSuppressedReplay = null
+            if (safeText == replay && editable.isNullOrEmpty()) {
+                return true
+            }
+        }
+        finishComposingPending = false
+        return commitEdit { content ->
+            val safeCursor = clampCursorPosition(newCursorPosition, content.length)
+            super.commitText(safeText, safeCursor)
+        }
     }
 
     /**
@@ -228,51 +310,99 @@ internal class ConsoleInputConnection(
         text: CharSequence,
         newCursorPosition: Int,
         textAttribute: TextAttribute?,
-    ): Boolean = commitEdit { content ->
-        removeComposingSpans(content)
-        val len = content.length
-        val clampedStart = start.coerceIn(0, len)
-        val clampedEnd = end.coerceIn(0, len)
-        content.replace(minOf(clampedStart, clampedEnd), maxOf(clampedStart, clampedEnd), text)
+    ): Boolean {
+        shortcutSuppressedReplay = null
+        finishComposingPending = false
+        return commitEdit { content ->
+            removeComposingSpans(content)
+            val len = content.length
+            val clampedStart = start.coerceIn(0, len)
+            val clampedEnd = end.coerceIn(0, len)
+            content.replace(minOf(clampedStart, clampedEnd), maxOf(clampedStart, clampedEnd), text)
+        }
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
         val content = editable ?: return false
         keyDispatcher.reset()
+        finishComposingPending = false
         val safeText = text ?: ""
+        val textStr = safeText.toString()
+        if (shortcutSuppressedReplay != null) {
+            val replay = shortcutSuppressedReplay
+            shortcutSuppressedReplay = null
+            if (textStr == replay && content.isEmpty()) {
+                return true
+            }
+        }
+        // 键条 Ctrl/Alt 激活时，直接把输入法发来的首字符按快捷键提交并重置输入法，
+        // 避免带英文组字的输入法把 Ctrl+C 吞成蓝色下划线预编辑文本。
+        if (sink().hasActiveModifiers() && content.isEmpty() && textStr.isNotEmpty()) {
+            shortcutSuppressedReplay = textStr
+            commitEdit { buffer -> buffer.append(textStr) }
+            onRestartInput()
+            return true
+        }
         val safeCursor = clampCursorPosition(newCursorPosition, content.length)
         super.setComposingText(safeText, safeCursor)
         if (content.isEmpty()) {
             removeComposingSpans(content)
             Selection.setSelection(content, 0)
         }
-        markComposingChanged()
+        markStateChanged()
         return true
     }
 
     override fun setComposingRegion(start: Int, end: Int): Boolean {
         val content = editable ?: return false
         val len = content.length
+        if (start == end) {
+            // 输入法显式清除组字区间；批处理中暂留既有 span，若同批紧跟 setComposingText 可原地替换，
+            // 若直到 endBatchEdit 仍未重启组字则再提交，避免误拼接或提前重复上屏。
+            if (batchDepth > 0) {
+                finishComposingPending = true
+                markStateChanged()
+                return true
+            }
+            return finishComposingText()
+        }
+        finishComposingPending = false
         val clampedStart = start.coerceIn(0, len)
         val clampedEnd = end.coerceIn(0, len)
         val a = minOf(clampedStart, clampedEnd)
         val b = maxOf(clampedStart, clampedEnd)
-        // 按 InputConnection 契约，裁剪后长度为 0 等价于结束组字。
-        if (a == b) return finishComposingText()
+        if (a == b) {
+            // 非空区间因输入法持有陈旧偏移而被裁空：按区间长度对齐缓冲末尾，绝不误触发 finishComposingText 重复上屏。
+            if (len > 0) {
+                val spanLen = abs(end - start).coerceIn(1, len)
+                super.setComposingRegion(len - spanLen, len)
+            }
+            markStateChanged()
+            return true
+        }
         super.setComposingRegion(a, b)
-        markComposingChanged()
+        markStateChanged()
         return true
     }
 
     override fun setSelection(start: Int, end: Int): Boolean {
         val content = editable ?: return false
         val len = content.length
-        if (start < 0 || end < 0 || start > len || end > len) return true
+        if (start < 0 || end < 0 || start > len || end > len) {
+            selectionDirty = true
+            if (batchDepth == 0) flushPendingUpdates()
+            return true
+        }
         Selection.setSelection(content, start, end)
+        selectionDirty = true
+        if (batchDepth == 0) flushPendingUpdates()
         return true
     }
 
-    override fun finishComposingText(): Boolean = commitEdit {}
+    override fun finishComposingText(): Boolean {
+        finishComposingPending = false
+        return commitEdit {}
+    }
 
     // 纠错回调只用于高亮提示，实际文本替换由输入法随后通过 commitText/replaceText 发出，不重复上屏。
     override fun commitCorrection(correctionInfo: CorrectionInfo?): Boolean = true
@@ -326,7 +456,7 @@ internal class ConsoleInputConnection(
                 removeComposingSpans(content)
                 Selection.setSelection(content, 0)
             }
-            markComposingChanged()
+            markStateChanged()
         }
         forwardDeletes(before - deletedBeforeCount, after - deletedAfterCount)
         return true
@@ -410,7 +540,7 @@ internal class ConsoleInputConnection(
         val content = editable ?: return false
         keyDispatcher.reset()
         val committed = editAndCollectCommit(content) { edit(content) }
-        markComposingChanged()
+        markStateChanged()
         if (committed.isNotEmpty()) sink().onText(committed, TerminalModifiers.NONE)
         return true
     }
@@ -431,15 +561,29 @@ internal class ConsoleInputConnection(
         Selection.setSelection(content, 0)
     }
 
-    private fun markComposingChanged() {
+    private fun markStateChanged() {
         composingDirty = true
-        if (batchDepth == 0) flushComposing()
+        selectionDirty = true
+        if (batchDepth == 0) flushPendingUpdates()
     }
 
-    private fun flushComposing() {
-        if (!composingDirty) return
-        composingDirty = false
-        sink().onComposingChange(editable?.toString().orEmpty())
+    private fun flushPendingUpdates() {
+        if (composingDirty) {
+            composingDirty = false
+            sink().onComposingChange(editable?.toString().orEmpty())
+        }
+        if (selectionDirty) {
+            selectionDirty = false
+            val content = editable ?: return
+            val (selStart, selEnd) = normalizedSelection(content)
+            val compStart = getComposingSpanStart(content)
+            val compEnd = getComposingSpanEnd(content)
+            onUpdateSelection(selStart, selEnd, compStart, compEnd)
+            val token = extractedTextToken
+            if (token != -1) {
+                onUpdateExtractedText(token, buildExtractedText(content, extractedTextWithStyles))
+            }
+        }
     }
 
     private fun forwardDeletes(before: Int, after: Int) {
