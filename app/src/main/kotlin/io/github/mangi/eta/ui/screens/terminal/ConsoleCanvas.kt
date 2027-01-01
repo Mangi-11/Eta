@@ -61,6 +61,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -90,7 +93,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -99,13 +101,17 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.terminal.SgrStyle
+import io.github.mangi.eta.agent.terminal.GhosttyVtConstants
+import io.github.mangi.eta.agent.terminal.TerminalCursorStyle
+import io.github.mangi.eta.agent.terminal.TerminalFrame
 import io.github.mangi.eta.agent.terminal.TerminalKey
-import io.github.mangi.eta.agent.terminal.TerminalModifiers
 import io.github.mangi.eta.agent.terminal.TerminalMouseAction
 import io.github.mangi.eta.agent.terminal.TerminalMouseButton
-import io.github.mangi.eta.agent.terminal.TerminalScreenBuffer
-import io.github.mangi.eta.agent.terminal.extractSelectionText
+import io.github.mangi.eta.agent.terminal.TerminalMouseTrackingMode
+import io.github.mangi.eta.agent.terminal.TerminalRow
+import io.github.mangi.eta.agent.terminal.TerminalRowId
+import io.github.mangi.eta.agent.terminal.TerminalSelectionBounds
+import io.github.mangi.eta.agent.terminal.TerminalUnderlineStyle
 import io.github.mangi.eta.agent.terminal.terminalCharWidth
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.TopLayer
@@ -117,6 +123,7 @@ import io.github.mangi.eta.ui.state.ConsoleFrame
 import io.github.mangi.eta.ui.state.ConsoleUiState
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -166,7 +173,9 @@ private const val CURSOR_BLINK_HOLD_OFF_MS = 280L
 private const val CURSOR_BLINK_HOLD_ON_MS = 480L
 private const val CURSOR_BLINK_MIN_ALPHA = 0.22f
 private const val FLING_MIN_VELOCITY_PX = 120f
-private val COMPOSING_STYLE = SgrStyle(underline = true)
+private val COMPOSING_STYLE = TerminalCellStyleKey(
+    styleBits = TerminalUnderlineStyle.SINGLE.code shl GhosttyVtConstants.CELL_UNDERLINE_SHIFT,
+)
 
 /** 终端画布渲染所需的主题色；反显、光标、选区与组字预览显式持有默认色。 */
 @Immutable
@@ -270,19 +279,66 @@ internal class ConsoleGlyphCache(
     }
 }
 
+/** 按 128-bit 稳定行 ID 与内容修订号缓存行级渲染分段，未改动行零重复扫描。 */
+private class ConsoleRowRunCache {
+    private data class CacheKey(
+        val idLow: Long,
+        val idHigh: Long,
+        val contentRevision: Long,
+        val cols: Int,
+    )
+
+    private val textRuns = HashMap<CacheKey, List<ConsoleTextRun>>(128)
+    private val linkSpans = HashMap<CacheKey, List<ConsoleHyperlinkSpan>>(64)
+
+    fun textRunsFor(row: TerminalRow): List<ConsoleTextRun> {
+        if (row.idLow == 0L && row.idHigh == 0L) return buildLineTextRuns(row)
+        val key = CacheKey(row.idLow, row.idHigh, row.contentRevision, row.cols)
+        textRuns[key]?.let { return it }
+        if (textRuns.size >= MAX_ENTRIES) textRuns.clear()
+        return buildLineTextRuns(row).also { textRuns[key] = it }
+    }
+
+    fun hyperlinkSpansFor(row: TerminalRow): List<ConsoleHyperlinkSpan> {
+        if (!row.hasHyperlink) return emptyList()
+        if (row.idLow == 0L && row.idHigh == 0L) return buildHyperlinkSpans(row)
+        val key = CacheKey(row.idLow, row.idHigh, row.contentRevision, row.cols)
+        linkSpans[key]?.let { return it }
+        if (linkSpans.size >= MAX_ENTRIES) linkSpans.clear()
+        return buildHyperlinkSpans(row).also { linkSpans[key] = it }
+    }
+
+    fun clear() {
+        textRuns.clear()
+        linkSpans.clear()
+    }
+
+    private companion object {
+        const val MAX_ENTRIES = 256
+    }
+}
+
 /**
- * 纯 Compose 画布的像素级滚动与惯性 Fling 控制器：
- * `atBottom` 仅由像素偏移确定性决定，彻底根除 LazyColumn 异步测量导致的跟底抖动。
+ * 纯 Compose 视口级像素滚动与惯性 Fling 控制器：
+ * - `scrollOffsetPx` 驱动 120Hz 平滑像素滚屏；
+ * - 跨越整数行边界时同步驱动原生 `scrollViewportToRow` / `scrollViewportToBottom`，
+ *   结合 overscan 行实现零全量搬运且丝滑无跳变的历史浏览。
  */
 @Stable
 internal class ConsoleScrollState(
     private val scope: CoroutineScope,
     private val decaySpec: DecayAnimationSpec<Float>,
+    private val onScrollViewportToRow: (Int) -> Unit,
+    private val onScrollViewportToBottom: () -> Unit,
 ) {
     var snapshot by mutableStateOf(ConsoleScrollSnapshot())
         private set
 
     private var animationJob: Job? = null
+    private var cellHeightPx: Float = 0f
+    private var maxViewportTopRow: Int = 0
+    private var lastSyncedRow: Int = 0
+    private var lastSyncedAtBottom: Boolean = true
 
     val scrollOffsetPx: Float get() = snapshot.scrollOffsetPx
     val maxScrollOffsetPx: Float get() = snapshot.maxScrollOffsetPx
@@ -292,15 +348,22 @@ internal class ConsoleScrollState(
     val showScrollToBottom: Boolean get() = snapshot.showScrollToBottom
 
     fun reconcile(
-        newLineCount: Int,
+        newTotalRows: Int,
+        newViewportRows: Int,
         newCellHeightPx: Float,
         newViewportHeightPx: Float,
         oldCellHeightPx: Float = newCellHeightPx,
         anchorLineIndexDelta: Int = 0,
+        engineViewportTopRow: Int = 0,
+        engineViewportActive: Boolean = true,
     ) {
+        cellHeightPx = newCellHeightPx
+        maxViewportTopRow = (newTotalRows - newViewportRows).coerceAtLeast(0)
+        lastSyncedRow = engineViewportTopRow
+        lastSyncedAtBottom = engineViewportActive
         val next = reconcileConsoleScrollAfterLayout(
             current = snapshot,
-            newLineCount = newLineCount,
+            newLineCount = newTotalRows,
             newCellHeightPx = newCellHeightPx,
             newViewportHeightPx = newViewportHeightPx,
             oldCellHeightPx = oldCellHeightPx,
@@ -311,16 +374,42 @@ internal class ConsoleScrollState(
         }
     }
 
+    /** 布局/字号变化导致虚拟滚动行与原生视口产生偏差时对齐原生视口。 */
+    fun ensureNativeViewportAligned(engineViewportTopRow: Int, engineViewportActive: Boolean) {
+        if (cellHeightPx <= 0f) return
+        if (snapshot.keepBottomAnchored || snapshot.isAtBottom) {
+            if (!engineViewportActive) {
+                lastSyncedAtBottom = true
+                lastSyncedRow = maxViewportTopRow
+                onScrollViewportToBottom()
+            }
+        } else {
+            val desired = computeTargetViewportTopRow(snapshot.scrollOffsetPx, cellHeightPx, maxViewportTopRow)
+            if (desired != engineViewportTopRow || (engineViewportActive && desired < maxViewportTopRow)) {
+                lastSyncedAtBottom = false
+                lastSyncedRow = desired
+                onScrollViewportToRow(desired)
+            }
+        }
+    }
+
     fun scrollBy(deltaScrollOffsetPx: Float) {
         val next = applyConsoleUserScrollDelta(snapshot, deltaScrollOffsetPx)
         if (next != snapshot) {
             snapshot = next
+            syncNativeViewport(next)
         }
     }
 
     fun snapToBottom() {
         cancelAnimation()
-        snapshot = snapConsoleScrollToBottom(snapshot)
+        val next = snapConsoleScrollToBottom(snapshot)
+        snapshot = next
+        if (!lastSyncedAtBottom) {
+            lastSyncedAtBottom = true
+            lastSyncedRow = maxViewportTopRow
+            onScrollViewportToBottom()
+        }
     }
 
     fun animateToBottom() {
@@ -328,7 +417,7 @@ internal class ConsoleScrollState(
         val start = snapshot.scrollOffsetPx
         val target = snapshot.maxScrollOffsetPx
         if (target - start <= CONSOLE_AT_BOTTOM_EPSILON_PX) {
-            snapshot = snapConsoleScrollToBottom(snapshot)
+            snapToBottom()
             return
         }
         animationJob = scope.launch {
@@ -338,12 +427,18 @@ internal class ConsoleScrollState(
                     val currentMax = snapshot.maxScrollOffsetPx
                     val clamped = value.coerceIn(0f, currentMax)
                     val atBottom = (currentMax - clamped) <= CONSOLE_AT_BOTTOM_EPSILON_PX
-                    snapshot = snapshot.copy(
+                    val next = snapshot.copy(
                         scrollOffsetPx = if (atBottom) currentMax else clamped,
                         keepBottomAnchored = atBottom,
                     )
+                    snapshot = next
+                    syncNativeViewport(next)
                 }
-                snapshot = snapConsoleScrollToBottom(snapshot)
+                val finalState = snapConsoleScrollToBottom(snapshot)
+                snapshot = finalState
+                lastSyncedAtBottom = true
+                lastSyncedRow = maxViewportTopRow
+                onScrollViewportToBottom()
             } catch (cancelled: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw cancelled
             }
@@ -368,6 +463,7 @@ internal class ConsoleScrollState(
                     val before = snapshot
                     val next = applyConsoleUserScrollDelta(before, delta)
                     snapshot = next
+                    syncNativeViewport(next)
                     val hitTop = delta < 0f && next.scrollOffsetPx <= 0f
                     val hitBottom = delta > 0f && next.isAtBottom
                     if (hitTop || hitBottom) {
@@ -383,6 +479,24 @@ internal class ConsoleScrollState(
     fun cancelAnimation() {
         animationJob?.cancel()
         animationJob = null
+    }
+
+    private fun syncNativeViewport(next: ConsoleScrollSnapshot) {
+        if (cellHeightPx <= 0f) return
+        if (next.keepBottomAnchored || next.isAtBottom) {
+            if (!lastSyncedAtBottom) {
+                lastSyncedAtBottom = true
+                lastSyncedRow = maxViewportTopRow
+                onScrollViewportToBottom()
+            }
+        } else {
+            val targetRow = computeTargetViewportTopRow(next.scrollOffsetPx, cellHeightPx, maxViewportTopRow)
+            if (lastSyncedAtBottom || targetRow != lastSyncedRow) {
+                lastSyncedAtBottom = false
+                lastSyncedRow = targetRow
+                onScrollViewportToRow(targetRow)
+            }
+        }
     }
 }
 
@@ -401,9 +515,9 @@ private enum class GesturePhase {
 /**
  * 纯 Compose 单张全屏终端画布：
  * - 零 SurfaceView，100% 兼容 Miuix `captureGlassBackdrop` 与 `miuix-nav` 原生转场；
- * - 同行同样式单宽 ASCII 合并绘制 + 宽字符/非等宽逐格回退 + OSC 8 细下划线；
- * - DECSCUSR 光标形态（BLOCK / UNDERLINE / BAR）与聚焦空闲温和闪烁；
- * - 单/双指手势统一状态机：单击、滚动/Fling、鼠标协议、备用屏滚屏、捏合缩放、长按划选与手柄拖拽。
+ * - 视口级渲染（viewport + overscan）与按 128-bit 行 ID + 修订号缓存分段，高速输出零卡顿；
+ * - 完整富样式：宽字符/Spacer、Grapheme/Emoji ZWJ、24-bit/256/16 色、粗/斜/淡/隐/反/删/上划线、
+ *   5 种下划线形态（含波浪下划线）与自定义下划线色、DECSCUSR 四种光标与 OSC 8 点击/选区。
  */
 @Composable
 internal fun ConsoleCanvas(
@@ -411,10 +525,27 @@ internal fun ConsoleCanvas(
     composing: String,
     isFocused: Boolean,
     followTrigger: Int,
-    onGridSize: (cols: Int, rows: Int) -> Unit,
+    onGridSize: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit,
     onFontSizeChange: (Float) -> Unit,
+    onScrollViewportToRow: (Int) -> Unit,
+    onScrollViewportToBottom: () -> Unit,
     onSendKey: (TerminalKey) -> Unit,
     onSendMouseEvent: (TerminalMouseButton, TerminalMouseAction, Int, Int) -> Unit,
+    onSendMousePixelEvent: (
+        button: TerminalMouseButton,
+        action: TerminalMouseAction,
+        posX: Float,
+        posY: Float,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+        cellWidthPx: Int,
+        cellHeightPx: Int,
+        paddingLeftPx: Int,
+        paddingTopPx: Int,
+    ) -> Unit,
+    onExtractSelectionText: (startRow: Int, startCol: Int, endRow: Int, endCol: Int) -> String,
+    onSelectWordAt: (absRow: Int, col: Int) -> TerminalSelectionBounds?,
+    onGetHyperlinkAt: (absRow: Int, col: Int) -> String?,
     onPaste: () -> Unit,
     onRequestKeyboard: () -> Unit,
     onReconnect: () -> Unit,
@@ -467,8 +598,14 @@ internal fun ConsoleCanvas(
 
     val currentOnGridSize by rememberUpdatedState(onGridSize)
     val currentOnFontSizeChange by rememberUpdatedState(onFontSizeChange)
+    val currentOnScrollViewportToRow by rememberUpdatedState(onScrollViewportToRow)
+    val currentOnScrollViewportToBottom by rememberUpdatedState(onScrollViewportToBottom)
     val currentOnSendKey by rememberUpdatedState(onSendKey)
     val currentOnSendMouseEvent by rememberUpdatedState(onSendMouseEvent)
+    val currentOnSendMousePixelEvent by rememberUpdatedState(onSendMousePixelEvent)
+    val currentOnExtractSelectionText by rememberUpdatedState(onExtractSelectionText)
+    val currentOnSelectWordAt by rememberUpdatedState(onSelectWordAt)
+    val currentOnGetHyperlinkAt by rememberUpdatedState(onGetHyperlinkAt)
     val currentOnPaste by rememberUpdatedState(onPaste)
     val currentOnRequestKeyboard by rememberUpdatedState(onRequestKeyboard)
     val hasSession by rememberUpdatedState(state.activeSessionId != null)
@@ -490,13 +627,17 @@ internal fun ConsoleCanvas(
             cellWidthPx = metrics.width,
             cellHeightPx = metrics.height,
         )
-        LaunchedEffect(gridSize.cols, gridSize.rows, isPinching) {
+        val cellWidthIntPx = metrics.width.roundToInt().coerceAtLeast(1)
+        val cellHeightIntPx = metrics.height.roundToInt().coerceAtLeast(1)
+
+        LaunchedEffect(gridSize.cols, gridSize.rows, cellWidthIntPx, cellHeightIntPx, isPinching) {
             if (isPinching || gridSize.cols <= 0 || gridSize.rows <= 0) return@LaunchedEffect
             if (hasSession) delay(RESIZE_SETTLE_MS)
-            currentOnGridSize(gridSize.cols, gridSize.rows)
+            currentOnGridSize(gridSize.cols, gridSize.rows, cellWidthIntPx, cellHeightIntPx)
         }
 
         val frame = state.frame
+        val terminalFrame = frame.terminal
         val disconnected = state.exited || state.failMessage != null
         val viewport = remember(viewportWidthPx, viewportHeightPx, horizontalPaddingPx, metrics) {
             ConsoleViewportMetrics(
@@ -509,9 +650,17 @@ internal fun ConsoleCanvas(
         }
 
         key(state.activeSessionId) {
-            val scrollState = remember(scope, decaySpec) { ConsoleScrollState(scope, decaySpec) }
+            val scrollState = remember(scope, decaySpec) {
+                ConsoleScrollState(
+                    scope = scope,
+                    decaySpec = decaySpec,
+                    onScrollViewportToRow = { row -> currentOnScrollViewportToRow(row) },
+                    onScrollViewportToBottom = { currentOnScrollViewportToBottom() },
+                )
+            }
+            val rowRunCache = remember { ConsoleRowRunCache() }
             var selection by remember { mutableStateOf<ConsoleSelection?>(null) }
-            var selectionLineIds by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+            var selectionRowIds by remember { mutableStateOf<Pair<TerminalRowId?, TerminalRowId?>?>(null) }
             var isDraggingHandle by remember { mutableStateOf(false) }
             var canvasBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
             var stepFlingJob by remember { mutableStateOf<Job?>(null) }
@@ -521,68 +670,90 @@ internal fun ConsoleCanvas(
                     scrollState.cancelAnimation()
                     stepFlingJob?.cancel()
                     stepFlingJob = null
+                    rowRunCache.clear()
                 }
             }
 
-            // 记录上一帧状态，用于离底阅读时补偿 3000 行历史裁切与选区行号重映射。
+            // 跟踪上一帧的顶部可见行 128-bit ID 与布局特征，用于历史满载裁切时保持阅读位置与选区稳定。
             val anchorTracker = remember { FrameAnchorTracker() }
 
-            val updateSelection: (ConsoleSelection?, List<TerminalScreenBuffer.RenderLine>) -> Unit =
-                remember {
-                    { next, lines ->
-                        selection = next
-                        selectionLineIds = next?.let { sel ->
-                            val norm = sel.normalized()
-                            val startId = lines.getOrNull(norm.start.row)?.id
-                            val endId = lines.getOrNull(norm.end.row)?.id
-                            if (startId != null && endId != null) startId to endId else null
-                        }
+            val updateSelection: (ConsoleSelection?, TerminalFrame) -> Unit = remember {
+                { next, tf ->
+                    selection = next
+                    selectionRowIds = next?.let { sel ->
+                        val norm = sel.normalized()
+                        val startId = tf.rowByAbsoluteRow(norm.start.row)?.rowId
+                        val endId = tf.rowByAbsoluteRow(norm.end.row)?.rowId
+                        startId to endId
                     }
                 }
+            }
 
-            // 同步协调滚动偏移与选区行号，保证渲染首帧即对齐，避免副作用延迟抖动。
-            val currentCols = frame.lines.lastOrNull()?.cells?.size ?: gridSize.cols
+            val currentCols = terminalFrame.cols.takeIf { it > 0 } ?: gridSize.cols
             SideEffect {
                 val previousCellHeight = anchorTracker.lastCellHeightPx.takeIf { it > 0f } ?: metrics.height
                 val anchorDelta = anchorTracker.computeTopLineDelta(
-                    scrollOffsetPx = scrollState.scrollOffsetPx,
-                    previousCellHeightPx = previousCellHeight,
-                    newLines = frame.lines,
+                    newFrame = terminalFrame,
                     keepBottomAnchored = scrollState.keepBottomAnchored,
                 )
                 scrollState.reconcile(
-                    newLineCount = frame.lines.size,
+                    newTotalRows = terminalFrame.totalRows,
+                    newViewportRows = terminalFrame.viewportRows,
                     newCellHeightPx = metrics.height,
                     newViewportHeightPx = viewportHeightPx,
                     oldCellHeightPx = previousCellHeight,
                     anchorLineIndexDelta = anchorDelta,
+                    engineViewportTopRow = terminalFrame.viewportTopRow,
+                    engineViewportActive = terminalFrame.viewportActive,
                 )
                 val activeSel = selection
                 if (activeSel != null) {
                     val screenSwitched = anchorTracker.initialized &&
-                        (anchorTracker.lastAltScreen != frame.alternateScreenActive ||
+                        (anchorTracker.lastAltScreen != terminalFrame.alternateScreenActive ||
                             (anchorTracker.lastCols > 0 && currentCols > 0 && anchorTracker.lastCols != currentCols))
-                    if (screenSwitched || frame.lines.isEmpty()) {
+                    if (screenSwitched || terminalFrame.totalRows <= 0) {
                         selection = null
-                        selectionLineIds = null
-                    } else {
-                        val ids = selectionLineIds
-                        val firstChanged = anchorTracker.lastFirstLineId != frame.lines.firstOrNull()?.id
-                        if (ids != null && firstChanged) {
-                            val remapped = remapSelectionByLineIds(activeSel, ids.first, ids.second, frame.lines)
-                            if (remapped != activeSel) {
-                                selection = remapped
-                                if (remapped == null) selectionLineIds = null
+                        selectionRowIds = null
+                    } else if (anchorDelta != 0 || anchorTracker.lastTotalRows != terminalFrame.totalRows) {
+                        val ids = selectionRowIds
+                        val remapped = remapSelectionByRowIds(
+                            selection = activeSel,
+                            startRowId = ids?.first,
+                            endRowId = ids?.second,
+                            frame = terminalFrame,
+                            fallbackAnchorDelta = anchorDelta,
+                        )
+                        if (remapped != activeSel) {
+                            selection = remapped
+                            if (remapped == null) {
+                                selectionRowIds = null
+                            } else {
+                                val norm = remapped.normalized()
+                                selectionRowIds =
+                                    terminalFrame.rowByAbsoluteRow(norm.start.row)?.rowId to
+                                        terminalFrame.rowByAbsoluteRow(norm.end.row)?.rowId
                             }
                         }
                     }
                 }
                 anchorTracker.record(
-                    lines = frame.lines,
+                    frame = terminalFrame,
                     scrollOffsetPx = scrollState.scrollOffsetPx,
                     cellHeightPx = metrics.height,
-                    altScreen = frame.alternateScreenActive,
                     cols = currentCols,
+                )
+            }
+
+            // 字号缩放或视口高度变化后若原生视口与虚拟滚动偏移出现偏离，异步对齐原生视口。
+            LaunchedEffect(
+                scrollState.snapshot,
+                terminalFrame.viewportTopRow,
+                terminalFrame.viewportActive,
+                metrics.height,
+            ) {
+                scrollState.ensureNativeViewportAligned(
+                    engineViewportTopRow = terminalFrame.viewportTopRow,
+                    engineViewportActive = terminalFrame.viewportActive,
                 )
             }
 
@@ -590,7 +761,7 @@ internal fun ConsoleCanvas(
             LaunchedEffect(followTrigger) {
                 if (followTrigger > 0) {
                     selection = null
-                    selectionLineIds = null
+                    selectionRowIds = null
                     stepFlingJob?.cancel()
                     scrollState.snapToBottom()
                 }
@@ -603,25 +774,33 @@ internal fun ConsoleCanvas(
                 isBackEnabled = selection != null,
                 onBackCompleted = {
                     selection = null
-                    selectionLineIds = null
+                    selectionRowIds = null
                 },
             )
 
-            // 聚焦且空闲时温和闪烁光标；打字、移动光标或组字期间保持常亮，失焦停止动画零开销。
+            // 遵循 DECSCUSR / ?12 闪烁标志：仅在光标开启闪烁且聚焦空闲时温和闪烁，稳态光标零动画开销。
             val cursorAlpha = remember { Animatable(1f) }
             LaunchedEffect(
                 isFocused,
                 state.connected,
                 disconnected,
                 frame.cursorVisible,
-                frame.cursorRow,
-                frame.cursorCol,
+                frame.cursorBlinking,
+                frame.cursorViewportRow,
+                frame.cursorViewportCol,
                 frame.cursorStyle,
                 composing,
                 followTrigger,
             ) {
                 cursorAlpha.snapTo(1f)
-                if (!isFocused || !state.connected || disconnected || !frame.cursorVisible || composing.isNotEmpty()) {
+                if (
+                    !isFocused ||
+                    !state.connected ||
+                    disconnected ||
+                    !frame.cursorVisible ||
+                    !frame.cursorBlinking ||
+                    composing.isNotEmpty()
+                ) {
                     return@LaunchedEffect
                 }
                 delay(CURSOR_BLINK_IDLE_MS)
@@ -647,28 +826,56 @@ internal fun ConsoleCanvas(
             )
             val buttonActive = scrollButtonTransition.currentState || scrollButtonTransition.targetState
 
-            val emitStepEvents: (ConsoleVerticalScrollMode, Int, Offset) -> Unit = remember {
-                { mode, steps, pos ->
-                    if (steps != 0) {
-                        val currentFrame = latestFrame
-                        val currentViewport = latestViewport
-                        val screenCols = currentFrame.lines.lastOrNull()?.cells?.size
+            val dispatchMouseAtPos: (TerminalMouseButton, TerminalMouseAction, Offset) -> Unit = remember {
+                { button, action, pos ->
+                    val curFrame = latestFrame
+                    val curVp = latestViewport
+                    if (curFrame.sgrPixelsMouseMode) {
+                        val geom = computeMousePixelGeometry(
+                            viewport = curVp,
+                            cols = curFrame.cols,
+                            screenRows = curFrame.screenRows,
+                            totalRows = curFrame.totalRows,
+                            scrollOffsetPx = scrollState.scrollOffsetPx,
+                        )
+                        currentOnSendMousePixelEvent(
+                            button,
+                            action,
+                            pos.x,
+                            pos.y,
+                            geom.screenWidthPx,
+                            geom.screenHeightPx,
+                            geom.cellWidthPx,
+                            geom.cellHeightPx,
+                            geom.paddingLeftPx,
+                            geom.paddingTopPx,
+                        )
+                    } else {
+                        val screenCols = curFrame.cols.takeIf { it > 0 }
                             ?: computeConsoleGridSize(
-                                currentViewport.viewportWidthPx,
-                                currentViewport.viewportHeightPx,
-                                currentViewport.horizontalPaddingPx,
-                                currentViewport.cellWidthPx,
-                                currentViewport.cellHeightPx,
+                                curVp.viewportWidthPx,
+                                curVp.viewportHeightPx,
+                                curVp.horizontalPaddingPx,
+                                curVp.cellWidthPx,
+                                curVp.cellHeightPx,
                             ).cols
                         val (col1, row1) = pixelToScreenCoords1Based(
                             xPx = pos.x,
                             yPx = pos.y,
                             scrollOffsetPx = scrollState.scrollOffsetPx,
-                            viewport = currentViewport,
-                            totalLines = currentFrame.lines.size,
-                            screenRows = currentFrame.screenRows,
+                            viewport = curVp,
+                            totalLines = curFrame.totalRows,
+                            screenRows = curFrame.screenRows,
                             screenCols = screenCols,
                         )
+                        currentOnSendMouseEvent(button, action, col1, row1)
+                    }
+                }
+            }
+
+            val emitStepEvents: (ConsoleVerticalScrollMode, Int, Offset) -> Unit = remember {
+                { mode, steps, pos ->
+                    if (steps != 0) {
                         val count = abs(steps).coerceAtMost(MAX_FLING_STEPS)
                         when (mode) {
                             ConsoleVerticalScrollMode.MOUSE_WHEEL -> {
@@ -678,7 +885,7 @@ internal fun ConsoleCanvas(
                                     TerminalMouseButton.WHEEL_DOWN
                                 }
                                 repeat(count) {
-                                    currentOnSendMouseEvent(button, TerminalMouseAction.PRESS, col1, row1)
+                                    dispatchMouseAtPos(button, TerminalMouseAction.PRESS, pos)
                                 }
                             }
                             ConsoleVerticalScrollMode.ALTERNATE_SCROLL_KEYS -> {
@@ -719,7 +926,7 @@ internal fun ConsoleCanvas(
                                     hitTestSelectionHandle(
                                         pointerPos = downPos,
                                         selection = sel,
-                                        lines = latestFrame.lines,
+                                        frame = latestFrame.terminal,
                                         scrollOffsetPx = scrollState.scrollOffsetPx,
                                         viewport = latestViewport,
                                         knobRadiusPx = handleKnobRadiusPx,
@@ -744,12 +951,13 @@ internal fun ConsoleCanvas(
                                             )
                                             if (speed != 0f) {
                                                 scrollState.scrollBy(speed * 0.016f)
+                                                val tf = latestFrame.terminal
                                                 val targetCell = pixelToDocumentCell(
                                                     xPx = latestPointerPos.x,
                                                     yPx = latestPointerPos.y - handleDragBiasPx,
                                                     scrollOffsetPx = scrollState.scrollOffsetPx,
                                                     viewport = vp,
-                                                    lines = latestFrame.lines,
+                                                    frame = tf,
                                                 )
                                                 val curSel = latestSelection
                                                 if (targetCell != null && curSel != null) {
@@ -757,11 +965,13 @@ internal fun ConsoleCanvas(
                                                         current = curSel,
                                                         draggingHandle = activeHandle,
                                                         targetPos = targetCell,
-                                                        lines = latestFrame.lines,
+                                                        frame = tf,
+                                                        extractText = currentOnExtractSelectionText,
+                                                        queryHyperlinkAt = currentOnGetHyperlinkAt,
                                                     )
                                                     activeHandle = dragResult.activeHandle
                                                     if (dragResult.selection != curSel) {
-                                                        updateSelection(dragResult.selection, latestFrame.lines)
+                                                        updateSelection(dragResult.selection, tf)
                                                     }
                                                 }
                                             }
@@ -779,12 +989,13 @@ internal fun ConsoleCanvas(
                                             }
                                             latestPointerPos = change.position
                                             change.consume()
+                                            val tf = latestFrame.terminal
                                             val targetCell = pixelToDocumentCell(
                                                 xPx = latestPointerPos.x,
                                                 yPx = latestPointerPos.y - handleDragBiasPx,
                                                 scrollOffsetPx = scrollState.scrollOffsetPx,
                                                 viewport = latestViewport,
-                                                lines = latestFrame.lines,
+                                                frame = tf,
                                             )
                                             val curSel = latestSelection
                                             if (targetCell != null && curSel != null) {
@@ -792,12 +1003,14 @@ internal fun ConsoleCanvas(
                                                     current = curSel,
                                                     draggingHandle = activeHandle,
                                                     targetPos = targetCell,
-                                                    lines = latestFrame.lines,
+                                                    frame = tf,
+                                                    extractText = currentOnExtractSelectionText,
+                                                    queryHyperlinkAt = currentOnGetHyperlinkAt,
                                                 )
                                                 activeHandle = dragResult.activeHandle
                                                 if (dragResult.selection != curSel) {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    updateSelection(dragResult.selection, latestFrame.lines)
+                                                    updateSelection(dragResult.selection, tf)
                                                 }
                                             }
                                         }
@@ -808,483 +1021,516 @@ internal fun ConsoleCanvas(
                                     return@awaitEachGesture
                                 }
 
-                                    // 2. 统一单指 / 双指手势状态机。
-                                    val velocityTracker = VelocityTracker()
-                                    var phase = GesturePhase.IDLE_PENDING
-                                    var prevSinglePos = downPos
-                                    var lastKnownPos = downPos
-                                    var stepScrollMode = ConsoleVerticalScrollMode.LOCAL_SCROLLBACK
-                                    var stepRemainderPx = 0f
-                                    var lastMouseCell: Pair<Int, Int>? = null
-                                    var initialSpanPx = 0f
-                                    var initialCentroidY = 0f
-                                    var lastCentroidY = 0f
-                                    var pinchStartFontSizeSp = latestLiveFontSizeSp
-                                    var longPressSelectAnchorHandle = ConsoleSelectionHandle.END
-                                    var longPressAutoScrollJob: Job? = null
-                                    val longPressDeadlineMs = downUptimeMs + longPressTimeoutMs
+                                // 2. 统一单指 / 双指手势状态机。
+                                val velocityTracker = VelocityTracker()
+                                var phase = GesturePhase.IDLE_PENDING
+                                var prevSinglePos = downPos
+                                var lastKnownPos = downPos
+                                var stepScrollMode = ConsoleVerticalScrollMode.LOCAL_SCROLLBACK
+                                var stepRemainderPx = 0f
+                                var lastMouseCell: Pair<Int, Int>? = null
+                                var lastMousePos: Offset = downPos
+                                var initialSpanPx = 0f
+                                var initialCentroidY = 0f
+                                var lastCentroidY = 0f
+                                var pinchStartFontSizeSp = latestLiveFontSizeSp
+                                var longPressSelectAnchorHandle = ConsoleSelectionHandle.END
+                                var longPressAutoScrollJob: Job? = null
+                                val longPressDeadlineMs = downUptimeMs + longPressTimeoutMs
 
-                                    fun mapToScreen1Based(pos: Offset): Pair<Int, Int> {
-                                        val curFrame = latestFrame
-                                        val curVp = latestViewport
-                                        val screenCols = curFrame.lines.lastOrNull()?.cells?.size
-                                            ?: computeConsoleGridSize(
-                                                curVp.viewportWidthPx,
-                                                curVp.viewportHeightPx,
-                                                curVp.horizontalPaddingPx,
-                                                curVp.cellWidthPx,
-                                                curVp.cellHeightPx,
-                                            ).cols
-                                        return pixelToScreenCoords1Based(
-                                            xPx = pos.x,
-                                            yPx = pos.y,
-                                            scrollOffsetPx = scrollState.scrollOffsetPx,
-                                            viewport = curVp,
-                                            totalLines = curFrame.lines.size,
-                                            screenRows = curFrame.screenRows,
-                                            screenCols = screenCols,
-                                        )
-                                    }
+                                fun mapToScreen1Based(pos: Offset): Pair<Int, Int> {
+                                    val curFrame = latestFrame
+                                    val curVp = latestViewport
+                                    val screenCols = curFrame.cols.takeIf { it > 0 }
+                                        ?: computeConsoleGridSize(
+                                            curVp.viewportWidthPx,
+                                            curVp.viewportHeightPx,
+                                            curVp.horizontalPaddingPx,
+                                            curVp.cellWidthPx,
+                                            curVp.cellHeightPx,
+                                        ).cols
+                                    return pixelToScreenCoords1Based(
+                                        xPx = pos.x,
+                                        yPx = pos.y,
+                                        scrollOffsetPx = scrollState.scrollOffsetPx,
+                                        viewport = curVp,
+                                        totalLines = curFrame.totalRows,
+                                        screenRows = curFrame.screenRows,
+                                        screenCols = screenCols,
+                                    )
+                                }
 
-                                    fun supportsMouseDrag(): Boolean {
-                                        val mode = latestFrame.mouseTrackingMode
-                                        return (mode == TerminalScreenBuffer.MouseTrackingMode.BUTTON_MOTION ||
-                                            mode == TerminalScreenBuffer.MouseTrackingMode.ANY_MOTION) &&
-                                            scrollState.isAtBottom &&
-                                            latestSelection == null
-                                    }
+                                fun supportsMouseDrag(): Boolean {
+                                    val mode = latestFrame.mouseTrackingMode
+                                    return (mode == TerminalMouseTrackingMode.BUTTON_MOTION ||
+                                        mode == TerminalMouseTrackingMode.ANY_MOTION) &&
+                                        scrollState.isAtBottom &&
+                                        latestSelection == null
+                                }
 
-                                    fun startLongPressSelectAutoScroll() {
-                                        longPressAutoScrollJob?.cancel()
-                                        longPressAutoScrollJob = scope.launch {
-                                            while (isActive) {
-                                                delay(16L)
-                                                val vp = latestViewport
-                                                val speed = computeEdgeAutoScrollSpeedPxPerSec(
-                                                    pointerYPx = lastKnownPos.y,
-                                                    viewportHeightPx = vp.viewportHeightPx,
-                                                    edgeZonePx = edgeAutoScrollZonePx,
-                                                    maxSpeedPxPerSec = edgeAutoScrollMaxSpeedPx,
-                                                )
-                                                if (speed != 0f) {
-                                                    scrollState.scrollBy(speed * 0.016f)
-                                                    val targetCell = pixelToDocumentCell(
-                                                        xPx = lastKnownPos.x,
-                                                        yPx = lastKnownPos.y,
-                                                        scrollOffsetPx = scrollState.scrollOffsetPx,
-                                                        viewport = vp,
-                                                        lines = latestFrame.lines,
-                                                    )
-                                                    val curSel = latestSelection
-                                                    if (targetCell != null && curSel != null) {
-                                                        val dragResult = updateSelectionByHandleDrag(
-                                                            current = curSel,
-                                                            draggingHandle = longPressSelectAnchorHandle,
-                                                            targetPos = targetCell,
-                                                            lines = latestFrame.lines,
-                                                        )
-                                                        longPressSelectAnchorHandle = dragResult.activeHandle
-                                                        if (dragResult.selection != curSel) {
-                                                            updateSelection(dragResult.selection, latestFrame.lines)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    fun enterLongPress() {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (supportsMouseDrag()) {
-                                            phase = GesturePhase.LONG_PRESS_MOUSE_PENDING
-                                        } else {
-                                            val cell = pixelToDocumentCell(
-                                                xPx = downPos.x,
-                                                yPx = downPos.y,
-                                                scrollOffsetPx = scrollState.scrollOffsetPx,
-                                                viewport = latestViewport,
-                                                lines = latestFrame.lines,
+                                fun startLongPressSelectAutoScroll() {
+                                    longPressAutoScrollJob?.cancel()
+                                    longPressAutoScrollJob = scope.launch {
+                                        while (isActive) {
+                                            delay(16L)
+                                            val vp = latestViewport
+                                            val speed = computeEdgeAutoScrollSpeedPxPerSec(
+                                                pointerYPx = lastKnownPos.y,
+                                                viewportHeightPx = vp.viewportHeightPx,
+                                                edgeZonePx = edgeAutoScrollZonePx,
+                                                maxSpeedPxPerSec = edgeAutoScrollMaxSpeedPx,
                                             )
-                                            val wordSelection = cell?.let { createWordSelectionAt(latestFrame.lines, it) }
-                                            if (wordSelection != null) {
-                                                updateSelection(wordSelection, latestFrame.lines)
-                                                longPressSelectAnchorHandle = ConsoleSelectionHandle.END
-                                                isDraggingHandle = true
-                                                phase = GesturePhase.LONG_PRESS_SELECT
-                                                startLongPressSelectAutoScroll()
+                                            if (speed != 0f) {
+                                                scrollState.scrollBy(speed * 0.016f)
+                                                val tf = latestFrame.terminal
+                                                val targetCell = pixelToDocumentCell(
+                                                    xPx = lastKnownPos.x,
+                                                    yPx = lastKnownPos.y,
+                                                    scrollOffsetPx = scrollState.scrollOffsetPx,
+                                                    viewport = vp,
+                                                    frame = tf,
+                                                )
+                                                val curSel = latestSelection
+                                                if (targetCell != null && curSel != null) {
+                                                    val dragResult = updateSelectionByHandleDrag(
+                                                        current = curSel,
+                                                        draggingHandle = longPressSelectAnchorHandle,
+                                                        targetPos = targetCell,
+                                                        frame = tf,
+                                                        extractText = currentOnExtractSelectionText,
+                                                        queryHyperlinkAt = currentOnGetHyperlinkAt,
+                                                    )
+                                                    longPressSelectAnchorHandle = dragResult.activeHandle
+                                                    if (dragResult.selection != curSel) {
+                                                        updateSelection(dragResult.selection, tf)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                }
 
-                                    try {
-                                        while (true) {
-                                            val event = if (phase == GesturePhase.IDLE_PENDING) {
-                                                val remaining = longPressDeadlineMs - SystemClock.uptimeMillis()
-                                                if (remaining <= 0L) {
-                                                    null
-                                                } else {
-                                                    withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                                                }
+                                fun enterLongPress() {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (supportsMouseDrag()) {
+                                        phase = GesturePhase.LONG_PRESS_MOUSE_PENDING
+                                    } else {
+                                        val tf = latestFrame.terminal
+                                        val cell = pixelToDocumentCell(
+                                            xPx = downPos.x,
+                                            yPx = downPos.y,
+                                            scrollOffsetPx = scrollState.scrollOffsetPx,
+                                            viewport = latestViewport,
+                                            frame = tf,
+                                        )
+                                        val wordSelection = cell?.let {
+                                            createWordSelectionAt(
+                                                frame = tf,
+                                                pos = it,
+                                                nativeSelectWord = currentOnSelectWordAt,
+                                            )
+                                        }
+                                        if (wordSelection != null) {
+                                            updateSelection(wordSelection, tf)
+                                            longPressSelectAnchorHandle = ConsoleSelectionHandle.END
+                                            isDraggingHandle = true
+                                            phase = GesturePhase.LONG_PRESS_SELECT
+                                            startLongPressSelectAutoScroll()
+                                        }
+                                    }
+                                }
+
+                                try {
+                                    while (true) {
+                                        val event = if (phase == GesturePhase.IDLE_PENDING) {
+                                            val remaining = longPressDeadlineMs - SystemClock.uptimeMillis()
+                                            if (remaining <= 0L) {
+                                                null
                                             } else {
-                                                awaitPointerEvent()
+                                                withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                             }
+                                        } else {
+                                            awaitPointerEvent()
+                                        }
 
-                                            if (event == null) {
-                                                if (phase == GesturePhase.IDLE_PENDING) {
-                                                    enterLongPress()
-                                                }
-                                                continue
+                                        if (event == null) {
+                                            if (phase == GesturePhase.IDLE_PENDING) {
+                                                enterLongPress()
                                             }
+                                            continue
+                                        }
 
-                                            val pressed = event.changes.filter { it.pressed }
-                                            if (pressed.isEmpty()) {
-                                                event.changes.forEach { it.consume() }
-                                                when (phase) {
-                                                    GesturePhase.IDLE_PENDING -> {
-                                                        if (latestSelection != null) {
-                                                            updateSelection(null, latestFrame.lines)
-                                                        } else if (
-                                                            latestFrame.mouseTrackingMode !=
-                                                            TerminalScreenBuffer.MouseTrackingMode.NONE &&
-                                                            scrollState.isAtBottom
-                                                        ) {
-                                                            val (col1, row1) = mapToScreen1Based(downPos)
-                                                            currentOnSendMouseEvent(
-                                                                TerminalMouseButton.LEFT,
-                                                                TerminalMouseAction.PRESS,
-                                                                col1,
-                                                                row1,
-                                                            )
-                                                            currentOnSendMouseEvent(
-                                                                TerminalMouseButton.LEFT,
-                                                                TerminalMouseAction.RELEASE,
-                                                                col1,
-                                                                row1,
-                                                            )
-                                                        } else {
-                                                            currentOnRequestKeyboard()
-                                                        }
-                                                    }
-                                                    GesturePhase.LONG_PRESS_MOUSE_PENDING -> {
-                                                        val cell = pixelToDocumentCell(
+                                        val pressed = event.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) {
+                                            event.changes.forEach { it.consume() }
+                                            when (phase) {
+                                                GesturePhase.IDLE_PENDING -> {
+                                                    val tf = latestFrame.terminal
+                                                    if (latestSelection != null) {
+                                                        updateSelection(null, tf)
+                                                    } else if (
+                                                        latestFrame.mouseTrackingMode != TerminalMouseTrackingMode.NONE &&
+                                                        scrollState.isAtBottom
+                                                    ) {
+                                                        dispatchMouseAtPos(
+                                                            TerminalMouseButton.LEFT,
+                                                            TerminalMouseAction.PRESS,
+                                                            downPos,
+                                                        )
+                                                        dispatchMouseAtPos(
+                                                            TerminalMouseButton.LEFT,
+                                                            TerminalMouseAction.RELEASE,
+                                                            downPos,
+                                                        )
+                                                    } else {
+                                                        // 命中显式 OSC 8 http(s) 超链接时直接点击打开；其余区域唤起键盘。
+                                                        val tappedCell = pixelToDocumentCell(
                                                             xPx = downPos.x,
                                                             yPx = downPos.y,
                                                             scrollOffsetPx = scrollState.scrollOffsetPx,
                                                             viewport = latestViewport,
-                                                            lines = latestFrame.lines,
+                                                            frame = tf,
                                                         )
-                                                        cell?.let { createWordSelectionAt(latestFrame.lines, it) }
-                                                            ?.let { updateSelection(it, latestFrame.lines) }
+                                                        val osc8Link = tappedCell?.let { cell ->
+                                                            val rowObj = tf.rowByAbsoluteRow(cell.row)
+                                                            val rawUri = if (rowObj != null) {
+                                                                val lead = alignStartColForWideChar(rowObj, cell.col)
+                                                                tf.hyperlinkUri(rowObj.hyperlinkId(lead))
+                                                            } else {
+                                                                currentOnGetHyperlinkAt(cell.row, cell.col)
+                                                            }
+                                                            sanitizeHttpUrl(rawUri)
+                                                        }
+                                                        if (osc8Link != null) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                                            openTerminalHttpLink(context, osc8Link)
+                                                        } else {
+                                                            currentOnRequestKeyboard()
+                                                        }
                                                     }
-                                                    GesturePhase.MOUSE_DRAG -> {
-                                                        val (col1, row1) = lastMouseCell ?: mapToScreen1Based(lastKnownPos)
-                                                        currentOnSendMouseEvent(
-                                                            TerminalMouseButton.LEFT,
-                                                            TerminalMouseAction.RELEASE,
-                                                            col1,
-                                                            row1,
+                                                }
+                                                GesturePhase.LONG_PRESS_MOUSE_PENDING -> {
+                                                    val tf = latestFrame.terminal
+                                                    val cell = pixelToDocumentCell(
+                                                        xPx = downPos.x,
+                                                        yPx = downPos.y,
+                                                        scrollOffsetPx = scrollState.scrollOffsetPx,
+                                                        viewport = latestViewport,
+                                                        frame = tf,
+                                                    )
+                                                    cell?.let {
+                                                        createWordSelectionAt(
+                                                            frame = tf,
+                                                            pos = it,
+                                                            nativeSelectWord = currentOnSelectWordAt,
                                                         )
-                                                        lastMouseCell = null
-                                                    }
-                                                    GesturePhase.LOCAL_SCROLL,
-                                                    GesturePhase.TWO_FINGER_SCROLL -> {
-                                                        val vy = velocityTracker.calculateVelocity().y
-                                                        scrollState.fling(-vy)
-                                                    }
-                                                    GesturePhase.STEP_SCROLL -> {
-                                                        val vy = velocityTracker.calculateVelocity().y
-                                                        val capturedMode = stepScrollMode
-                                                        val capturedPos = lastKnownPos
-                                                        if (abs(vy) >= FLING_MIN_VELOCITY_PX) {
-                                                            stepFlingJob?.cancel()
-                                                            stepFlingJob = scope.launch {
-                                                                try {
-                                                                    var lastVal = 0f
-                                                                    var rem = stepRemainderPx
-                                                                    var totalEmitted = 0
-                                                                    AnimationState(
-                                                                        initialValue = 0f,
-                                                                        initialVelocity = vy,
-                                                                    ).animateDecay(decaySpec) {
-                                                                        val delta = value - lastVal
-                                                                        lastVal = value
-                                                                        val stepHeight = latestMetrics.height
-                                                                        val acc = accumulateScrollSteps(rem, delta, stepHeight)
-                                                                        rem = acc.remainderPx
-                                                                        if (acc.steps != 0) {
-                                                                            val remainingBudget =
-                                                                                (MAX_FLING_STEPS - totalEmitted).coerceAtLeast(0)
-                                                                            if (remainingBudget == 0) {
-                                                                                cancelAnimation()
+                                                    }?.let { updateSelection(it, tf) }
+                                                }
+                                                GesturePhase.MOUSE_DRAG -> {
+                                                    dispatchMouseAtPos(
+                                                        TerminalMouseButton.LEFT,
+                                                        TerminalMouseAction.RELEASE,
+                                                        lastMousePos,
+                                                    )
+                                                    lastMouseCell = null
+                                                }
+                                                GesturePhase.LOCAL_SCROLL,
+                                                GesturePhase.TWO_FINGER_SCROLL -> {
+                                                    val vy = velocityTracker.calculateVelocity().y
+                                                    scrollState.fling(-vy)
+                                                }
+                                                GesturePhase.STEP_SCROLL -> {
+                                                    val vy = velocityTracker.calculateVelocity().y
+                                                    val capturedMode = stepScrollMode
+                                                    val capturedPos = lastKnownPos
+                                                    if (abs(vy) >= FLING_MIN_VELOCITY_PX) {
+                                                        stepFlingJob?.cancel()
+                                                        stepFlingJob = scope.launch {
+                                                            try {
+                                                                var lastVal = 0f
+                                                                var rem = stepRemainderPx
+                                                                var totalEmitted = 0
+                                                                AnimationState(
+                                                                    initialValue = 0f,
+                                                                    initialVelocity = vy,
+                                                                ).animateDecay(decaySpec) {
+                                                                    val delta = value - lastVal
+                                                                    lastVal = value
+                                                                    val stepHeight = latestMetrics.height
+                                                                    val acc = accumulateScrollSteps(rem, delta, stepHeight)
+                                                                    rem = acc.remainderPx
+                                                                    if (acc.steps != 0) {
+                                                                        val remainingBudget =
+                                                                            (MAX_FLING_STEPS - totalEmitted).coerceAtLeast(0)
+                                                                        if (remainingBudget == 0) {
+                                                                            cancelAnimation()
+                                                                        } else {
+                                                                            val clipped = if (acc.steps > 0) {
+                                                                                acc.steps.coerceAtMost(remainingBudget)
                                                                             } else {
-                                                                                val clipped = if (acc.steps > 0) {
-                                                                                    acc.steps.coerceAtMost(remainingBudget)
-                                                                                } else {
-                                                                                    acc.steps.coerceAtLeast(-remainingBudget)
-                                                                                }
-                                                                                totalEmitted += abs(clipped)
-                                                                                emitStepEvents(capturedMode, clipped, capturedPos)
-                                                                                if (totalEmitted >= MAX_FLING_STEPS) {
-                                                                                    cancelAnimation()
-                                                                                }
+                                                                                acc.steps.coerceAtLeast(-remainingBudget)
+                                                                            }
+                                                                            totalEmitted += abs(clipped)
+                                                                            emitStepEvents(capturedMode, clipped, capturedPos)
+                                                                            if (totalEmitted >= MAX_FLING_STEPS) {
+                                                                                cancelAnimation()
                                                                             }
                                                                         }
                                                                     }
-                                                                } catch (cancelled: CancellationException) {
-                                                                    if (!currentCoroutineContext().isActive) throw cancelled
                                                                 }
+                                                            } catch (cancelled: CancellationException) {
+                                                                if (!currentCoroutineContext().isActive) throw cancelled
                                                             }
                                                         }
                                                     }
-                                                    GesturePhase.PINCH_ZOOM -> {
-                                                        isPinching = false
-                                                        currentOnFontSizeChange(latestLiveFontSizeSp)
-                                                    }
-                                                    GesturePhase.LONG_PRESS_SELECT,
-                                                    GesturePhase.TWO_FINGER_PENDING -> Unit
                                                 }
-                                                break
+                                                GesturePhase.PINCH_ZOOM -> {
+                                                    isPinching = false
+                                                    currentOnFontSizeChange(latestLiveFontSizeSp)
+                                                }
+                                                GesturePhase.LONG_PRESS_SELECT,
+                                                GesturePhase.TWO_FINGER_PENDING -> Unit
                                             }
+                                            break
+                                        }
 
-                                            // 双指及以上：进入捏合缩放或双指本地 scrollback 拖动。
-                                            if (pressed.size >= 2) {
-                                                val p0 = pressed[0].position
-                                                val p1 = pressed[1].position
-                                                val span = hypot(p1.x - p0.x, p1.y - p0.y)
-                                                val centroidY = (p0.y + p1.y) * 0.5f
-                                                val uptime = pressed[0].uptimeMillis
+                                        // 双指及以上：进入捏合缩放或双指本地 scrollback 拖动。
+                                        if (pressed.size >= 2) {
+                                            val p0 = pressed[0].position
+                                            val p1 = pressed[1].position
+                                            val span = hypot(p1.x - p0.x, p1.y - p0.y)
+                                            val centroidY = (p0.y + p1.y) * 0.5f
+                                            val uptime = pressed[0].uptimeMillis
 
-                                                if (phase != GesturePhase.TWO_FINGER_PENDING &&
-                                                    phase != GesturePhase.PINCH_ZOOM &&
-                                                    phase != GesturePhase.TWO_FINGER_SCROLL
-                                                ) {
-                                                    if (phase == GesturePhase.MOUSE_DRAG) {
-                                                        val (col1, row1) = lastMouseCell ?: mapToScreen1Based(lastKnownPos)
-                                                        currentOnSendMouseEvent(
-                                                            TerminalMouseButton.LEFT,
-                                                            TerminalMouseAction.RELEASE,
-                                                            col1,
-                                                            row1,
-                                                        )
-                                                        lastMouseCell = null
-                                                    }
-                                                    longPressAutoScrollJob?.cancel()
-                                                    isDraggingHandle = false
-                                                    phase = GesturePhase.TWO_FINGER_PENDING
-                                                    initialSpanPx = span
-                                                    initialCentroidY = centroidY
-                                                    lastCentroidY = centroidY
-                                                    pinchStartFontSizeSp = latestLiveFontSizeSp
-                                                    velocityTracker.resetTracking()
-                                                    velocityTracker.addPosition(uptime, Offset(0f, centroidY))
+                                            if (phase != GesturePhase.TWO_FINGER_PENDING &&
+                                                phase != GesturePhase.PINCH_ZOOM &&
+                                                phase != GesturePhase.TWO_FINGER_SCROLL
+                                            ) {
+                                                if (phase == GesturePhase.MOUSE_DRAG) {
+                                                    dispatchMouseAtPos(
+                                                        TerminalMouseButton.LEFT,
+                                                        TerminalMouseAction.RELEASE,
+                                                        lastMousePos,
+                                                    )
+                                                    lastMouseCell = null
                                                 }
-
-                                                when (phase) {
-                                                    GesturePhase.TWO_FINGER_PENDING -> {
-                                                        val spanDelta = abs(span - initialSpanPx)
-                                                        val panDelta = abs(centroidY - initialCentroidY)
-                                                        if (initialSpanPx > 1f && spanDelta > pinchSlopPx &&
-                                                            spanDelta >= panDelta * 0.75f
-                                                        ) {
-                                                            phase = GesturePhase.PINCH_ZOOM
-                                                            isPinching = true
-                                                            updateSelection(null, latestFrame.lines)
-                                                        } else if (panDelta > touchSlop) {
-                                                            phase = GesturePhase.TWO_FINGER_SCROLL
-                                                            val dy = centroidY - lastCentroidY
-                                                            scrollState.scrollBy(-dy)
-                                                        }
-                                                        lastCentroidY = centroidY
-                                                        velocityTracker.addPosition(uptime, Offset(0f, centroidY))
-                                                    }
-                                                    GesturePhase.PINCH_ZOOM -> {
-                                                        if (initialSpanPx > 1f && span > 1f) {
-                                                            liveFontSizeSp = scaleConsoleFontSizeSp(
-                                                                baseSp = pinchStartFontSizeSp,
-                                                                zoomFactor = span / initialSpanPx,
-                                                            )
-                                                        }
-                                                    }
-                                                    GesturePhase.TWO_FINGER_SCROLL -> {
-                                                        val dy = centroidY - lastCentroidY
-                                                        lastCentroidY = centroidY
-                                                        scrollState.scrollBy(-dy)
-                                                        velocityTracker.addPosition(uptime, Offset(0f, centroidY))
-                                                    }
-                                                    else -> Unit
-                                                }
-                                                event.changes.forEach { it.consume() }
-                                                continue
+                                                longPressAutoScrollJob?.cancel()
+                                                isDraggingHandle = false
+                                                phase = GesturePhase.TWO_FINGER_PENDING
+                                                initialSpanPx = span
+                                                initialCentroidY = centroidY
+                                                lastCentroidY = centroidY
+                                                pinchStartFontSizeSp = latestLiveFontSizeSp
+                                                velocityTracker.resetTracking()
+                                                velocityTracker.addPosition(uptime, Offset(0f, centroidY))
                                             }
-
-                                            // 单指移动事件。
-                                            val primary = pressed[0]
-                                            val pos = primary.position
-                                            val uptime = primary.uptimeMillis
-                                            lastKnownPos = pos
 
                                             when (phase) {
-                                                GesturePhase.PINCH_ZOOM,
-                                                GesturePhase.TWO_FINGER_PENDING,
-                                                GesturePhase.TWO_FINGER_SCROLL -> {
-                                                    // 双指抬起其中一指时保持等待全部抬起，避免误触单指滚动或点击。
-                                                    primary.consume()
+                                                GesturePhase.TWO_FINGER_PENDING -> {
+                                                    val spanDelta = abs(span - initialSpanPx)
+                                                    val panDelta = abs(centroidY - initialCentroidY)
+                                                    if (initialSpanPx > 1f && spanDelta > pinchSlopPx &&
+                                                        spanDelta >= panDelta * 0.75f
+                                                    ) {
+                                                        phase = GesturePhase.PINCH_ZOOM
+                                                        isPinching = true
+                                                        updateSelection(null, latestFrame.terminal)
+                                                    } else if (panDelta > touchSlop) {
+                                                        phase = GesturePhase.TWO_FINGER_SCROLL
+                                                        val dy = centroidY - lastCentroidY
+                                                        scrollState.scrollBy(-dy)
+                                                    }
+                                                    lastCentroidY = centroidY
+                                                    velocityTracker.addPosition(uptime, Offset(0f, centroidY))
                                                 }
-                                                GesturePhase.IDLE_PENDING -> {
-                                                    val totalDx = pos.x - downPos.x
-                                                    val totalDy = pos.y - downPos.y
-                                                    if (hypot(totalDx, totalDy) > touchSlop) {
-                                                        if (supportsMouseDrag() && abs(totalDx) >= abs(totalDy)) {
-                                                            phase = GesturePhase.MOUSE_DRAG
-                                                            val downCell = mapToScreen1Based(downPos)
-                                                            lastMouseCell = downCell
-                                                            currentOnSendMouseEvent(
-                                                                TerminalMouseButton.LEFT,
-                                                                TerminalMouseAction.PRESS,
-                                                                downCell.first,
-                                                                downCell.second,
-                                                            )
-                                                            val curCell = mapToScreen1Based(pos)
-                                                            if (curCell != downCell) {
-                                                                lastMouseCell = curCell
-                                                                currentOnSendMouseEvent(
-                                                                    TerminalMouseButton.LEFT,
-                                                                    TerminalMouseAction.DRAG,
-                                                                    curCell.first,
-                                                                    curCell.second,
-                                                                )
-                                                            }
-                                                        } else {
-                                                            val mode = resolveVerticalScrollMode(
-                                                                mouseTrackingMode = latestFrame.mouseTrackingMode,
-                                                                alternateScreenActive = latestFrame.alternateScreenActive,
-                                                                alternateScrollMode = latestFrame.alternateScrollMode,
-                                                                hasLocalScrollback = scrollState.hasLocalScrollback,
-                                                                atBottom = scrollState.isAtBottom,
-                                                                pointerCount = 1,
-                                                                selectionActive = latestSelection != null,
-                                                            )
-                                                            val dy = pos.y - prevSinglePos.y
-                                                            velocityTracker.addPosition(uptime, Offset(0f, pos.y))
-                                                            if (mode == ConsoleVerticalScrollMode.LOCAL_SCROLLBACK) {
-                                                                phase = GesturePhase.LOCAL_SCROLL
-                                                                scrollState.scrollBy(-dy)
-                                                            } else {
-                                                                phase = GesturePhase.STEP_SCROLL
-                                                                stepScrollMode = mode
-                                                                val acc = accumulateScrollSteps(
-                                                                    accumulatorPx = stepRemainderPx,
-                                                                    deltaYPx = dy,
-                                                                    stepHeightPx = latestMetrics.height,
-                                                                )
-                                                                stepRemainderPx = acc.remainderPx
-                                                                emitStepEvents(mode, acc.steps, pos)
-                                                            }
-                                                        }
-                                                        primary.consume()
-                                                    } else if (SystemClock.uptimeMillis() >= longPressDeadlineMs) {
-                                                        enterLongPress()
+                                                GesturePhase.PINCH_ZOOM -> {
+                                                    if (initialSpanPx > 1f && span > 1f) {
+                                                        liveFontSizeSp = scaleConsoleFontSizeSp(
+                                                            baseSp = pinchStartFontSizeSp,
+                                                            zoomFactor = span / initialSpanPx,
+                                                        )
                                                     }
                                                 }
-                                                GesturePhase.LOCAL_SCROLL -> {
-                                                    val dy = pos.y - prevSinglePos.y
+                                                GesturePhase.TWO_FINGER_SCROLL -> {
+                                                    val dy = centroidY - lastCentroidY
+                                                    lastCentroidY = centroidY
                                                     scrollState.scrollBy(-dy)
-                                                    velocityTracker.addPosition(uptime, Offset(0f, pos.y))
-                                                    primary.consume()
+                                                    velocityTracker.addPosition(uptime, Offset(0f, centroidY))
                                                 }
-                                                GesturePhase.STEP_SCROLL -> {
-                                                    val dy = pos.y - prevSinglePos.y
-                                                    val acc = accumulateScrollSteps(
-                                                        accumulatorPx = stepRemainderPx,
-                                                        deltaYPx = dy,
-                                                        stepHeightPx = latestMetrics.height,
-                                                    )
-                                                    stepRemainderPx = acc.remainderPx
-                                                    emitStepEvents(stepScrollMode, acc.steps, pos)
-                                                    velocityTracker.addPosition(uptime, Offset(0f, pos.y))
-                                                    primary.consume()
-                                                }
-                                                GesturePhase.LONG_PRESS_MOUSE_PENDING -> {
-                                                    if (hypot(pos.x - downPos.x, pos.y - downPos.y) > touchSlop) {
+                                                else -> Unit
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                            continue
+                                        }
+
+                                        // 单指移动事件。
+                                        val primary = pressed[0]
+                                        val pos = primary.position
+                                        val uptime = primary.uptimeMillis
+                                        lastKnownPos = pos
+
+                                        when (phase) {
+                                            GesturePhase.PINCH_ZOOM,
+                                            GesturePhase.TWO_FINGER_PENDING,
+                                            GesturePhase.TWO_FINGER_SCROLL -> {
+                                                primary.consume()
+                                            }
+                                            GesturePhase.IDLE_PENDING -> {
+                                                val totalDx = pos.x - downPos.x
+                                                val totalDy = pos.y - downPos.y
+                                                if (hypot(totalDx, totalDy) > touchSlop) {
+                                                    if (supportsMouseDrag() && abs(totalDx) >= abs(totalDy)) {
                                                         phase = GesturePhase.MOUSE_DRAG
                                                         val downCell = mapToScreen1Based(downPos)
                                                         lastMouseCell = downCell
-                                                        currentOnSendMouseEvent(
+                                                        lastMousePos = downPos
+                                                        dispatchMouseAtPos(
                                                             TerminalMouseButton.LEFT,
                                                             TerminalMouseAction.PRESS,
-                                                            downCell.first,
-                                                            downCell.second,
+                                                            downPos,
                                                         )
                                                         val curCell = mapToScreen1Based(pos)
-                                                        if (curCell != downCell) {
+                                                        if (curCell != downCell || latestFrame.sgrPixelsMouseMode) {
                                                             lastMouseCell = curCell
-                                                            currentOnSendMouseEvent(
+                                                            lastMousePos = pos
+                                                            dispatchMouseAtPos(
                                                                 TerminalMouseButton.LEFT,
                                                                 TerminalMouseAction.DRAG,
-                                                                curCell.first,
-                                                                curCell.second,
+                                                                pos,
                                                             )
                                                         }
-                                                    }
-                                                    primary.consume()
-                                                }
-                                                GesturePhase.MOUSE_DRAG -> {
-                                                    val curCell = mapToScreen1Based(pos)
-                                                    if (curCell != lastMouseCell) {
-                                                        lastMouseCell = curCell
-                                                        currentOnSendMouseEvent(
-                                                            TerminalMouseButton.LEFT,
-                                                            TerminalMouseAction.DRAG,
-                                                            curCell.first,
-                                                            curCell.second,
+                                                    } else {
+                                                        val mode = resolveVerticalScrollMode(
+                                                            mouseTrackingMode = latestFrame.mouseTrackingMode,
+                                                            alternateScreenActive = latestFrame.alternateScreenActive,
+                                                            alternateScrollMode = latestFrame.alternateScrollMode,
+                                                            hasLocalScrollback = scrollState.hasLocalScrollback,
+                                                            atBottom = scrollState.isAtBottom,
+                                                            pointerCount = 1,
+                                                            selectionActive = latestSelection != null,
                                                         )
-                                                    }
-                                                    primary.consume()
-                                                }
-                                                GesturePhase.LONG_PRESS_SELECT -> {
-                                                    val targetCell = pixelToDocumentCell(
-                                                        xPx = pos.x,
-                                                        yPx = pos.y,
-                                                        scrollOffsetPx = scrollState.scrollOffsetPx,
-                                                        viewport = latestViewport,
-                                                        lines = latestFrame.lines,
-                                                    )
-                                                    val curSel = latestSelection
-                                                    if (targetCell != null && curSel != null) {
-                                                        val dragResult = updateSelectionByHandleDrag(
-                                                            current = curSel,
-                                                            draggingHandle = longPressSelectAnchorHandle,
-                                                            targetPos = targetCell,
-                                                            lines = latestFrame.lines,
-                                                        )
-                                                        longPressSelectAnchorHandle = dragResult.activeHandle
-                                                        if (dragResult.selection != curSel) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            updateSelection(dragResult.selection, latestFrame.lines)
+                                                        val dy = pos.y - prevSinglePos.y
+                                                        velocityTracker.addPosition(uptime, Offset(0f, pos.y))
+                                                        if (mode == ConsoleVerticalScrollMode.LOCAL_SCROLLBACK) {
+                                                            phase = GesturePhase.LOCAL_SCROLL
+                                                            scrollState.scrollBy(-dy)
+                                                        } else {
+                                                            phase = GesturePhase.STEP_SCROLL
+                                                            stepScrollMode = mode
+                                                            val acc = accumulateScrollSteps(
+                                                                accumulatorPx = stepRemainderPx,
+                                                                deltaYPx = dy,
+                                                                stepHeightPx = latestMetrics.height,
+                                                            )
+                                                            stepRemainderPx = acc.remainderPx
+                                                            emitStepEvents(mode, acc.steps, pos)
                                                         }
                                                     }
                                                     primary.consume()
+                                                } else if (SystemClock.uptimeMillis() >= longPressDeadlineMs) {
+                                                    enterLongPress()
                                                 }
                                             }
-                                            prevSinglePos = pos
+                                            GesturePhase.LOCAL_SCROLL -> {
+                                                val dy = pos.y - prevSinglePos.y
+                                                scrollState.scrollBy(-dy)
+                                                velocityTracker.addPosition(uptime, Offset(0f, pos.y))
+                                                primary.consume()
+                                            }
+                                            GesturePhase.STEP_SCROLL -> {
+                                                val dy = pos.y - prevSinglePos.y
+                                                val acc = accumulateScrollSteps(
+                                                    accumulatorPx = stepRemainderPx,
+                                                    deltaYPx = dy,
+                                                    stepHeightPx = latestMetrics.height,
+                                                )
+                                                stepRemainderPx = acc.remainderPx
+                                                emitStepEvents(stepScrollMode, acc.steps, pos)
+                                                velocityTracker.addPosition(uptime, Offset(0f, pos.y))
+                                                primary.consume()
+                                            }
+                                            GesturePhase.LONG_PRESS_MOUSE_PENDING -> {
+                                                if (hypot(pos.x - downPos.x, pos.y - downPos.y) > touchSlop) {
+                                                    phase = GesturePhase.MOUSE_DRAG
+                                                    val downCell = mapToScreen1Based(downPos)
+                                                    lastMouseCell = downCell
+                                                    lastMousePos = downPos
+                                                    dispatchMouseAtPos(
+                                                        TerminalMouseButton.LEFT,
+                                                        TerminalMouseAction.PRESS,
+                                                        downPos,
+                                                    )
+                                                    val curCell = mapToScreen1Based(pos)
+                                                    if (curCell != downCell || latestFrame.sgrPixelsMouseMode) {
+                                                        lastMouseCell = curCell
+                                                        lastMousePos = pos
+                                                        dispatchMouseAtPos(
+                                                            TerminalMouseButton.LEFT,
+                                                            TerminalMouseAction.DRAG,
+                                                            pos,
+                                                        )
+                                                    }
+                                                }
+                                                primary.consume()
+                                            }
+                                            GesturePhase.MOUSE_DRAG -> {
+                                                val curCell = mapToScreen1Based(pos)
+                                                if (curCell != lastMouseCell || latestFrame.sgrPixelsMouseMode) {
+                                                    lastMouseCell = curCell
+                                                    lastMousePos = pos
+                                                    dispatchMouseAtPos(
+                                                        TerminalMouseButton.LEFT,
+                                                        TerminalMouseAction.DRAG,
+                                                        pos,
+                                                    )
+                                                }
+                                                primary.consume()
+                                            }
+                                            GesturePhase.LONG_PRESS_SELECT -> {
+                                                val tf = latestFrame.terminal
+                                                val targetCell = pixelToDocumentCell(
+                                                    xPx = pos.x,
+                                                    yPx = pos.y,
+                                                    scrollOffsetPx = scrollState.scrollOffsetPx,
+                                                    viewport = latestViewport,
+                                                    frame = tf,
+                                                )
+                                                val curSel = latestSelection
+                                                if (targetCell != null && curSel != null) {
+                                                    val dragResult = updateSelectionByHandleDrag(
+                                                        current = curSel,
+                                                        draggingHandle = longPressSelectAnchorHandle,
+                                                        targetPos = targetCell,
+                                                        frame = tf,
+                                                        extractText = currentOnExtractSelectionText,
+                                                        queryHyperlinkAt = currentOnGetHyperlinkAt,
+                                                    )
+                                                    longPressSelectAnchorHandle = dragResult.activeHandle
+                                                    if (dragResult.selection != curSel) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        updateSelection(dragResult.selection, tf)
+                                                    }
+                                                }
+                                                primary.consume()
+                                            }
                                         }
-                                    } finally {
-                                        longPressAutoScrollJob?.cancel()
-                                        isDraggingHandle = false
-                                        if (isPinching) {
-                                            isPinching = false
-                                            currentOnFontSizeChange(latestLiveFontSizeSp)
-                                        }
-                                        val unreleased = if (phase == GesturePhase.MOUSE_DRAG) lastMouseCell else null
-                                        if (unreleased != null) {
-                                            currentOnSendMouseEvent(
-                                                TerminalMouseButton.LEFT,
-                                                TerminalMouseAction.RELEASE,
-                                                unreleased.first,
-                                                unreleased.second,
-                                            )
-                                        }
+                                        prevSinglePos = pos
                                     }
+                                } finally {
+                                    longPressAutoScrollJob?.cancel()
+                                    isDraggingHandle = false
+                                    if (isPinching) {
+                                        isPinching = false
+                                        currentOnFontSizeChange(latestLiveFontSizeSp)
+                                    }
+                                    if (phase == GesturePhase.MOUSE_DRAG && lastMouseCell != null) {
+                                        dispatchMouseAtPos(
+                                            TerminalMouseButton.LEFT,
+                                            TerminalMouseAction.RELEASE,
+                                            lastMousePos,
+                                        )
+                                    }
+                                }
                             }
                         },
                 ) {
@@ -1300,6 +1546,7 @@ internal fun ConsoleCanvas(
                         palette = palette,
                         metrics = metrics,
                         glyphs = glyphs,
+                        rowRunCache = rowRunCache,
                         handleKnobRadiusPx = handleKnobRadiusPx,
                     )
                 }
@@ -1319,12 +1566,17 @@ internal fun ConsoleCanvas(
             if (activeSelection != null && !isDraggingHandle && !isPinching && !disconnected &&
                 canvasBoundsInWindow.width > 0f && canvasBoundsInWindow.height > 0f
             ) {
-                val resolvedLink = remember(activeSelection, frame.lines) {
-                    resolveSelectionLink(frame.lines, activeSelection)
+                val resolvedLink = remember(activeSelection, terminalFrame) {
+                    resolveSelectionLink(
+                        frame = terminalFrame,
+                        selection = activeSelection,
+                        extractText = currentOnExtractSelectionText,
+                        queryHyperlinkAt = currentOnGetHyperlinkAt,
+                    )
                 }
                 ConsoleSelectionActionOverlay(
                     selection = activeSelection,
-                    lines = frame.lines,
+                    frame = terminalFrame,
                     scrollOffsetPx = scrollState.scrollOffsetPx,
                     viewport = viewport,
                     canvasBoundsInWindow = canvasBoundsInWindow,
@@ -1332,12 +1584,11 @@ internal fun ConsoleCanvas(
                     resolvedLink = resolvedLink,
                     onCopy = {
                         val norm = activeSelection.normalized()
-                        val text = extractSelectionText(
-                            lines = frame.lines,
-                            startRow = norm.start.row,
-                            startCol = norm.start.col,
-                            endRow = norm.end.row,
-                            endCol = norm.end.col,
+                        val text = currentOnExtractSelectionText(
+                            norm.start.row,
+                            norm.start.col,
+                            norm.end.row,
+                            norm.end.col,
                         )
                         if (text.isNotEmpty()) {
                             scope.launch {
@@ -1351,20 +1602,20 @@ internal fun ConsoleCanvas(
                             }
                             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         }
-                        updateSelection(null, frame.lines)
+                        updateSelection(null, terminalFrame)
                     },
                     onPaste = {
-                        updateSelection(null, frame.lines)
+                        updateSelection(null, terminalFrame)
                         currentOnPaste()
                     },
                     onSelectAll = {
-                        createSelectAllSelection(frame.lines)?.let { all ->
-                            updateSelection(all, frame.lines)
+                        createSelectAllSelection(terminalFrame)?.let { all ->
+                            updateSelection(all, terminalFrame)
                         }
                     },
                     onOpenLink = resolvedLink?.let { url ->
                         {
-                            updateSelection(null, frame.lines)
+                            updateSelection(null, terminalFrame)
                             openTerminalHttpLink(context, url)
                         }
                     },
@@ -1386,50 +1637,47 @@ internal fun ConsoleCanvas(
     }
 }
 
-/** 跟踪上一帧的顶部可见行 ID 与布局特征，用于历史满 3000 行裁切时保持阅读位置稳定。 */
+/** 跟踪上一帧的顶部可见行 128-bit ID 与布局特征，用于历史满载裁切时保持阅读位置与选区稳定。 */
 private class FrameAnchorTracker {
     var initialized = false
-    var lastFirstLineId: Long? = null
-    var lastTopLineId: Long? = null
-    var lastTopLineIndex: Int = 0
+    var lastTopRowId: TerminalRowId? = null
+    var lastTopAbsRow: Int = 0
+    var lastTotalRows: Int = 0
     var lastCellHeightPx: Float = 0f
     var lastAltScreen: Boolean = false
     var lastCols: Int = 0
 
     fun computeTopLineDelta(
-        scrollOffsetPx: Float,
-        previousCellHeightPx: Float,
-        newLines: List<TerminalScreenBuffer.RenderLine>,
+        newFrame: TerminalFrame,
         keepBottomAnchored: Boolean,
     ): Int {
-        if (!initialized || keepBottomAnchored || newLines.isEmpty() || previousCellHeightPx <= 0f) return 0
-        val newFirstId = newLines.firstOrNull()?.id
-        if (newFirstId == lastFirstLineId) return 0
-        val anchorId = lastTopLineId ?: return 0
-        val newIdx = newLines.indexOfFirst { it.id == anchorId }
-        if (newIdx < 0) return 0
-        return newIdx - lastTopLineIndex
+        if (!initialized || keepBottomAnchored || newFrame.rows.isEmpty()) return 0
+        val anchorId = lastTopRowId ?: return 0
+        if (anchorId.low == 0L && anchorId.high == 0L) return 0
+        val matched = newFrame.rows.firstOrNull { it.idLow == anchorId.low && it.idHigh == anchorId.high }
+            ?: return 0
+        return matched.absoluteRow - lastTopAbsRow
     }
 
     fun record(
-        lines: List<TerminalScreenBuffer.RenderLine>,
+        frame: TerminalFrame,
         scrollOffsetPx: Float,
         cellHeightPx: Float,
-        altScreen: Boolean,
         cols: Int,
     ) {
         initialized = true
-        lastFirstLineId = lines.firstOrNull()?.id
+        lastTotalRows = frame.totalRows
         lastCellHeightPx = cellHeightPx
-        lastAltScreen = altScreen
+        lastAltScreen = frame.alternateScreenActive
         lastCols = cols
-        if (lines.isNotEmpty() && cellHeightPx > 0f) {
-            val topIndex = (scrollOffsetPx / cellHeightPx).toInt().coerceIn(0, lines.lastIndex)
-            lastTopLineIndex = topIndex
-            lastTopLineId = lines[topIndex].id
+        if (frame.rows.isNotEmpty() && cellHeightPx > 0f) {
+            val topAbsRow = (scrollOffsetPx / cellHeightPx).toInt().coerceIn(0, (frame.totalRows - 1).coerceAtLeast(0))
+            val topRow = frame.rowByAbsoluteRow(topAbsRow) ?: frame.rows.first()
+            lastTopAbsRow = topRow.absoluteRow
+            lastTopRowId = topRow.rowId
         } else {
-            lastTopLineIndex = 0
-            lastTopLineId = null
+            lastTopAbsRow = 0
+            lastTopRowId = null
         }
     }
 }
@@ -1446,53 +1694,73 @@ private fun DrawScope.drawConsoleFrame(
     palette: ConsolePalette,
     metrics: ConsoleCellMetrics,
     glyphs: ConsoleGlyphCache,
+    rowRunCache: ConsoleRowRunCache,
     handleKnobRadiusPx: Float,
 ) {
-    val lines = frame.lines
-    if (lines.isEmpty()) return
+    val tf = frame.terminal
+    if (tf.rows.isEmpty() || tf.totalRows <= 0) return
+
+    val baseFg = if (tf.defaultFgArgb != 0) Color(tf.defaultFgArgb) else palette.foreground
+    val baseBg = if (tf.defaultBgArgb != 0) Color(tf.defaultBgArgb) else palette.background
+    val screenFg = if (tf.reverseVideo) baseBg else baseFg
+    val screenBg = if (tf.reverseVideo) baseFg else baseBg
+    val cursorColor = if (tf.hasCursorColor && tf.cursorArgb != 0) Color(tf.cursorArgb) else screenFg
+
+    if (tf.reverseVideo) {
+        drawRect(color = screenBg)
+    }
 
     val visibleRows = visibleRowRange(
-        lineCount = lines.size,
+        lineCount = tf.totalRows,
         scrollOffsetPx = scrollOffsetPx,
         viewportHeightPx = size.height,
         cellHeightPx = metrics.height,
     )
     if (visibleRows.isEmpty()) return
 
-    val cursorLineIndex = lines.size - frame.screenRows + frame.cursorRow
+    val cursorAbsRow = if (tf.cursorViewportRow >= 0) tf.viewportTopRow + tf.cursorViewportRow else -1
+    val cursorDrawCol = if (tf.cursorWideTail && tf.cursorViewportCol > 0) {
+        tf.cursorViewportCol - 1
+    } else {
+        tf.cursorViewportCol
+    }
     val normalizedSelection = selection?.normalized()
     val horizontalPad = viewport.horizontalPaddingPx
+    val strokeWidth = maxOf(1.dp.toPx(), metrics.height * 0.055f)
 
-    for (rowIndex in visibleRows) {
-        val line = lines[rowIndex]
-        val cells = line.cells
+    for (rIndex in tf.rows.indices) {
+        val row = tf.rows[rIndex]
+        val rowIndex = row.absoluteRow
+        if (rowIndex !in visibleRows) continue
+
         val rowTop = rowIndex * metrics.height - scrollOffsetPx
-        val onCursorLine = connected && rowIndex == cursorLineIndex
+        val onCursorLine = connected && rowIndex == cursorAbsRow
         val focusedBlockCursorCol = if (
             onCursorLine &&
-            frame.cursorVisible &&
+            tf.cursorVisible &&
             isFocused &&
-            frame.cursorStyle == TerminalScreenBuffer.CursorStyle.BLOCK &&
-            frame.cursorCol in cells.indices
+            tf.cursorStyle == TerminalCursorStyle.BLOCK &&
+            cursorDrawCol in 0 until row.cols
         ) {
-            frame.cursorCol
+            cursorDrawCol
         } else {
             null
         }
 
         // 1. 合并绘制单元格背景色。
         drawRowBackgrounds(
-            cells = cells,
+            row = row,
             rowTop = rowTop,
             horizontalPaddingPx = horizontalPad,
-            palette = palette,
+            screenFg = screenFg,
+            screenBg = screenBg,
             metrics = metrics,
         )
 
         // 2. 绘制选区半透明主题高亮（置于背景之上、文字之下，保持字形清晰锐利）。
         if (normalizedSelection != null && rowIndex in normalizedSelection.start.row..normalizedSelection.end.row) {
             drawRowSelectionHighlight(
-                cells = cells,
+                row = row,
                 rowIndex = rowIndex,
                 selection = normalizedSelection,
                 rowTop = rowTop,
@@ -1502,88 +1770,105 @@ private fun DrawScope.drawConsoleFrame(
             )
         }
 
-        // 3. 若为聚焦方块光标，先铺光标底块，再让文本段在该格反色混色绘制。
+        // 3. 若为聚焦实心方块光标，先铺光标底块，再让该格字形按反色混色绘制。
         if (focusedBlockCursorCol != null) {
-            val cursorSpan = cellSpan(cells, focusedBlockCursorCol)
+            val cursorSpan = row.cellSpan(focusedBlockCursorCol)
             drawRect(
-                color = palette.foreground.copy(alpha = cursorAlpha),
+                color = cursorColor.copy(alpha = cursorAlpha),
                 topLeft = Offset(horizontalPad + focusedBlockCursorCol * metrics.width, rowTop),
                 size = Size(cursorSpan * metrics.width, metrics.height),
             )
         }
 
-        // 4. 按样式分段合并绘制文本（宽字符/非等宽/方块光标回退按单元格精确对齐）。
-        val runs = buildLineTextRuns(cells, blockCursorCol = focusedBlockCursorCol)
+        // 4. 按样式分段合并绘制文本及完整装饰（含波浪下划线、自定义下划线色、删除线、上划线）。
+        val runs = if (focusedBlockCursorCol == null) {
+            rowRunCache.textRunsFor(row)
+        } else {
+            buildLineTextRuns(row, blockCursorCol = focusedBlockCursorCol)
+        }
         for (i in runs.indices) {
             val run = runs[i]
-            val (baseForeground, _) = resolveColors(run.style, palette)
+            val (baseForeground, _) = resolveCellColors(run.style, screenFg, screenBg)
             val foreground = if (focusedBlockCursorCol != null && run.startCol == focusedBlockCursorCol) {
-                lerp(baseForeground, palette.background, cursorAlpha)
+                lerp(baseForeground, screenBg, cursorAlpha)
             } else {
                 baseForeground
             }
             val x = horizontalPad + run.startCol * metrics.width
-            val decoration = resolveDecoration(run.style)
-            val canMerge = run.mergeableAscii &&
-                run.spanCols > 1 &&
-                glyphs.isAsciiMonospace(run.style.bold, run.style.italic)
-            if (canMerge) {
-                val layout = glyphs.runLayout(run.text, run.style.bold, run.style.italic)
-                val measuredWidth = if (layout.lineCount > 0) {
-                    layout.getLineRight(0)
-                } else {
-                    layout.size.width.toFloat()
-                }
-                if (canDrawMergedRun(measuredWidth, run.spanCols, metrics.width)) {
-                    val top = rowTop + (metrics.baseline - layout.firstBaseline)
-                    drawText(
-                        textLayoutResult = layout,
-                        color = foreground,
-                        topLeft = Offset(x, top),
-                        textDecoration = decoration,
-                    )
-                    continue
-                }
-                // 实测宽度偏离网格列宽：回退逐单元格精确绘制。
-                for (offset in 0 until run.spanCols) {
-                    val cell = cells[run.startCol + offset]
-                    if (cell.text.isNotBlank() || decoration != null) {
-                        drawSingleGlyph(
-                            text = cell.text,
-                            style = run.style,
-                            color = foreground,
-                            x = horizontalPad + (run.startCol + offset) * metrics.width,
-                            rowTop = rowTop,
-                            cellWidth = metrics.width,
-                            decoration = decoration,
-                            metrics = metrics,
-                            glyphs = glyphs,
-                        )
+            val runWidth = run.spanCols * metrics.width
+
+            if (!run.style.isInvisible && run.text.isNotBlank()) {
+                val canMerge = run.mergeableAscii &&
+                    run.spanCols > 1 &&
+                    glyphs.isAsciiMonospace(run.style.isBold, run.style.isItalic)
+                if (canMerge) {
+                    val layout = glyphs.runLayout(run.text, run.style.isBold, run.style.isItalic)
+                    val measuredWidth = if (layout.lineCount > 0) {
+                        layout.getLineRight(0)
+                    } else {
+                        layout.size.width.toFloat()
                     }
+                    if (canDrawMergedRun(measuredWidth, run.spanCols, metrics.width)) {
+                        val top = rowTop + (metrics.baseline - layout.firstBaseline)
+                        drawText(
+                            textLayoutResult = layout,
+                            color = foreground,
+                            topLeft = Offset(x, top),
+                        )
+                    } else {
+                        // 实测宽度偏离网格列宽：回退逐单元格精确绘制。
+                        for (offset in 0 until run.spanCols) {
+                            val ch = run.text[offset]
+                            if (ch != ' ') {
+                                drawSingleGlyph(
+                                    text = ch.toString(),
+                                    bold = run.style.isBold,
+                                    italic = run.style.isItalic,
+                                    color = foreground,
+                                    x = horizontalPad + (run.startCol + offset) * metrics.width,
+                                    rowTop = rowTop,
+                                    cellWidth = metrics.width,
+                                    metrics = metrics,
+                                    glyphs = glyphs,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    drawSingleGlyph(
+                        text = run.text,
+                        bold = run.style.isBold,
+                        italic = run.style.isItalic,
+                        color = foreground,
+                        x = x,
+                        rowTop = rowTop,
+                        cellWidth = runWidth,
+                        metrics = metrics,
+                        glyphs = glyphs,
+                    )
                 }
-            } else {
-                drawSingleGlyph(
-                    text = run.text,
+            }
+
+            if (run.style.hasDecoration) {
+                drawRunDecorations(
                     style = run.style,
-                    color = foreground,
-                    x = x,
+                    foreground = foreground,
+                    startX = x,
+                    width = runWidth,
                     rowTop = rowTop,
-                    cellWidth = run.spanCols * metrics.width,
-                    decoration = decoration,
+                    strokeWidth = strokeWidth,
                     metrics = metrics,
-                    glyphs = glyphs,
                 )
             }
         }
 
         // 5. OSC 8 超链接克制细下划线。
-        val hyperlinkSpans = buildHyperlinkSpans(cells)
+        val hyperlinkSpans = rowRunCache.hyperlinkSpansFor(row)
         if (hyperlinkSpans.isNotEmpty()) {
-            val strokeWidth = 1.dp.toPx().coerceAtLeast(1f)
             val lineY = rowTop + (metrics.baseline + 2.dp.toPx()).coerceAtMost(metrics.height - strokeWidth)
             for (i in hyperlinkSpans.indices) {
                 val span = hyperlinkSpans[i]
-                val (fg, _) = resolveColors(span.style, palette)
+                val (fg, _) = resolveCellColors(span.style, screenFg, screenBg)
                 val startX = horizontalPad + span.startCol * metrics.width
                 val endX = startX + span.spanCols * metrics.width
                 drawLine(
@@ -1595,29 +1880,31 @@ private fun DrawScope.drawConsoleFrame(
             }
         }
 
-        // 6. 非聚焦方块光标描边 / UNDERLINE / BAR 光标形态。
-        if (onCursorLine && frame.cursorVisible && frame.cursorCol in cells.indices) {
+        // 6. 非聚焦方块光标描边 / HOLLOW / UNDERLINE / BAR 光标形态。
+        if (onCursorLine && tf.cursorVisible && cursorDrawCol in 0 until row.cols) {
             drawCursorOverlay(
-                cells = cells,
-                cursorCol = frame.cursorCol,
-                cursorStyle = frame.cursorStyle,
+                row = row,
+                cursorCol = cursorDrawCol,
+                cursorStyle = tf.cursorStyle,
                 isFocused = isFocused,
                 cursorAlpha = cursorAlpha,
                 rowTop = rowTop,
                 horizontalPaddingPx = horizontalPad,
-                palette = palette,
+                cursorColor = cursorColor,
                 metrics = metrics,
             )
         }
 
         // 7. 输入法组字预览覆盖在光标处。
-        if (onCursorLine && composing.isNotEmpty()) {
+        if (onCursorLine && composing.isNotEmpty() && cursorDrawCol >= 0) {
             drawComposing(
                 composing = composing,
-                col = frame.cursorCol,
+                col = cursorDrawCol,
                 rowTop = rowTop,
                 horizontalPaddingPx = horizontalPad,
-                palette = palette,
+                screenBg = screenBg,
+                composingColor = palette.composing,
+                strokeWidth = strokeWidth,
                 metrics = metrics,
                 glyphs = glyphs,
             )
@@ -1628,7 +1915,7 @@ private fun DrawScope.drawConsoleFrame(
     if (normalizedSelection != null) {
         drawSelectionHandles(
             selection = normalizedSelection,
-            lines = lines,
+            frame = tf,
             scrollOffsetPx = scrollOffsetPx,
             viewport = viewport,
             palette = palette,
@@ -1638,35 +1925,36 @@ private fun DrawScope.drawConsoleFrame(
 }
 
 private fun DrawScope.drawRowBackgrounds(
-    cells: List<TerminalScreenBuffer.Cell>,
+    row: TerminalRow,
     rowTop: Float,
     horizontalPaddingPx: Float,
-    palette: ConsolePalette,
+    screenFg: Color,
+    screenBg: Color,
     metrics: ConsoleCellMetrics,
 ) {
+    val cols = row.cols
     var col = 0
-    while (col < cells.size) {
-        val cell = cells[col]
-        if (cell.continuation) {
+    while (col < cols) {
+        if (row.isSpacerTail(col)) {
             col++
             continue
         }
-        val (_, bg) = resolveColors(cell.style, palette)
+        val (_, bg) = resolveCellColorsAt(row, col, screenFg, screenBg)
+        val span = row.cellSpan(col)
         if (bg == Color.Unspecified) {
-            col += cellSpan(cells, col)
+            col += span
             continue
         }
         val startCol = col
-        var endCol = col + cellSpan(cells, col)
-        while (endCol < cells.size) {
-            val next = cells[endCol]
-            if (next.continuation) {
+        var endCol = col + span
+        while (endCol < cols) {
+            if (row.isSpacerTail(endCol)) {
                 endCol++
                 continue
             }
-            val (_, nextBg) = resolveColors(next.style, palette)
+            val (_, nextBg) = resolveCellColorsAt(row, endCol, screenFg, screenBg)
             if (nextBg != bg) break
-            endCol += cellSpan(cells, endCol)
+            endCol += row.cellSpan(endCol)
         }
         drawRect(
             color = bg,
@@ -1678,7 +1966,7 @@ private fun DrawScope.drawRowBackgrounds(
 }
 
 private fun DrawScope.drawRowSelectionHighlight(
-    cells: List<TerminalScreenBuffer.Cell>,
+    row: TerminalRow,
     rowIndex: Int,
     selection: ConsoleSelection,
     rowTop: Float,
@@ -1686,11 +1974,11 @@ private fun DrawScope.drawRowSelectionHighlight(
     palette: ConsolePalette,
     metrics: ConsoleCellMetrics,
 ) {
-    if (cells.isEmpty()) return
+    if (row.cols <= 0) return
     val rawFrom = if (rowIndex == selection.start.row) selection.start.col else 0
-    val rawTo = if (rowIndex == selection.end.row) selection.end.col else cells.lastIndex
-    val from = alignStartColForWideChar(cells, rawFrom)
-    val to = alignEndColForWideChar(cells, rawTo)
+    val rawTo = if (rowIndex == selection.end.row) selection.end.col else row.cols - 1
+    val from = alignStartColForWideChar(row, rawFrom)
+    val to = alignEndColForWideChar(row, rawTo)
     if (from > to) return
     val corner = 2.dp.toPx()
     drawRoundRect(
@@ -1701,26 +1989,119 @@ private fun DrawScope.drawRowSelectionHighlight(
     )
 }
 
+private fun DrawScope.drawRunDecorations(
+    style: TerminalCellStyleKey,
+    foreground: Color,
+    startX: Float,
+    width: Float,
+    rowTop: Float,
+    strokeWidth: Float,
+    metrics: ConsoleCellMetrics,
+) {
+    val endX = startX + width
+    val ulStyle = style.underlineStyle
+    if (ulStyle != TerminalUnderlineStyle.NONE) {
+        val ulColor = if (style.ulArgb != 0) Color(style.ulArgb) else foreground
+        val ulY = rowTop + (metrics.baseline + 2.dp.toPx()).coerceAtMost(metrics.height - strokeWidth)
+        when (ulStyle) {
+            TerminalUnderlineStyle.NONE -> Unit
+            TerminalUnderlineStyle.SINGLE -> drawLine(
+                color = ulColor,
+                start = Offset(startX, ulY),
+                end = Offset(endX, ulY),
+                strokeWidth = strokeWidth,
+            )
+            TerminalUnderlineStyle.DOUBLE -> {
+                val gap = (strokeWidth * 1.8f).coerceAtLeast(1.5f)
+                val upperY = (ulY - gap * 0.5f).coerceAtLeast(rowTop + strokeWidth)
+                val lowerY = (ulY + gap * 0.5f).coerceAtMost(rowTop + metrics.height - strokeWidth * 0.5f)
+                drawLine(color = ulColor, start = Offset(startX, upperY), end = Offset(endX, upperY), strokeWidth = strokeWidth)
+                drawLine(color = ulColor, start = Offset(startX, lowerY), end = Offset(endX, lowerY), strokeWidth = strokeWidth)
+            }
+            TerminalUnderlineStyle.CURLY -> {
+                val amplitude = maxOf(1.25.dp.toPx(), metrics.height * 0.075f)
+                val halfWave = maxOf(2.5.dp.toPx(), metrics.width * 0.35f)
+                val waveCenterY = ulY.coerceIn(
+                    rowTop + amplitude + strokeWidth,
+                    rowTop + metrics.height - amplitude - strokeWidth * 0.5f,
+                )
+                val wavePath = Path().apply {
+                    moveTo(startX, waveCenterY)
+                    var x = startX
+                    var up = true
+                    while (x < endX) {
+                        val nextX = (x + halfWave).coerceAtMost(endX)
+                        val midX = (x + nextX) * 0.5f
+                        val ctrlY = if (up) waveCenterY - amplitude else waveCenterY + amplitude
+                        quadraticTo(midX, ctrlY, nextX, waveCenterY)
+                        x = nextX
+                        up = !up
+                    }
+                }
+                drawPath(
+                    path = wavePath,
+                    color = ulColor,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+            TerminalUnderlineStyle.DOTTED -> drawLine(
+                color = ulColor,
+                start = Offset(startX, ulY),
+                end = Offset(endX, ulY),
+                strokeWidth = strokeWidth,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(strokeWidth, strokeWidth * 1.6f), 0f),
+            )
+            TerminalUnderlineStyle.DASHED -> drawLine(
+                color = ulColor,
+                start = Offset(startX, ulY),
+                end = Offset(endX, ulY),
+                strokeWidth = strokeWidth,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(strokeWidth * 3.2f, strokeWidth * 2.0f), 0f),
+            )
+        }
+    }
+
+    if (style.isStrikethrough) {
+        val strikeY = rowTop + metrics.height * 0.52f
+        drawLine(
+            color = foreground,
+            start = Offset(startX, strikeY),
+            end = Offset(endX, strikeY),
+            strokeWidth = strokeWidth,
+        )
+    }
+
+    if (style.isOverline) {
+        val overY = rowTop + strokeWidth * 0.5f
+        drawLine(
+            color = foreground,
+            start = Offset(startX, overY),
+            end = Offset(endX, overY),
+            strokeWidth = strokeWidth,
+        )
+    }
+}
+
 private fun DrawScope.drawCursorOverlay(
-    cells: List<TerminalScreenBuffer.Cell>,
+    row: TerminalRow,
     cursorCol: Int,
-    cursorStyle: TerminalScreenBuffer.CursorStyle,
+    cursorStyle: TerminalCursorStyle,
     isFocused: Boolean,
     cursorAlpha: Float,
     rowTop: Float,
     horizontalPaddingPx: Float,
-    palette: ConsolePalette,
+    cursorColor: Color,
     metrics: ConsoleCellMetrics,
 ) {
-    val span = cellSpan(cells, cursorCol)
+    val span = row.cellSpan(cursorCol)
     val x = horizontalPaddingPx + cursorCol * metrics.width
     val cellWidth = span * metrics.width
     when (cursorStyle) {
-        TerminalScreenBuffer.CursorStyle.BLOCK -> {
+        TerminalCursorStyle.BLOCK -> {
             if (!isFocused) {
                 val stroke = 1.dp.toPx().coerceAtLeast(1f)
                 drawRect(
-                    color = palette.foreground.copy(alpha = 0.55f),
+                    color = cursorColor.copy(alpha = 0.55f),
                     topLeft = Offset(x + stroke * 0.5f, rowTop + stroke * 0.5f),
                     size = Size(
                         (cellWidth - stroke).coerceAtLeast(1f),
@@ -1730,18 +2111,30 @@ private fun DrawScope.drawCursorOverlay(
                 )
             }
         }
-        TerminalScreenBuffer.CursorStyle.UNDERLINE -> {
+        TerminalCursorStyle.HOLLOW -> {
+            val stroke = 1.2.dp.toPx().coerceAtLeast(1f)
+            drawRect(
+                color = cursorColor.copy(alpha = if (isFocused) cursorAlpha else 0.55f),
+                topLeft = Offset(x + stroke * 0.5f, rowTop + stroke * 0.5f),
+                size = Size(
+                    (cellWidth - stroke).coerceAtLeast(1f),
+                    (metrics.height - stroke).coerceAtLeast(1f),
+                ),
+                style = Stroke(width = stroke),
+            )
+        }
+        TerminalCursorStyle.UNDERLINE -> {
             val thickness = maxOf(2.dp.toPx(), metrics.height * 0.12f)
             drawRect(
-                color = palette.foreground.copy(alpha = if (isFocused) cursorAlpha else 0.45f),
+                color = cursorColor.copy(alpha = if (isFocused) cursorAlpha else 0.45f),
                 topLeft = Offset(x, rowTop + metrics.height - thickness),
                 size = Size(cellWidth, thickness),
             )
         }
-        TerminalScreenBuffer.CursorStyle.BAR -> {
+        TerminalCursorStyle.BAR -> {
             val barWidth = maxOf(2.dp.toPx(), metrics.width * 0.18f)
             drawRect(
-                color = palette.foreground.copy(alpha = if (isFocused) cursorAlpha else 0.45f),
+                color = cursorColor.copy(alpha = if (isFocused) cursorAlpha else 0.45f),
                 topLeft = Offset(x, rowTop),
                 size = Size(barWidth, metrics.height),
             )
@@ -1751,25 +2144,25 @@ private fun DrawScope.drawCursorOverlay(
 
 private fun DrawScope.drawSingleGlyph(
     text: String,
-    style: SgrStyle,
+    bold: Boolean,
+    italic: Boolean,
     color: Color,
     x: Float,
     rowTop: Float,
     cellWidth: Float,
-    decoration: TextDecoration?,
     metrics: ConsoleCellMetrics,
     glyphs: ConsoleGlyphCache,
 ) {
-    val layout = glyphs.layout(text, style.bold, style.italic)
+    val layout = glyphs.layout(text, bold, italic)
     val glyphWidth = layout.size.width.toFloat()
     val top = rowTop + (metrics.baseline - layout.firstBaseline)
     if (glyphWidth > cellWidth * GLYPH_OVERFLOW_TOLERANCE) {
         scale(scaleX = cellWidth / glyphWidth, scaleY = 1f, pivot = Offset(x, rowTop)) {
-            drawText(layout, color = color, topLeft = Offset(x, top), textDecoration = decoration)
+            drawText(layout, color = color, topLeft = Offset(x, top))
         }
     } else {
         val inset = ((cellWidth - glyphWidth) / 2f).coerceAtLeast(0f)
-        drawText(layout, color = color, topLeft = Offset(x + inset, top), textDecoration = decoration)
+        drawText(layout, color = color, topLeft = Offset(x + inset, top))
     }
 }
 
@@ -1779,7 +2172,9 @@ private fun DrawScope.drawComposing(
     col: Int,
     rowTop: Float,
     horizontalPaddingPx: Float,
-    palette: ConsolePalette,
+    screenBg: Color,
+    composingColor: Color,
+    strokeWidth: Float,
     metrics: ConsoleCellMetrics,
     glyphs: ConsoleGlyphCache,
 ) {
@@ -1790,17 +2185,26 @@ private fun DrawScope.drawComposing(
         val value = String(Character.toChars(codePoint))
         val span = terminalCharWidth(codePoint).coerceAtLeast(1)
         val cellWidth = span * metrics.width
-        drawRect(palette.background, topLeft = Offset(x, rowTop), size = Size(cellWidth, metrics.height))
+        drawRect(screenBg, topLeft = Offset(x, rowTop), size = Size(cellWidth, metrics.height))
         drawSingleGlyph(
             text = value,
-            style = COMPOSING_STYLE,
-            color = palette.composing,
+            bold = false,
+            italic = false,
+            color = composingColor,
             x = x,
             rowTop = rowTop,
             cellWidth = cellWidth,
-            decoration = TextDecoration.Underline,
             metrics = metrics,
             glyphs = glyphs,
+        )
+        drawRunDecorations(
+            style = COMPOSING_STYLE,
+            foreground = composingColor,
+            startX = x,
+            width = cellWidth,
+            rowTop = rowTop,
+            strokeWidth = strokeWidth,
+            metrics = metrics,
         )
         x += cellWidth
         index += Character.charCount(codePoint)
@@ -1817,19 +2221,17 @@ private data class SelectionHandleGeometry(
 
 private fun computeSelectionHandleGeometries(
     selection: ConsoleSelection,
-    lines: List<TerminalScreenBuffer.RenderLine>,
+    frame: TerminalFrame,
     scrollOffsetPx: Float,
     viewport: ConsoleViewportMetrics,
     knobRadiusPx: Float,
 ): Pair<SelectionHandleGeometry, SelectionHandleGeometry>? {
-    if (lines.isEmpty()) return null
+    if (frame.totalRows <= 0 || frame.cols <= 0) return null
     val norm = selection.normalized()
-    if (norm.start.row !in lines.indices || norm.end.row !in lines.indices) return null
+    if (norm.start.row !in 0 until frame.totalRows || norm.end.row !in 0 until frame.totalRows) return null
 
-    val startCells = lines[norm.start.row].cells
-    val endCells = lines[norm.end.row].cells
-    val startCol = alignStartColForWideChar(startCells, norm.start.col)
-    val endCol = alignEndColForWideChar(endCells, norm.end.col)
+    val startCol = alignStartColForWideChar(frame.rowByAbsoluteRow(norm.start.row), norm.start.col, frame.cols)
+    val endCol = alignEndColForWideChar(frame.rowByAbsoluteRow(norm.end.row), norm.end.col, frame.cols)
 
     val (startX, startTop) = cellTopLeftPx(norm.start.row, startCol, scrollOffsetPx, viewport)
     val startBottom = startTop + viewport.cellHeightPx
@@ -1860,7 +2262,7 @@ private fun computeSelectionHandleGeometries(
 private fun hitTestSelectionHandle(
     pointerPos: Offset,
     selection: ConsoleSelection,
-    lines: List<TerminalScreenBuffer.RenderLine>,
+    frame: TerminalFrame,
     scrollOffsetPx: Float,
     viewport: ConsoleViewportMetrics,
     knobRadiusPx: Float,
@@ -1868,7 +2270,7 @@ private fun hitTestSelectionHandle(
 ): ConsoleSelectionHandle? {
     val (startGeo, endGeo) = computeSelectionHandleGeometries(
         selection = selection,
-        lines = lines,
+        frame = frame,
         scrollOffsetPx = scrollOffsetPx,
         viewport = viewport,
         knobRadiusPx = knobRadiusPx,
@@ -1890,7 +2292,7 @@ private fun hitTestSelectionHandle(
 
 private fun DrawScope.drawSelectionHandles(
     selection: ConsoleSelection,
-    lines: List<TerminalScreenBuffer.RenderLine>,
+    frame: TerminalFrame,
     scrollOffsetPx: Float,
     viewport: ConsoleViewportMetrics,
     palette: ConsolePalette,
@@ -1898,7 +2300,7 @@ private fun DrawScope.drawSelectionHandles(
 ) {
     val (startGeo, endGeo) = computeSelectionHandleGeometries(
         selection = selection,
-        lines = lines,
+        frame = frame,
         scrollOffsetPx = scrollOffsetPx,
         viewport = viewport,
         knobRadiusPx = knobRadiusPx,
@@ -1936,7 +2338,7 @@ private fun DrawScope.drawSelectionHandles(
 @Composable
 private fun ConsoleSelectionActionOverlay(
     selection: ConsoleSelection,
-    lines: List<TerminalScreenBuffer.RenderLine>,
+    frame: TerminalFrame,
     scrollOffsetPx: Float,
     viewport: ConsoleViewportMetrics,
     canvasBoundsInWindow: Rect,
@@ -1961,10 +2363,8 @@ private fun ConsoleSelectionActionOverlay(
     }
 
     val norm = selection.normalized()
-    val startCells = lines.getOrNull(norm.start.row)?.cells.orEmpty()
-    val endCells = lines.getOrNull(norm.end.row)?.cells.orEmpty()
-    val startCol = alignStartColForWideChar(startCells, norm.start.col)
-    val endCol = alignEndColForWideChar(endCells, norm.end.col)
+    val startCol = alignStartColForWideChar(frame.rowByAbsoluteRow(norm.start.row), norm.start.col, frame.cols)
+    val endCol = alignEndColForWideChar(frame.rowByAbsoluteRow(norm.end.row), norm.end.col, frame.cols)
 
     val (startX, startTop) = cellTopLeftPx(norm.start.row, startCol, scrollOffsetPx, viewport)
     val (endCellLeft, endTop) = cellTopLeftPx(norm.end.row, endCol, scrollOffsetPx, viewport)
@@ -2141,26 +2541,48 @@ private fun openTerminalHttpLink(context: Context, rawUrl: String) {
     }
 }
 
-private fun cellSpan(cells: List<TerminalScreenBuffer.Cell>, col: Int): Int =
-    if (col + 1 < cells.size && cells[col + 1].continuation) 2 else 1
+/** 显式颜色优先，未指定时落到主题默认色；反显互换前景与背景，faint 以透明度衰减。 */
+private fun resolveCellColors(
+    style: TerminalCellStyleKey,
+    screenFg: Color,
+    screenBg: Color,
+): Pair<Color, Color> = resolveCellColorsRaw(
+    fgArgb = style.fgArgb,
+    bgArgb = style.bgArgb,
+    inverse = style.isInverse,
+    faint = style.isFaint,
+    screenFg = screenFg,
+    screenBg = screenBg,
+)
 
-private fun resolveDecoration(style: SgrStyle): TextDecoration? = when {
-    style.underline && style.strikethrough -> TextDecoration.combine(
-        listOf(TextDecoration.Underline, TextDecoration.LineThrough),
-    )
-    style.underline -> TextDecoration.Underline
-    style.strikethrough -> TextDecoration.LineThrough
-    else -> null
-}
+private fun resolveCellColorsAt(
+    row: TerminalRow,
+    col: Int,
+    screenFg: Color,
+    screenBg: Color,
+): Pair<Color, Color> = resolveCellColorsRaw(
+    fgArgb = row.fgArgb(col),
+    bgArgb = row.bgArgb(col),
+    inverse = row.isInverse(col),
+    faint = row.isFaint(col),
+    screenFg = screenFg,
+    screenBg = screenBg,
+)
 
-/** 显式颜色优先，未指定时落到主题默认色；反显互换前景与背景，dim 以透明度衰减。 */
-private fun resolveColors(style: SgrStyle, palette: ConsolePalette): Pair<Color, Color> {
-    val foreground = style.fg?.let { Color(it) } ?: palette.foreground
-    val background = style.bg?.let { Color(it) }
-    val (text, fill) = if (style.inverse) {
-        (background ?: palette.background) to foreground
+private fun resolveCellColorsRaw(
+    fgArgb: Int,
+    bgArgb: Int,
+    inverse: Boolean,
+    faint: Boolean,
+    screenFg: Color,
+    screenBg: Color,
+): Pair<Color, Color> {
+    val foreground = if (fgArgb != 0) Color(fgArgb) else screenFg
+    val background = if (bgArgb != 0) Color(bgArgb) else null
+    val (text, fill) = if (inverse) {
+        (background ?: screenBg) to foreground
     } else {
         foreground to (background ?: Color.Unspecified)
     }
-    return (if (style.dim) text.copy(alpha = text.alpha * DIM_ALPHA) else text) to fill
+    return (if (faint) text.copy(alpha = text.alpha * DIM_ALPHA) else text) to fill
 }

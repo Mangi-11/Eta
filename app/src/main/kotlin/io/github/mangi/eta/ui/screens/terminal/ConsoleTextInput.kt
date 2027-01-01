@@ -584,8 +584,8 @@ internal class ConsoleKeyDispatcher {
     }
 
     private fun emitUnicode(unicode: Int, modifiers: TerminalModifiers, sink: ConsoleInputSink) {
-        // Shift 已体现在字符本身（大写、符号），不再作为修饰传递。
-        val textModifiers = modifiers.copy(shift = false)
+        // 无 Ctrl/Alt 时 Shift 已体现在字符本身（大写、符号）；带 Ctrl/Alt 时保留 Shift 以支持 Kitty 键盘协议区分 Ctrl+Shift+字母。
+        val textModifiers = modifiers.copy(shift = (modifiers.ctrl || modifiers.alt) && modifiers.shift)
         val accent = pendingAccent
         if (accent != 0) {
             pendingAccent = 0

@@ -1,13 +1,17 @@
 package io.github.mangi.eta.ui.screens.terminal
 
-import io.github.mangi.eta.agent.terminal.SgrStyle
+import io.github.mangi.eta.agent.terminal.FallbackTerminalEngine
+import io.github.mangi.eta.agent.terminal.GhosttyFrameDecoder
+import io.github.mangi.eta.agent.terminal.GhosttyVtConstants
+import io.github.mangi.eta.agent.terminal.TerminalCellWide
+import io.github.mangi.eta.agent.terminal.TerminalCursorStyle
+import io.github.mangi.eta.agent.terminal.TerminalFrame
+import io.github.mangi.eta.agent.terminal.TerminalModifiers
 import io.github.mangi.eta.agent.terminal.TerminalMouseAction
 import io.github.mangi.eta.agent.terminal.TerminalMouseButton
-import io.github.mangi.eta.agent.terminal.TerminalModifiers
-import io.github.mangi.eta.agent.terminal.TerminalScreenBuffer
-import io.github.mangi.eta.agent.terminal.extractSelectionText
+import io.github.mangi.eta.agent.terminal.TerminalMouseTrackingMode
+import io.github.mangi.eta.agent.terminal.TerminalUnderlineStyle
 import io.github.mangi.eta.ui.state.ConsoleStore
-import io.github.mangi.eta.ui.state.encodeConsoleMouseEvent
 import io.github.mangi.eta.ui.state.snapshotConsoleFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,10 +21,27 @@ import org.junit.Test
 
 class ConsoleCanvasLogicTest {
 
-    private fun bufferLines(cols: Int, rows: Int, input: String, scrollback: Int = 500): List<TerminalScreenBuffer.RenderLine> {
-        val buf = TerminalScreenBuffer(cols, rows, maxScrollback = scrollback)
-        buf.process(input)
-        return buf.renderLines()
+    private fun engineWithInput(
+        cols: Int,
+        rows: Int,
+        input: String,
+        scrollback: Int = 500,
+    ): FallbackTerminalEngine {
+        val engine = FallbackTerminalEngine(cols, rows, maxScrollbackLines = scrollback)
+        engine.write(input.toByteArray(Charsets.UTF_8))
+        return engine
+    }
+
+    private fun frameOf(
+        cols: Int,
+        rows: Int,
+        input: String,
+        scrollback: Int = 500,
+        overscan: Int = 64,
+    ): Pair<FallbackTerminalEngine, TerminalFrame> {
+        val engine = engineWithInput(cols, rows, input, scrollback)
+        val frame = engine.snapshotFrame(overscanAbove = overscan, overscanBelow = overscan, onlyIfDirty = false)!!
+        return engine to frame
     }
 
     // --- 字号缩放与网格尺寸 ---
@@ -58,19 +79,22 @@ class ConsoleCanvasLogicTest {
     // --- 坐标 <-> 行列映射与可视切片 ---
 
     @Test
-    fun visibleRowRangeSlicesOnlyViewportLines() {
+    fun visibleRowRangeAndTargetViewportTopRowMapDeterministically() {
         assertEquals(IntRange.EMPTY, visibleRowRange(0, 0f, 500f, 20f))
         assertEquals(0..24, visibleRowRange(100, scrollOffsetPx = 0f, viewportHeightPx = 500f, cellHeightPx = 20f))
         assertEquals(0..25, visibleRowRange(100, scrollOffsetPx = 5f, viewportHeightPx = 500f, cellHeightPx = 20f))
         assertEquals(75..99, visibleRowRange(100, scrollOffsetPx = 1500f, viewportHeightPx = 500f, cellHeightPx = 20f))
-        // 超大 3000+ 行历史只绘制视口切片。
         val slice = visibleRowRange(3024, scrollOffsetPx = 60_000f, viewportHeightPx = 480f, cellHeightPx = 20f)
         assertEquals(3000..3023, slice)
+
+        assertEquals(0, computeTargetViewportTopRow(0f, 20f, 100))
+        assertEquals(2, computeTargetViewportTopRow(59.9f, 20f, 100))
+        assertEquals(100, computeTargetViewportTopRow(9999f, 20f, 100))
     }
 
     @Test
     fun pixelToDocumentCellAndCellTopLeftRoundTrip() {
-        val lines = bufferLines(cols = 20, rows = 10, input = "0123456789\r\nabcdefghij")
+        val (engine, frame) = frameOf(cols = 20, rows = 10, input = "0123456789\r\nabcdefghij")
         val viewport = ConsoleViewportMetrics(
             viewportWidthPx = 216f,
             viewportHeightPx = 200f,
@@ -83,13 +107,14 @@ class ConsoleCanvasLogicTest {
         assertEquals(78f, x, 0.001f)
         assertEquals(60f, y, 0.001f)
 
-        val mapped = pixelToDocumentCell(x + 3f, y + 10f, scrollOffset, viewport, lines)
+        val mapped = pixelToDocumentCell(x + 3f, y + 10f, scrollOffset, viewport, frame)
         assertEquals(ConsoleCellPos(row = 5, col = 7), mapped)
 
         // 越界像素钳位到合法单元格范围。
-        assertEquals(ConsoleCellPos(row = 0, col = 0), pixelToDocumentCell(-50f, -100f, 0f, viewport, lines))
-        assertEquals(ConsoleCellPos(row = 9, col = 19), pixelToDocumentCell(999f, 999f, 0f, viewport, lines))
-        assertNull(pixelToDocumentCell(10f, 10f, 0f, viewport, emptyList()))
+        assertEquals(ConsoleCellPos(row = 0, col = 0), pixelToDocumentCell(-50f, -100f, 0f, viewport, frame))
+        assertEquals(ConsoleCellPos(row = 9, col = 19), pixelToDocumentCell(999f, 999f, 0f, viewport, frame))
+        assertNull(pixelToDocumentCell(10f, 10f, 0f, viewport, TerminalFrame.EMPTY))
+        engine.close()
     }
 
     @Test
@@ -101,7 +126,6 @@ class ConsoleCanvasLogicTest {
             cellWidthPx = 10f,
             cellHeightPx = 20f,
         )
-        // 历史 76 行 + 当前屏 24 行 = 总 100 行，滚到底部时 scrollOffset = 76 * 20 = 1520
         val scrollAtBottom = 76 * 20f
         assertEquals(
             1 to 1,
@@ -115,6 +139,44 @@ class ConsoleCanvasLogicTest {
             80 to 24,
             pixelToScreenCoords1Based(9999f, 9999f, scrollAtBottom, viewport, totalLines = 100, screenRows = 24, screenCols = 80),
         )
+    }
+
+    @Test
+    fun computeMousePixelGeometryIncludesPaddingSoRightAndBottomEdgeClicksAreNotDropped() {
+        // 80 列 * 10px = 800px，左右各 8px padding，画布宽 816px、高 495px（24 行 * 20px = 480px，顶部或底部留白 15px）
+        val viewport = ConsoleViewportMetrics(
+            viewportWidthPx = 816f,
+            viewportHeightPx = 495f,
+            horizontalPaddingPx = 8f,
+            cellWidthPx = 10f,
+            cellHeightPx = 20f,
+        )
+        // 无滚动历史时 activeTopPx = 0，padT = 0；screenWidthPx 覆盖 padL + cols * cellW = 808 且保留画布全宽 816
+        val geomAtTop = computeMousePixelGeometry(
+            viewport = viewport,
+            cols = 80,
+            screenRows = 24,
+            totalRows = 24,
+            scrollOffsetPx = 0f,
+        )
+        assertEquals(8, geomAtTop.paddingLeftPx)
+        assertEquals(0, geomAtTop.paddingTopPx)
+        assertEquals(816, geomAtTop.screenWidthPx)
+        assertEquals(495, geomAtTop.screenHeightPx)
+        assertTrue(8f + 79 * 10f + 5f <= geomAtTop.screenWidthPx) // 最右侧列点击不越界
+        assertTrue(0f + 23 * 20f + 15f <= geomAtTop.screenHeightPx) // 最底部行点击不越界
+
+        // 当有滚动历史且画布存在顶部偏移（padT > 0）时，screenHeightPx 至少覆盖 padT + screenRows * cellH
+        val geomWithTopPad = computeMousePixelGeometry(
+            viewport = viewport,
+            cols = 80,
+            screenRows = 24,
+            totalRows = 30,
+            scrollOffsetPx = 100f, // activeTopPx = (30 - 24) * 20 - 100 = 20px
+        )
+        assertEquals(20, geomWithTopPad.paddingTopPx)
+        assertEquals(500, geomWithTopPad.screenHeightPx) // max(495, 20 + 480) = 500
+        assertTrue(20f + 23 * 20f + 19f <= geomWithTopPad.screenHeightPx)
     }
 
     // --- 滚动与确定性跟底状态 ---
@@ -133,25 +195,21 @@ class ConsoleCanvasLogicTest {
         assertTrue(state.isAtBottom)
         assertFalse(state.showScrollToBottom)
 
-        // 新输出到达：跟底状态自动贴紧新底部。
         state = reconcileConsoleScrollAfterLayout(state, newLineCount = 60, newCellHeightPx = 20f, newViewportHeightPx = 400f)
         assertEquals(800f, state.scrollOffsetPx, 0.001f)
         assertTrue(state.keepBottomAnchored)
 
-        // 用户上滑离底：立即解除跟底并显示回底按钮。
         state = applyConsoleUserScrollDelta(state, deltaScrollOffsetPx = -120f)
         assertEquals(680f, state.scrollOffsetPx, 0.001f)
         assertFalse(state.keepBottomAnchored)
         assertFalse(state.isAtBottom)
         assertTrue(state.showScrollToBottom)
 
-        // 离底时再来新输出：保持当前阅读位置不被拉回底部。
         state = reconcileConsoleScrollAfterLayout(state, newLineCount = 80, newCellHeightPx = 20f, newViewportHeightPx = 400f)
         assertEquals(680f, state.scrollOffsetPx, 0.001f)
         assertEquals(1200f, state.maxScrollOffsetPx, 0.001f)
         assertFalse(state.keepBottomAnchored)
 
-        // 历史满 3000 行顶部裁切 5 行时，通过 anchorLineIndexDelta 补偿偏移保持阅读行静止。
         state = reconcileConsoleScrollAfterLayout(
             current = state,
             newLineCount = 80,
@@ -162,7 +220,6 @@ class ConsoleCanvasLogicTest {
         assertEquals(580f, state.scrollOffsetPx, 0.001f)
         assertFalse(state.keepBottomAnchored)
 
-        // 捏合缩放字号（行高 20 -> 30）时离底阅读按行比例保位（29 行 -> 29 * 30 = 870）。
         state = reconcileConsoleScrollAfterLayout(
             current = state,
             newLineCount = 80,
@@ -173,7 +230,6 @@ class ConsoleCanvasLogicTest {
         assertEquals(870f, state.scrollOffsetPx, 0.001f)
         assertFalse(state.keepBottomAnchored)
 
-        // 滑回底部后重新锚定；snapToBottom 也直接贴底。
         state = snapConsoleScrollToBottom(state)
         assertEquals(state.maxScrollOffsetPx, state.scrollOffsetPx, 0.001f)
         assertTrue(state.keepBottomAnchored)
@@ -182,12 +238,22 @@ class ConsoleCanvasLogicTest {
 
     @Test
     fun verticalScrollModeRoutingAndStepAccumulation() {
-        // 开启鼠标追踪：单指发滚轮，双指浏览本地 scrollback，离底时单指继续滑历史。
         assertEquals(
             ConsoleVerticalScrollMode.MOUSE_WHEEL,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NORMAL,
+                mouseTrackingMode = TerminalMouseTrackingMode.NORMAL,
                 alternateScreenActive = true,
+                alternateScrollMode = false,
+                hasLocalScrollback = true,
+                atBottom = true,
+                pointerCount = 1,
+            ),
+        )
+        assertEquals(
+            ConsoleVerticalScrollMode.MOUSE_WHEEL,
+            resolveVerticalScrollMode(
+                mouseTrackingMode = TerminalMouseTrackingMode.X10,
+                alternateScreenActive = false,
                 alternateScrollMode = false,
                 hasLocalScrollback = true,
                 atBottom = true,
@@ -197,7 +263,7 @@ class ConsoleCanvasLogicTest {
         assertEquals(
             ConsoleVerticalScrollMode.LOCAL_SCROLLBACK,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.BUTTON_MOTION,
+                mouseTrackingMode = TerminalMouseTrackingMode.BUTTON_MOTION,
                 alternateScreenActive = true,
                 alternateScrollMode = true,
                 hasLocalScrollback = true,
@@ -208,7 +274,7 @@ class ConsoleCanvasLogicTest {
         assertEquals(
             ConsoleVerticalScrollMode.LOCAL_SCROLLBACK,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NORMAL,
+                mouseTrackingMode = TerminalMouseTrackingMode.NORMAL,
                 alternateScreenActive = false,
                 alternateScrollMode = false,
                 hasLocalScrollback = true,
@@ -219,7 +285,7 @@ class ConsoleCanvasLogicTest {
         assertEquals(
             ConsoleVerticalScrollMode.LOCAL_SCROLLBACK,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NORMAL,
+                mouseTrackingMode = TerminalMouseTrackingMode.NORMAL,
                 alternateScreenActive = true,
                 alternateScrollMode = true,
                 hasLocalScrollback = true,
@@ -228,12 +294,10 @@ class ConsoleCanvasLogicTest {
                 selectionActive = true,
             ),
         )
-
-        // 备用屏：开启 alternateScrollMode 或无本地可滚历史时发方向键。
         assertEquals(
             ConsoleVerticalScrollMode.ALTERNATE_SCROLL_KEYS,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NONE,
+                mouseTrackingMode = TerminalMouseTrackingMode.NONE,
                 alternateScreenActive = true,
                 alternateScrollMode = true,
                 hasLocalScrollback = true,
@@ -243,7 +307,7 @@ class ConsoleCanvasLogicTest {
         assertEquals(
             ConsoleVerticalScrollMode.ALTERNATE_SCROLL_KEYS,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NONE,
+                mouseTrackingMode = TerminalMouseTrackingMode.NONE,
                 alternateScreenActive = true,
                 alternateScrollMode = false,
                 hasLocalScrollback = false,
@@ -253,7 +317,7 @@ class ConsoleCanvasLogicTest {
         assertEquals(
             ConsoleVerticalScrollMode.LOCAL_SCROLLBACK,
             resolveVerticalScrollMode(
-                mouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NONE,
+                mouseTrackingMode = TerminalMouseTrackingMode.NONE,
                 alternateScreenActive = false,
                 alternateScrollMode = true,
                 hasLocalScrollback = true,
@@ -261,7 +325,6 @@ class ConsoleCanvasLogicTest {
             ),
         )
 
-        // 步进累计与余量传递。
         val step1 = accumulateScrollSteps(accumulatorPx = 0f, deltaYPx = 12f, stepHeightPx = 20f)
         assertEquals(0, step1.steps)
         assertEquals(12f, step1.remainderPx, 0.001f)
@@ -277,44 +340,50 @@ class ConsoleCanvasLogicTest {
 
     @Test
     fun selectionNormalizationAndHandleCrossingWithWideChars() {
-        val lines = bufferLines(cols = 20, rows = 3, input = "hello 世界 test\r\nsecond line")
+        val (engine, frame) = frameOf(cols = 20, rows = 3, input = "hello 世界 test\r\nsecond line")
+        val extract: (Int, Int, Int, Int) -> String = { r0, c0, r1, c1 ->
+            engine.extractSelectionText(GhosttyVtConstants.COORD_SCREEN, r0, c0, r1, c1)
+        }
 
         // 长按中文词段与宽字符边界对齐。
-        val cjkSel = createWordSelectionAt(lines, ConsoleCellPos(row = 0, col = 7))!! // '世' 的 continuation 列
+        val cjkSel = createWordSelectionAt(frame, ConsoleCellPos(row = 0, col = 7))!! // '世' 的 SPACER_TAIL 列
         assertEquals(ConsoleCellPos(0, 6), cjkSel.start)
         assertEquals(ConsoleCellPos(0, 9), cjkSel.end)
-        assertEquals("世界", extractSelectionText(lines, cjkSel.start.row, cjkSel.start.col, cjkSel.end.row, cjkSel.end.col))
+        assertEquals("世界", extract(cjkSel.start.row, cjkSel.start.col, cjkSel.end.row, cjkSel.end.col))
 
         // 把结束手柄拖到起始手柄之前：自动归一化并切换活跃手柄为 START。
         val crossed = updateSelectionByHandleDrag(
             current = cjkSel,
             draggingHandle = ConsoleSelectionHandle.END,
             targetPos = ConsoleCellPos(row = 0, col = 1),
-            lines = lines,
+            frame = frame,
+            extractText = extract,
         )
         assertEquals(ConsoleSelectionHandle.START, crossed.activeHandle)
         assertEquals(ConsoleCellPos(0, 1), crossed.selection.start)
-        assertEquals(ConsoleCellPos(0, 7), crossed.selection.end) // '世' 的 lead(6) 自动扩到 continuation(7)
+        assertEquals(ConsoleCellPos(0, 7), crossed.selection.end)
 
         // 把起始手柄拖到第二行越过结束手柄：自动切换为 END。
         val crossedDown = updateSelectionByHandleDrag(
             current = crossed.selection,
             draggingHandle = ConsoleSelectionHandle.START,
             targetPos = ConsoleCellPos(row = 1, col = 5),
-            lines = lines,
+            frame = frame,
+            extractText = extract,
         )
         assertEquals(ConsoleSelectionHandle.END, crossedDown.activeHandle)
         assertEquals(ConsoleCellPos(0, 6), crossedDown.selection.start)
         assertEquals(ConsoleCellPos(1, 5), crossedDown.selection.end)
 
         // 全选覆盖全部非空内容，跳过尾部空行。
-        val selectAll = createSelectAllSelection(lines)!!
+        val selectAll = createSelectAllSelection(frame)!!
         assertEquals(ConsoleCellPos(0, 0), selectAll.start)
         assertEquals(ConsoleCellPos(1, 10), selectAll.end)
         assertEquals(
             "hello 世界 test\nsecond line",
-            extractSelectionText(lines, selectAll.start.row, selectAll.start.col, selectAll.end.row, selectAll.end.col),
+            extract(selectAll.start.row, selectAll.start.col, selectAll.end.row, selectAll.end.col),
         )
+        engine.close()
     }
 
     @Test
@@ -327,46 +396,68 @@ class ConsoleCanvasLogicTest {
         assertNull(sanitizeHttpUrl("https://"))
         assertNull(sanitizeHttpUrl("https://bad\nurl"))
 
-        // OSC 8 合法链接与危险协议链接。
-        val lines = bufferLines(
+        val (engine, frame) = frameOf(
             cols = 40,
             rows = 3,
             input = "\u001B]8;;https://eta.dev/docs\u0007Docs\u001B]8;;\u0007 " +
                 "\u001B]8;;javascript:alert(1)\u0007Bad\u001B]8;;\u0007\r\n" +
                 "visit http://example.org/test.",
         )
-        val osc8Sel = createWordSelectionAt(lines, ConsoleCellPos(0, 1))!!
-        assertEquals("https://eta.dev/docs", resolveSelectionLink(lines, osc8Sel))
+        val extract: (Int, Int, Int, Int) -> String = { r0, c0, r1, c1 ->
+            engine.extractSelectionText(GhosttyVtConstants.COORD_SCREEN, r0, c0, r1, c1)
+        }
+        val osc8Sel = createWordSelectionAt(frame, ConsoleCellPos(0, 1))!!
+        assertEquals("https://eta.dev/docs", resolveSelectionLink(frame, osc8Sel, extract))
 
-        val badSel = createWordSelectionAt(lines, ConsoleCellPos(0, 6))!!
-        assertNull(resolveSelectionLink(lines, badSel))
+        val badSel = createWordSelectionAt(frame, ConsoleCellPos(0, 6))!!
+        assertNull(resolveSelectionLink(frame, badSel, extract))
 
-        val plainUrlSel = createWordSelectionAt(lines, ConsoleCellPos(1, 10))!!
-        assertEquals("http://example.org/test", resolveSelectionLink(lines, plainUrlSel))
+        val plainUrlSel = createWordSelectionAt(frame, ConsoleCellPos(1, 10))!!
+        assertEquals("http://example.org/test", resolveSelectionLink(frame, plainUrlSel, extract))
+        engine.close()
 
         // 软换行折断的长 URL 被选区拼接后仍可识别。
-        val wrappedLines = bufferLines(cols = 15, rows = 3, input = "https://example.com/path")
+        val (wrappedEngine, wrappedFrame) = frameOf(cols = 15, rows = 3, input = "https://example.com/path")
         val wrappedSel = ConsoleSelection(ConsoleCellPos(0, 0), ConsoleCellPos(1, 8))
-        assertEquals("https://example.com/path", resolveSelectionLink(wrappedLines, wrappedSel))
+        assertEquals(
+            "https://example.com/path",
+            resolveSelectionLink(
+                frame = wrappedFrame,
+                selection = wrappedSel,
+                extractText = { r0, c0, r1, c1 ->
+                    wrappedEngine.extractSelectionText(GhosttyVtConstants.COORD_SCREEN, r0, c0, r1, c1)
+                },
+            ),
+        )
+        wrappedEngine.close()
     }
 
     @Test
-    fun remapSelectionByLineIdsFollowsScrollbackTrimAndClearsWhenEvicted() {
-        val buf = TerminalScreenBuffer(cols = 10, rows = 2, maxScrollback = 3)
-        buf.process("L0\r\nL1\r\nL2\r\nL3")
-        val before = buf.renderLines()
+    fun remapSelectionByRowIdsFollowsScrollbackTrimAndClearsWhenEvicted() {
+        val engine = engineWithInput(cols = 10, rows = 2, input = "L0\r\nL1\r\nL2\r\nL3", scrollback = 3)
+        val before = engine.snapshotFrame(overscanAbove = 10, overscanBelow = 10, onlyIfDirty = false)!!
         val sel = ConsoleSelection(ConsoleCellPos(1, 0), ConsoleCellPos(2, 1))
-        val idStart = before[1].id
-        val idEnd = before[2].id
+        val idStart = before.rowByAbsoluteRow(1)!!.rowId
+        val idEnd = before.rowByAbsoluteRow(2)!!.rowId
 
-        buf.process("\r\nL4\r\nL5")
-        val afterTrim = buf.renderLines()
-        val remapped = remapSelectionByLineIds(sel, idStart, idEnd, afterTrim)!!
-        assertEquals("L1\nL2", extractSelectionText(afterTrim, remapped.start.row, remapped.start.col, remapped.end.row, remapped.end.col))
+        engine.write("\r\nL4\r\nL5".toByteArray())
+        val afterTrim = engine.snapshotFrame(overscanAbove = 10, overscanBelow = 10, onlyIfDirty = false)!!
+        val remapped = remapSelectionByRowIds(sel, idStart, idEnd, afterTrim)!!
+        assertEquals(
+            "L1\nL2",
+            engine.extractSelectionText(
+                GhosttyVtConstants.COORD_SCREEN,
+                remapped.start.row,
+                remapped.start.col,
+                remapped.end.row,
+                remapped.end.col,
+            ),
+        )
 
-        // 继续刷屏直至选中行被淘汰出历史，应安全返回 null。
-        buf.process("\r\nL6\r\nL7\r\nL8\r\nL9")
-        assertNull(remapSelectionByLineIds(remapped, idStart, idEnd, buf.renderLines()))
+        engine.write("\r\nL6\r\nL7\r\nL8\r\nL9".toByteArray())
+        val afterEvict = engine.snapshotFrame(overscanAbove = 10, overscanBelow = 10, onlyIfDirty = false)!!
+        assertNull(remapSelectionByRowIds(remapped, idStart, idEnd, afterEvict))
+        engine.close()
     }
 
     @Test
@@ -377,7 +468,6 @@ class ConsoleCanvasLogicTest {
         assertEquals(400f, computeEdgeAutoScrollSpeedPxPerSec(500f, 500f, 50f, 400f), 0.001f)
 
         val safe = ConsoleRectF(left = 16f, top = 80f, right = 384f, bottom = 720f)
-        // 空间充足时优先在选区上方居中。
         val above = computeActionBarPlacement(
             selectionTopPx = 300f,
             selectionBottomPx = 330f,
@@ -391,7 +481,6 @@ class ConsoleCanvasLogicTest {
         assertEquals(90, above.x)
         assertEquals(246, above.y)
 
-        // 选区贴近顶部安全区时自动翻转到选区+手柄下方。
         val below = computeActionBarPlacement(
             selectionTopPx = 90f,
             selectionBottomPx = 120f,
@@ -402,131 +491,166 @@ class ConsoleCanvasLogicTest {
             gapPx = 10f,
             handleAllowancePx = 20f,
         )
-        assertEquals(16, below.x) // 水平钳位到左安全边界
+        assertEquals(16, below.x)
         assertEquals(150, below.y)
     }
 
     // --- 同行样式分段合并与 OSC 8 超链接跨度 ---
 
     @Test
-    fun buildLineTextRunsMergesSameStyleAsciiAndSplitsWideBoxAndCursorCells() {
-        val lines = bufferLines(
+    fun buildLineTextRunsMergesSameStyleAsciiAndSplitsWideBoxCursorAndCurlyUnderlineCells() {
+        val (engine, frame) = frameOf(
             cols = 30,
             rows = 2,
             input = "  hello world\u001B[1;32mOK\u001B[0m中文─│",
         )
-        val cells = lines[0].cells
-        val runs = buildLineTextRuns(cells, blockCursorCol = 4) // 落在 'l'（col 4）
+        val row = frame.rows[0]
+        val runs = buildLineTextRuns(row, blockCursorCol = 4) // 落在 'l'（col 4）
 
-        // 前导 2 个空白裁剪；col 2..3 ("he") 合并；col 4 ('l') 独立方块光标；col 5..12 ("lo world") 合并；
-        // col 13..14 ("OK") 粗体绿合并；col 15..16 ('中')、col 17..18 ('文')、col 19 ('─')、col 20 ('│') 均不合并。
         assertEquals(8, runs.size)
-        assertEquals(ConsoleTextRun(2, 2, "he", SgrStyle.PLAIN, mergeableAscii = true), runs[0])
-        assertEquals(ConsoleTextRun(4, 1, "l", SgrStyle.PLAIN, mergeableAscii = false), runs[1])
-        assertEquals(ConsoleTextRun(5, 8, "lo world", SgrStyle.PLAIN, mergeableAscii = true), runs[2])
+        assertEquals(ConsoleTextRun(2, 2, "he", TerminalCellStyleKey.PLAIN, mergeableAscii = true), runs[0])
+        assertEquals(ConsoleTextRun(4, 1, "l", TerminalCellStyleKey.PLAIN, mergeableAscii = false), runs[1])
+        assertEquals(ConsoleTextRun(5, 8, "lo world", TerminalCellStyleKey.PLAIN, mergeableAscii = true), runs[2])
         assertEquals(13, runs[3].startCol)
         assertEquals(2, runs[3].spanCols)
         assertEquals("OK", runs[3].text)
         assertTrue(runs[3].mergeableAscii)
-        assertTrue(runs[3].style.bold)
+        assertTrue(runs[3].style.isBold)
 
-        assertEquals(ConsoleTextRun(15, 2, "中", SgrStyle.PLAIN, mergeableAscii = false), runs[4])
-        assertEquals(ConsoleTextRun(17, 2, "文", SgrStyle.PLAIN, mergeableAscii = false), runs[5])
-        assertEquals(ConsoleTextRun(19, 1, "─", SgrStyle.PLAIN, mergeableAscii = false), runs[6])
-        assertEquals(ConsoleTextRun(20, 1, "│", SgrStyle.PLAIN, mergeableAscii = false), runs[7])
+        assertEquals(ConsoleTextRun(15, 2, "中", TerminalCellStyleKey.PLAIN, mergeableAscii = false), runs[4])
+        assertEquals(ConsoleTextRun(17, 2, "文", TerminalCellStyleKey.PLAIN, mergeableAscii = false), runs[5])
+        assertEquals(ConsoleTextRun(19, 1, "─", TerminalCellStyleKey.PLAIN, mergeableAscii = false), runs[6])
+        assertEquals(ConsoleTextRun(20, 1, "│", TerminalCellStyleKey.PLAIN, mergeableAscii = false), runs[7])
 
-        // 合并段宽度校验：等宽通过，比例偏差回退逐格。
         assertTrue(canDrawMergedRun(measuredWidthPx = 80.4f, spanCols = 8, cellWidthPx = 10f))
         assertFalse(canDrawMergedRun(measuredWidthPx = 74f, spanCols = 8, cellWidthPx = 10f))
         assertFalse(canDrawMergedRun(measuredWidthPx = 10f, spanCols = 1, cellWidthPx = 10f))
+        engine.close()
+    }
+
+    @Test
+    fun buildLineTextRunsPreservesCurlyUnderlineColorInvisibleAndGraphemeCells() {
+        val cols = 6
+        val cells = IntArray(cols * GhosttyVtConstants.CELL_STRIDE)
+        val zwj = "👨\u200D👩\u200D👧".toByteArray(Charsets.UTF_8)
+
+        // col 0..1: 'E','R' with curly underline + custom red underline color
+        for (c in 0..1) {
+            val base = c * GhosttyVtConstants.CELL_STRIDE
+            cells[base + 2] = 0xFFFF3344.toInt()
+            cells[base + 3] = (TerminalUnderlineStyle.CURLY.code shl GhosttyVtConstants.CELL_UNDERLINE_SHIFT) or
+                GhosttyVtConstants.CELL_HAS_TEXT
+            cells[base + 4] = if (c == 0) 'E'.code else 'R'.code
+        }
+        // col 2: invisible 'X' with overline -> empty text but still emits run for overline
+        val b2 = 2 * GhosttyVtConstants.CELL_STRIDE
+        cells[b2 + 3] = GhosttyVtConstants.CELL_INVISIBLE or GhosttyVtConstants.CELL_OVERLINE or GhosttyVtConstants.CELL_HAS_TEXT
+        cells[b2 + 4] = 'X'.code
+        // col 3..4: ZWJ emoji + SPACER_TAIL
+        val b3 = 3 * GhosttyVtConstants.CELL_STRIDE
+        cells[b3 + 3] = (TerminalCellWide.WIDE.code shl GhosttyVtConstants.CELL_WIDE_SHIFT) or
+            GhosttyVtConstants.CELL_HAS_TEXT or
+            GhosttyVtConstants.CELL_GRAPHEME
+        cells[b3 + 4] = 0
+        cells[b3 + 5] = zwj.size
+        val b4 = 4 * GhosttyVtConstants.CELL_STRIDE
+        cells[b4 + 3] = (TerminalCellWide.SPACER_TAIL.code shl GhosttyVtConstants.CELL_WIDE_SHIFT)
+
+        val meta = IntArray(GhosttyVtConstants.META_LEN)
+        meta[GhosttyVtConstants.META_DIRTY] = GhosttyVtConstants.DIRTY_FULL
+        meta[GhosttyVtConstants.META_COLS] = cols
+        meta[GhosttyVtConstants.META_VIEWPORT_ROWS] = 1
+        meta[GhosttyVtConstants.META_CAPTURED_ROWS] = 1
+        meta[GhosttyVtConstants.META_TOTAL_ROWS] = 1
+        meta[GhosttyVtConstants.META_TEXT_BYTES_LEN] = zwj.size
+        val bundle = arrayOf<Any>(
+            meta,
+            longArrayOf(1L, 0L),
+            intArrayOf(GhosttyVtConstants.ROW_FLAG_DIRTY or GhosttyVtConstants.ROW_FLAG_HAS_GRAPHEME, 0),
+            cells,
+            zwj,
+            intArrayOf(0),
+            ByteArray(0),
+        )
+        val decoded = GhosttyFrameDecoder.decode(bundle)!!
+        val runs = buildLineTextRuns(decoded.rows[0])
+        assertEquals(3, runs.size)
+        assertEquals("ER", runs[0].text)
+        assertEquals(TerminalUnderlineStyle.CURLY, runs[0].style.underlineStyle)
+        assertEquals(0xFFFF3344.toInt(), runs[0].style.ulArgb)
+        assertTrue(runs[0].mergeableAscii)
+
+        assertEquals("", runs[1].text)
+        assertTrue(runs[1].style.isInvisible)
+        assertTrue(runs[1].style.isOverline)
+
+        assertEquals("👨\u200D👩\u200D👧", runs[2].text)
+        assertEquals(2, runs[2].spanCols)
+        assertFalse(runs[2].mergeableAscii)
     }
 
     @Test
     fun buildHyperlinkSpansMergesAdjacentAndSkipsAlreadyUnderlinedCells() {
-        val lines = bufferLines(
+        val (engine, frame) = frameOf(
             cols = 30,
             rows = 1,
             input = "\u001B]8;;https://a.test\u0007link\u001B[4mUL\u001B[24m中\u001B]8;;\u0007",
         )
-        val spans = buildHyperlinkSpans(lines[0].cells)
+        val spans = buildHyperlinkSpans(frame.rows[0])
         assertEquals(2, spans.size)
         assertEquals(0, spans[0].startCol)
-        assertEquals(4, spans[0].spanCols) // "link"
-        // col 4..5 ("UL") 已有 SGR 下划线，跳过避免双重下划线；col 6..7 ('中' + continuation) 合并为 2 列。
+        assertEquals(4, spans[0].spanCols)
         assertEquals(6, spans[1].startCol)
         assertEquals(2, spans[1].spanCols)
+        engine.close()
     }
 
-    // --- ConsoleStore Wave 1 契约对接 ---
+    // --- ConsoleStore 与视口级引擎契约对接 ---
 
     @Test
-    fun consoleStoreContractsScrollbackFrameSnapshotAndMouseEncoding() {
+    fun consoleStoreContractsViewportSnapshotAndMouseEncoding() {
         assertEquals(3_000, ConsoleStore.SCROLLBACK_LINES)
 
-        val buf = TerminalScreenBuffer(cols = 40, rows = 12, maxScrollback = ConsoleStore.SCROLLBACK_LINES)
-        buf.process("\u001B[?1049h\u001B[?1002h\u001B[?1006h\u001B[?1007h\u001B[5 q")
-        val frame = snapshotConsoleFrame(buf)
-        assertEquals(TerminalScreenBuffer.CursorStyle.BAR, frame.cursorStyle)
-        assertEquals(TerminalScreenBuffer.MouseTrackingMode.BUTTON_MOTION, frame.mouseTrackingMode)
+        val engine = FallbackTerminalEngine(cols = 40, rows = 12, maxScrollbackLines = ConsoleStore.SCROLLBACK_LINES)
+        engine.write("\u001B[?1049h\u001B[?1002h\u001B[?1006h\u001B[?1007h\u001B[5 q".toByteArray())
+        val frame = snapshotConsoleFrame(engine)!!
+        assertEquals(TerminalCursorStyle.BAR, frame.cursorStyle)
+        assertEquals(TerminalMouseTrackingMode.BUTTON_MOTION, frame.mouseTrackingMode)
         assertTrue(frame.sgrMouseMode)
         assertTrue(frame.alternateScreenActive)
         assertTrue(frame.alternateScrollMode)
 
-        // NONE 模式下静默忽略鼠标事件；NORMAL 模式下不发送 DRAG。
-        assertEquals(
-            "",
-            encodeConsoleMouseEvent(
-                mode = TerminalScreenBuffer.MouseTrackingMode.NONE,
-                sgrMouseMode = true,
-                cols = 40,
-                rows = 12,
-                button = TerminalMouseButton.LEFT,
-                action = TerminalMouseAction.PRESS,
-                col1Based = 5,
-                row1Based = 3,
-            ),
-        )
-        assertEquals(
-            "",
-            encodeConsoleMouseEvent(
-                mode = TerminalScreenBuffer.MouseTrackingMode.NORMAL,
-                sgrMouseMode = true,
-                cols = 40,
-                rows = 12,
-                button = TerminalMouseButton.LEFT,
-                action = TerminalMouseAction.DRAG,
-                col1Based = 5,
-                row1Based = 3,
-            ),
-        )
         // BUTTON_MOTION + SGR 正确编码拖动并钳位越界坐标。
         assertEquals(
             "\u001B[<48;40;12M",
-            encodeConsoleMouseEvent(
-                mode = TerminalScreenBuffer.MouseTrackingMode.BUTTON_MOTION,
-                sgrMouseMode = true,
-                cols = 40,
-                rows = 12,
+            engine.encodeMouseCell(
                 button = TerminalMouseButton.LEFT,
                 action = TerminalMouseAction.DRAG,
                 col1Based = 99,
                 row1Based = 99,
                 modifiers = TerminalModifiers(ctrl = true),
+            )?.decodeToString(),
+        )
+
+        // 切换 NORMAL + X10：忽略 DRAG，正确编码 RELEASE。
+        engine.write("\u001B[?1002l\u001B[?1000h\u001B[?1006l".toByteArray())
+        assertNull(
+            engine.encodeMouseCell(
+                button = TerminalMouseButton.LEFT,
+                action = TerminalMouseAction.DRAG,
+                col1Based = 5,
+                row1Based = 3,
             ),
         )
-        // X10 释放编码。
         assertEquals(
             "\u001B[M#!\"",
-            encodeConsoleMouseEvent(
-                mode = TerminalScreenBuffer.MouseTrackingMode.NORMAL,
-                sgrMouseMode = false,
-                cols = 40,
-                rows = 12,
+            engine.encodeMouseCell(
                 button = TerminalMouseButton.LEFT,
                 action = TerminalMouseAction.RELEASE,
                 col1Based = 1,
                 row1Based = 2,
-            ),
+            )?.decodeToString(),
         )
+        engine.close()
     }
 }

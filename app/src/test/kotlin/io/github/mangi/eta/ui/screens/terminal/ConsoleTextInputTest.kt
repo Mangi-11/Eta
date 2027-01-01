@@ -387,6 +387,20 @@ class ConsoleTextInputTest {
         assertTrue(dispatcher.dispatch(keyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON), sink))
         assertEquals(TerminalKey.ENTER to TerminalModifiers(ctrl = true), sink.keys.last())
 
+        // Ctrl+Shift+C 保留 shift 修饰，便于 Kitty 键盘协议区分 Ctrl+C 与 Ctrl+Shift+C
+        assertTrue(
+            dispatcher.dispatch(
+                unicodeKeyEvent(
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_C,
+                    'C'.code,
+                    KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON,
+                ),
+                sink,
+            ),
+        )
+        assertEquals("C" to TerminalModifiers(ctrl = true, shift = true), sink.texts.last())
+
         // Alt+方向键
         val arrows = listOf(
             KeyEvent.KEYCODE_DPAD_UP to TerminalKey.UP,
