@@ -192,6 +192,34 @@ class DetachedTaskSupervisorTest {
     }
 
     @Test
+    fun clearFinishedRemovesOnlyExitedTasksAndKeepsRunningOnes() {
+        val supervisor = newSupervisor()
+        val running = supervisor.start(
+            command = "sleep 30",
+            cwd = temporaryFolder.root.absolutePath,
+            identity = "user",
+            environment = TerminalEnvironment.ANDROID,
+        ) as DaemonStartResult.Started
+        val finished = supervisor.start(
+            command = "echo done",
+            cwd = temporaryFolder.root.absolutePath,
+            identity = "user",
+            environment = TerminalEnvironment.ANDROID,
+        ) as DaemonStartResult.Started
+        try {
+            assertTrue("short task should exit", awaitExited(supervisor, finished.task.id))
+
+            val removed = supervisor.clearFinished()
+            assertEquals(1, removed)
+            val remaining = supervisor.list()
+            assertEquals(listOf(running.task.id), remaining.map { it.task.id })
+            assertTrue(remaining.single().running)
+        } finally {
+            supervisor.stop(running.task.id)
+        }
+    }
+
+    @Test
     fun linuxTaskPathsTranslateToHostDaemonDir() {
         val supervisor = newSupervisor()
         val linuxTask = DetachedTask(

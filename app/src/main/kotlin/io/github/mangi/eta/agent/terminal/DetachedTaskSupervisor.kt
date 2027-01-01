@@ -311,6 +311,14 @@ internal class DetachedTaskSupervisor(
         val tasks = synchronized(RECORDS_LOCK) { loadTasksLocked() }
         val task = tasks.firstOrNull { it.id == id } ?: return false
         if (task.commandTask && task.completedAt == null) return stopCommand(id)
+        if (task.completedAt != null) {
+            removeTaskFiles(listOf(task))
+            synchronized(RECORDS_LOCK) {
+                saveTasksLocked(loadTasksLocked().filterNot { it.id == id })
+            }
+            if (task.identity == "user") releaseUserLease("daemon:$id")
+            return true
+        }
         if (task.identity == "root" && !rootAvailable()) return false
         if (!stopTaskProcess(task)) return false
         synchronized(RECORDS_LOCK) {
@@ -322,6 +330,18 @@ internal class DetachedTaskSupervisor(
         )
         if (task.identity == "user") releaseUserLease("daemon:$id")
         return true
+    }
+
+    /** 批量清理全部已结束任务记录与日志文件，不影响仍在运行的任务。 */
+    fun clearFinished(): Int {
+        val finished = list().filter { !it.running }.map { it.task }
+        if (finished.isEmpty()) return 0
+        removeTaskFiles(finished)
+        val finishedIds = finished.mapTo(mutableSetOf()) { it.id }
+        synchronized(RECORDS_LOCK) {
+            saveTasksLocked(loadTasksLocked().filterNot { it.id in finishedIds })
+        }
+        return finished.size
     }
 
     private fun stopTaskProcess(task: DetachedTask, removeFiles: Boolean = true): Boolean {
@@ -553,11 +573,20 @@ internal class DetachedTaskSupervisor(
             .sortedBy { it.task.startedAt }
             .take(excess)
         if (victims.isEmpty()) return
-        victims.groupBy { it.task.identity }.forEach { (identity, group) ->
+        removeTaskFiles(victims.map { it.task })
+        val victimIds = victims.mapTo(mutableSetOf()) { it.task.id }
+        synchronized(RECORDS_LOCK) {
+            saveTasksLocked(loadTasksLocked().filterNot { it.id in victimIds })
+        }
+    }
+
+    private fun removeTaskFiles(tasks: List<DetachedTask>) {
+        tasks.groupBy { it.identity }.forEach { (identity, group) ->
+            if (identity == "root" && !rootAvailable()) return@forEach
             val removeScript = group.joinToString("\n") {
-                "rm -f ${shellQuote(hostDaemonPath(it.task, it.task.logPath))} " +
-                    shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".pid")) + " " +
-                    shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".exit"))
+                "rm -f ${shellQuote(hostDaemonPath(it, it.logPath))} " +
+                    shellQuote(hostDaemonPath(it, it.logPath.removeSuffix(".log") + ".pid")) + " " +
+                    shellQuote(hostDaemonPath(it, it.logPath.removeSuffix(".log") + ".exit"))
             }
             runOneShotShell(
                 processSupervisor = oneShotSupervisor,
@@ -565,10 +594,6 @@ internal class DetachedTaskSupervisor(
                 command = removeScript,
                 timeoutSeconds = 10,
             )
-        }
-        val victimIds = victims.mapTo(mutableSetOf()) { it.task.id }
-        synchronized(RECORDS_LOCK) {
-            saveTasksLocked(loadTasksLocked().filterNot { it.id in victimIds })
         }
     }
 

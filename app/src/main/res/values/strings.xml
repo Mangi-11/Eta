@@ -104,6 +104,8 @@
   <string name="terminal_daemon_view_logs">Logs</string>
   <string name="terminal_daemon_hide_logs">Hide logs</string>
   <string name="terminal_daemon_logs_empty">No log output yet</string>
+  <string name="terminal_daemon_remove">Remove</string>
+  <string name="terminal_daemon_clear_finished">Clear finished</string>
   <string name="terminal_sessions">Sessions</string>
   <string name="terminal_session_empty">No sessions yet</string>
   <string name="terminal_new_session">New session</string>

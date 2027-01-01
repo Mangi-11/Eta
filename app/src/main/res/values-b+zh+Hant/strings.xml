@@ -119,6 +119,8 @@
   <string name="terminal_daemon_view_logs">日誌</string>
   <string name="terminal_daemon_hide_logs">收合日誌</string>
   <string name="terminal_daemon_logs_empty">暫無日誌輸出</string>
+  <string name="terminal_daemon_remove">移除紀錄</string>
+  <string name="terminal_daemon_clear_finished">清理已結束</string>
   <string name="terminal_sessions">工作階段</string>
   <string name="terminal_session_empty">尚無工作階段</string>
   <string name="terminal_new_session">新增工作階段</string>

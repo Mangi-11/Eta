@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +33,10 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.squircle.squircleBackground
@@ -45,7 +49,9 @@ internal fun DaemonTasksDialog(
     onDismiss: () -> Unit,
     onStop: (String) -> Unit,
     onLoadLogs: suspend (String) -> String,
+    onClearFinished: () -> Unit = {},
 ) {
+    val hasFinished = tasks.any { !it.running }
     GlassDialog(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
@@ -67,6 +73,54 @@ internal fun DaemonTasksDialog(
                 items(items = tasks, key = { it.id }) { task ->
                     DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
                 }
+            }
+        }
+        if (hasFinished) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = onClearFinished,
+                    role = GlassDialogButtonRole.Normal,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.terminal_daemon_clear_finished),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                GlassDialogButton(
+                    onClick = onDismiss,
+                    role = GlassDialogButtonRole.Primary,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            GlassDialogButton(
+                onClick = onDismiss,
+                role = GlassDialogButtonRole.Normal,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_close),
+                    style = MiuixTheme.textStyles.button,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -128,6 +182,12 @@ private fun DaemonTaskRow(
                     icon = MiuixIcons.Symbol.Prohibit,
                     contentDescription = stringResource(R.string.terminal_stop),
                     tint = colors.error,
+                    onClick = { onStop(task.id) },
+                )
+            } else {
+                RowIconAction(
+                    icon = MiuixIcons.Symbol.Close,
+                    contentDescription = stringResource(R.string.terminal_daemon_remove),
                     onClick = { onStop(task.id) },
                 )
             }

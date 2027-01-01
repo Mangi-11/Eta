@@ -198,6 +198,7 @@ internal fun UserTerminalScreen(
         onDismiss = { showTasks = false },
         onStop = store::stopDaemonTask,
         onLoadLogs = store::daemonLogs,
+        onClearFinished = store::clearFinishedDaemonTasks,
     )
 
     SessionListDialog(

@@ -120,6 +120,8 @@
   <string name="terminal_daemon_view_logs">日志</string>
   <string name="terminal_daemon_hide_logs">收起日志</string>
   <string name="terminal_daemon_logs_empty">暂无日志输出</string>
+  <string name="terminal_daemon_remove">移除记录</string>
+  <string name="terminal_daemon_clear_finished">清理已结束</string>
   <string name="terminal_sessions">会话</string>
   <string name="terminal_session_empty">暂无会话</string>
   <string name="terminal_new_session">新建会话</string>

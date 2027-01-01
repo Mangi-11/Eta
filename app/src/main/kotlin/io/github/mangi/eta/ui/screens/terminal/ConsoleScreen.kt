@@ -230,6 +230,7 @@ internal fun ConsoleScreen(
         onDismiss = { showTasks = false },
         onStop = terminalStore::stopDaemonTask,
         onLoadLogs = terminalStore::daemonLogs,
+        onClearFinished = terminalStore::clearFinishedDaemonTasks,
     )
 
     SessionListDialog(

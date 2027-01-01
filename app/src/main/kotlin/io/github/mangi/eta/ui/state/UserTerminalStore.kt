@@ -156,8 +156,14 @@ internal class UserTerminalStore(
     fun refreshDaemonTasks() {
         scope.launch {
             val statuses = withContext(Dispatchers.IO) { daemonSupervisor.list() }
+            val sorted = statuses
+                .map(::toDaemonTaskUi)
+                .sortedWith(
+                    compareByDescending<DaemonTaskUi> { it.running }
+                        .thenByDescending { it.startedAt },
+                )
             _uiState.update { state ->
-                state.copy(daemonTasks = statuses.map(::toDaemonTaskUi))
+                state.copy(daemonTasks = sorted)
             }
         }
     }
@@ -165,6 +171,13 @@ internal class UserTerminalStore(
     fun stopDaemonTask(id: String) {
         scope.launch {
             withContext(Dispatchers.IO) { daemonSupervisor.stop(id) }
+            refreshDaemonTasks()
+        }
+    }
+
+    fun clearFinishedDaemonTasks() {
+        scope.launch {
+            withContext(Dispatchers.IO) { daemonSupervisor.clearFinished() }
             refreshDaemonTasks()
         }
     }
