@@ -84,13 +84,10 @@ internal class ShellFileToolBackend(
         return result.output.copyOfRange(from, (from + limit).coerceAtMost(result.output.size))
     }
 
-    override fun list(path: String, offset: Int, limit: Int, expectedRevision: String?): FileToolDirectoryPage {
+    override fun list(path: String, offset: Int, limit: Int): FileToolDirectoryPage {
         if (offset < 0 || limit !in 1..200) fail("INVALID_ARGUMENT", "目录分页范围无效")
-        val before = stat(path)
-        if (before.kind != FileToolKind.DIRECTORY) fail("NOT_DIRECTORY", "目标不是目录")
-        if (expectedRevision != null && expectedRevision != before.revision) {
-            fail("STALE_CURSOR", "目录已变化，请从第一页重新读取")
-        }
+        val info = stat(path)
+        if (info.kind != FileToolKind.DIRECTORY) fail("NOT_DIRECTORY", "目标不是目录")
         val quoted = shellQuote(path)
         val result = run(
             "[ -r $quoted ] && [ -x $quoted ] || exit 43; " +
@@ -104,9 +101,8 @@ internal class ShellFileToolBackend(
         if (names.size > MAX_DIRECTORY_ENTRIES) fail("DIRECTORY_TOO_LARGE", "目录条目过多，请缩小范围")
         val sorted = names.sorted()
         val selected = statPage(sorted.drop(offset).take(limit))
-        if (stat(path).revision != before.revision) fail("STALE_CURSOR", "目录读取期间已变化，请重新读取")
         val next = (offset.toLong() + selected.size).coerceAtMost(sorted.size.toLong()).toInt()
-        return FileToolDirectoryPage(selected, next, next < sorted.size, before.revision)
+        return FileToolDirectoryPage(selected, next, next < sorted.size, info.revision)
     }
 
     /** 一页条目的元数据共用一次命名空间；路径经 stdin 传入，避免撑满 exec 参数。 */
@@ -137,27 +133,14 @@ internal class ShellFileToolBackend(
         path: String,
         bytes: ByteArray,
         append: Boolean,
-        expectedRevision: String?,
-        expectedSha256: String?,
     ): FileToolWriteResult {
-        if (bytes.size > MAX_READ_BYTES) fail("FILE_TOO_LARGE", "单次写入内容超过限制")
-        if (expectedSha256 != null && !expectedSha256.matches(Regex("[a-f0-9]{64}"))) {
-            fail("INVALID_ARGUMENT", "内容版本格式无效")
-        }
         val quoted = shellQuote(path)
         val parent = shellQuote(File(path).parent ?: "/")
-        expectedRevision?.let {
-            if (stat(path).revision != it) fail("FILE_CHANGED", "文件已变化，请重新读取后编辑")
-        }
-        val hashCheck = expectedSha256?.let {
-            "eta_hash=${'$'}(sha256sum < $quoted) || exit 45; " +
-                "[ \"${'$'}{eta_hash%% *}\" = ${shellQuote(it)} ] || exit 44; "
-        }.orEmpty()
         // 保留既有 inode 的属主、模式和 SELinux 标签；如实报告非原子写入。
         run(
             "mkdir -p -- $parent || exit 43; " +
                 "if [ -e $quoted ] && [ ! -f $quoted ]; then exit 42; fi; " +
-                hashCheck + "cat ${if (append) ">>" else ">"} $quoted",
+                "cat ${if (append) ">>" else ">"} $quoted",
             stdin = bytes,
             maxOutputBytes = 8192,
         )
@@ -181,8 +164,6 @@ internal class ShellFileToolBackend(
             41 -> fail("FILE_NOT_FOUND", "文件不存在或当前身份无法访问")
             42 -> fail("NOT_REGULAR_FILE", "目标不是普通文件")
             43 -> fail("FILE_ACCESS_DENIED", "当前身份没有文件访问权限")
-            44 -> fail("FILE_CHANGED", "文件内容已变化，请重新读取后编辑")
-            45 -> fail("FILE_HASH_UNAVAILABLE", "当前环境无法验证文件内容版本")
             0 -> Unit
             else -> if (!allowFailure || result.exitCode != 1) fail("FILE_COMMAND_FAILED", "文件操作失败（exit=${result.exitCode}）")
         }
@@ -203,7 +184,7 @@ internal class ShellFileToolBackend(
 
     private companion object {
         const val BLOCK_BYTES = 4096
-        const val MAX_READ_BYTES = 512 * 1024
+        const val MAX_READ_BYTES = 16 * 1024 * 1024
         const val MAX_DIRECTORY_BYTES = 1024 * 1024
         const val MAX_DIRECTORY_ENTRIES = 20_000
         const val MAX_STAT_BYTES = 8192

@@ -62,6 +62,25 @@ class FileToolDispatcherTest {
         assertEquals("", file.readText())
     }
 
+    @Test
+    fun batchEditsAcceptJsonArrayStringifiedArrayAndCamelCaseKeys() {
+        val file = temporary.newFile("app.kt").apply { writeText("val x = 1\nval y = 2\n") }
+        val backend = LocalFileToolBackend(temporary.root)
+        val editsArray = JSONArray()
+            .put(JSONObject().put("old_text", "val x = 1").put("new_text", "val x = 10"))
+            .put(JSONObject().put("oldText", "val y = 2").put("newText", "val y = 20"))
+        val edited = JSONObject(
+            FileToolDispatcher.execute(
+                backend,
+                "edit_file",
+                JSONObject().put("path", file.name).put("edits", editsArray.toString()),
+            ),
+        )
+        assertTrue(edited.toString(), edited.getBoolean("ok"))
+        assertEquals(2, edited.getInt("replacements"))
+        assertEquals("val x = 10\nval y = 20\n", file.readText())
+    }
+
     private fun rejectsText(key: String, operation: () -> Unit) {
         try {
             operation()

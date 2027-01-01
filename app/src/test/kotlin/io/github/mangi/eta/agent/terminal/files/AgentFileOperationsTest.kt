@@ -22,11 +22,11 @@ class AgentFileOperationsTest {
     private fun operations(): AgentFileOperations = AgentFileOperations(LocalFileToolBackend(temporary.root))
 
     @Test fun bytePaginationNeverSkipsContentHiddenByOutputLimit() {
-        val file = temporary.newFile("large.txt").apply { writeText("a".repeat(20_000)) }
+        val file = temporary.newFile("large.txt").apply { writeText("a".repeat(80_000)) }
         val operations = operations()
-        val first = JSONObject(operations.readFile(file.name, maxBytes = 65_536))
+        val first = JSONObject(operations.readFile(file.name, maxBytes = 100_000))
         assertTrue(first.toString(), first.getBoolean("truncated"))
-        assertEquals(16_000, first.getInt("bytes_read"))
+        assertEquals(65_536, first.getInt("bytes_read"))
         val second = JSONObject(operations.readFile(file.name, offsetBytes = first.getLong("next_offset_bytes")))
         assertFalse(second.getBoolean("truncated"))
         assertEquals(file.readText(), first.getString("content") + second.getString("content"))
@@ -72,24 +72,19 @@ class AgentFileOperationsTest {
         assertEquals("长".repeat(8_000) + "\n四", longLine.getString("content") + remainder.getString("content"))
     }
 
-    @Test fun directoryPagesEnumerateEveryEntryAndRejectChangedDirectory() {
+    @Test fun directoryPagesEnumerateEveryEntryCleanly() {
         repeat(241) { File(temporary.root, "entry-$it").writeText("") }
         val operations = operations()
         val names = mutableSetOf<String>()
         var offset = 0
-        var revision: String? = null
         do {
-            val page = JSONObject(operations.listDirectory("", limit = 80, offset = offset, expectedRevision = revision))
+            val page = JSONObject(operations.listDirectory("", limit = 80, offset = offset))
             assertTrue(page.toString(), page.getBoolean("ok"))
-            revision = page.getString("revision")
             val entries = page.getJSONArray("entries")
             for (index in 0 until entries.length()) assertTrue(names.add(entries.getJSONObject(index).getString("name")))
             offset = page.getInt("next_offset")
         } while (page.getBoolean("has_more"))
         assertEquals(241, names.size)
-        val oldTime = temporary.root.lastModified()
-        Files.setLastModifiedTime(temporary.root.toPath(), FileTime.fromMillis(oldTime + 10_000))
-        assertEquals("STALE_CURSOR", JSONObject(operations.listDirectory("", offset = offset, expectedRevision = revision)).getString("code"))
     }
 
     @Test fun deepDirectoryResumesAfterOutputBudgetWithoutLosingOrRepeatingNames() {
@@ -99,12 +94,11 @@ class AgentFileOperationsTest {
         expected.forEach { File(directory, it).writeText("") }
         val operations = operations()
         var offset = 0
-        var revision: String? = null
         val actual = mutableListOf<String>()
         var outputLimited = false
         var rounds = 0
         do {
-            val raw = operations.listDirectory(directory.path, limit = 200, offset = offset, expectedRevision = revision)
+            val raw = operations.listDirectory(directory.path, limit = 200, offset = offset)
             assertTrue("JSON exceeded output budget: ${raw.length}", raw.length <= 16_000)
             val result = JSONObject(raw)
             assertTrue(result.toString(), result.getBoolean("ok"))
@@ -112,7 +106,6 @@ class AgentFileOperationsTest {
             for (index in 0 until entries.length()) actual += entries.getJSONObject(index).getString("name")
             if (result.getBoolean("has_more")) assertTrue(result.getInt("next_offset") > offset)
             offset = result.getInt("next_offset")
-            revision = result.getString("revision")
             outputLimited = outputLimited || result.getString("stop_reason") == "output_limit"
             assertTrue(++rounds < 20)
         } while (result.getBoolean("has_more"))
@@ -134,17 +127,67 @@ class AgentFileOperationsTest {
         assertEquals("二 二", file.readText())
     }
 
-    @Test fun staleRevisionAndOldContentDigestPreventOverwrite() {
-        val file = temporary.newFile("edit.txt").apply { writeText("original") }
-        val backend = LocalFileToolBackend(temporary.root)
-        val initial = backend.stat(file.path)
-        file.writeText("different")
-        assertEquals("FILE_CHANGED", JSONObject(AgentFileOperations(backend).editFile(file.name, "different", "new", expectedRevision = initial.revision)).getString("code"))
-        try {
-            backend.write(file.path, "new".toByteArray(), false, expectedSha256 = "0".repeat(64))
-            throw AssertionError("digest mismatch accepted")
-        } catch (error: FileToolException) { assertEquals("FILE_CHANGED", error.code) }
-        assertEquals("different", file.readText())
+    @Test fun batchEditsApplyMultipleDisjointChangesAndRejectOverlaps() {
+        val file = temporary.newFile("batch.kt").apply {
+            writeText("line1\nval a = 1\nline3\nline4\nline5\nval b = 2\nline7\n")
+        }
+        val operations = operations()
+        val overlapping = JSONObject(
+            operations.editFile(
+                file.name,
+                listOf(FileTextEdit("val a = 1\nline3", "x"), FileTextEdit("line3\nline4", "y")),
+            ),
+        )
+        assertFalse(overlapping.getBoolean("ok"))
+        assertEquals("OVERLAPPING_EDITS", overlapping.getString("code"))
+        assertTrue(file.readText().contains("val a = 1"))
+
+        val detailed = operations.editFileDetailed(
+            file.name,
+            listOf(
+                FileTextEdit("val b = 2", "val b = 20"),
+                FileTextEdit("val a = 1", "val a = 10"),
+            ),
+        )
+        val result = JSONObject(detailed.content)
+        assertTrue(detailed.content, result.getBoolean("ok"))
+        assertEquals(2, result.getInt("replacements"))
+        assertEquals("line1\nval a = 10\nline3\nline4\nline5\nval b = 20\nline7\n", file.readText())
+        val payload = detailed.activityPayload!!
+        assertEquals(2, payload.addedLines)
+        assertEquals(2, payload.removedLines)
+    }
+
+    @Test fun editPreservesCrlfAndBomAndToleratesTrailingWhitespaceOrSmartQuotes() {
+        val original = "\uFEFFheader  \r\nval title = \u201Chello\u201D  \r\nfooter\r\n"
+        val file = temporary.newFile("crlf.txt").apply { writeBytes(original.toByteArray(Charsets.UTF_8)) }
+        val result = JSONObject(
+            operations().editFile(
+                file.name,
+                oldText = "val title = \"hello\"",
+                newText = "val title = \"world\"\nval extra = 1",
+            ),
+        )
+        assertTrue(result.toString(), result.getBoolean("ok"))
+        val updated = file.readText(Charsets.UTF_8)
+        assertTrue("应保留 UTF-8 BOM", updated.startsWith('\uFEFF'))
+        assertTrue("未触及行保留原始尾随空格和 CRLF", updated.startsWith("\uFEFFheader  \r\n"))
+        assertTrue("新增换行沿用原行 CRLF", updated.contains("val title = \"world\"\r\nval extra = 1\r\nfooter\r\n"))
+    }
+
+    @Test fun largeFilesExceedingOldHalfMegabyteCapCanBeWrittenReadAndEdited() {
+        val largeLines = (1..12_000).joinToString("\n") { "line-$it-" + "x".repeat(50) } + "\ntarget_tail\n"
+        assertTrue(largeLines.toByteArray().size > 600 * 1024)
+        val operations = operations()
+        val written = JSONObject(operations.writeFile("big.txt", largeLines))
+        assertTrue(written.toString(), written.getBoolean("ok"))
+        val tailRead = JSONObject(operations.readFile("big.txt", startLine = 12_001))
+        assertTrue(tailRead.toString(), tailRead.getBoolean("ok"))
+        assertTrue(tailRead.getBoolean("start_line_reached"))
+        assertEquals("target_tail\n", tailRead.getString("content"))
+        val edited = JSONObject(operations.editFile("big.txt", "target_tail", "updated_tail"))
+        assertTrue(edited.toString(), edited.getBoolean("ok"))
+        assertTrue(File(temporary.root, "big.txt").readText().endsWith("updated_tail\n"))
     }
 
     @Test fun atomicOverwriteRetainsExistingPosixPermissions() {

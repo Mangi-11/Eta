@@ -47,7 +47,7 @@ internal object AgentMemoryToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "memory_write",
-                    description = "Atomically update persistent MEMORY.md. Store only durable facts, preferences, relationships, and ongoing projects—never secrets, credentials, OTPs, or one-off asks. Keep '# 核心记忆' concise and prefer updating existing sections over appending duplicates. Pass the latest revision from memory_get/memory_write or the session snapshot.",
+                    description = "Update persistent MEMORY.md. Store only durable facts, preferences, relationships, and ongoing projects—never secrets, credentials, OTPs, or one-off asks. Keep '# 核心记忆' concise and prefer updating existing sections over appending duplicates.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -72,7 +72,7 @@ internal object AgentMemoryToolCatalog {
                                         .put("type", "string")
                                         .put("minLength", 64)
                                         .put("maxLength", 64)
-                                        .put("description", "64-char SHA-256 revision from the latest memory_get/memory_write or session snapshot."),
+                                        .put("description", "Optional 64-char SHA-256 optimistic-lock revision from memory_get/memory_write."),
                                 )
                                 .put(
                                     "start_line",
@@ -96,7 +96,7 @@ internal object AgentMemoryToolCatalog {
                                         .put("description", "Markdown content to write (max 3500 chars); pass empty string with replace_range to delete lines."),
                                 ),
                         )
-                        .put("required", JSONArray().put("mode").put("revision")),
+                        .put("required", JSONArray().put("mode")),
                 ),
             )
     }

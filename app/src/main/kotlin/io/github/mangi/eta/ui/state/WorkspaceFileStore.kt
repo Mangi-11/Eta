@@ -31,11 +31,9 @@ internal class WorkspaceFileStore(
         val directory = resolve(backend, path)
         val entries = mutableListOf<WorkspaceEntry>()
         var offset = 0
-        var revision: String? = null
         do {
             ensureActive()
-            val page = backend.list(directory, offset, 200, revision)
-            revision = page.revision
+            val page = backend.list(directory, offset, 200)
             page.entries.forEach { entry ->
                 val target = if (entry.kind == FileToolKind.SYMLINK) backend.stat(backend.resolve(entry.path)) else entry
                 if (File(target.path).toPath().startsWith(root.toPath()) && target.kind in setOf(FileToolKind.FILE, FileToolKind.DIRECTORY)) {

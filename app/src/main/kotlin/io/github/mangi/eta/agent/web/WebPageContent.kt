@@ -32,7 +32,7 @@ internal class WebPageContentException(val code: String, message: String) : Ille
 internal object WebPageContent {
     const val MAX_INPUT_CHARS = 512_000
     const val MAX_CONTENT_CHARS = 200_000
-    const val MAX_PAGE_CHARS = 16_000
+    const val MAX_PAGE_CHARS = 32_000
     const val MAX_LINKS = 200
     const val MAX_LINK_URL_CHARS = 4_096
     const val MAX_LINK_TEXT_CHARS = 200

@@ -15,9 +15,11 @@ import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
 
 class FileToolIntegrationTest {
-    @Test fun explicitUserFilesKeepUtf8PaginationAndRejectStaleEditsWithRootAvailable() {
+    @Test fun explicitUserFilesKeepUtf8PaginationAndSupportBatchEditsWithRootAvailable() {
         val directory = File(TerminalRuntime.userWorkspacePath, "file-contract-${System.nanoTime()}").apply { mkdirs() }
-        val file = File(directory, "中文 '$' config.txt").apply { writeText("甲乙丙丁\n".repeat(6000)) }
+        val file = File(directory, "中文 '$' config.txt").apply {
+            writeText("header_alpha\n" + "甲乙丙丁\n".repeat(6000) + "footer_beta\n")
+        }
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { true })
         try {
             val first = JSONObject(controller.fileTool("read_file", JSONObject().put("path", file.path).put("identity", "user")
@@ -27,15 +29,20 @@ class FileToolIntegrationTest {
             assertTrue(first.getBoolean("truncated"))
             assertFalse(first.getString("content").contains('\uFFFD'))
             val second = JSONObject(controller.fileTool("read_file", JSONObject().put("path", file.path).put("identity", "user")
-                .put("offset_bytes", first.getLong("next_offset_bytes"))
-                .put("expected_revision", first.getString("revision"))))
+                .put("offset_bytes", first.getLong("next_offset_bytes"))))
             assertTrue(second.toString(), second.getBoolean("ok"))
-            file.appendText("外部更新")
-            val stale = JSONObject(controller.fileTool("edit_file", JSONObject().put("path", file.path).put("identity", "user")
-                .put("old_text", "甲").put("new_text", "己")
-                .put("replace_all", true).put("expected_revision", first.getString("revision"))))
-            assertEquals("FILE_CHANGED", stale.getString("code"))
-            assertTrue(file.readText().startsWith("甲"))
+            val edited = JSONObject(controller.fileTool("edit_file", JSONObject().put("path", file.path).put("identity", "user")
+                .put(
+                    "edits",
+                    org.json.JSONArray()
+                        .put(JSONObject().put("old_text", "header_alpha").put("new_text", "header_updated"))
+                        .put(JSONObject().put("old_text", "footer_beta").put("new_text", "footer_updated")),
+                )))
+            assertTrue(edited.toString(), edited.getBoolean("ok"))
+            assertEquals(2, edited.getInt("replacements"))
+            val text = file.readText()
+            assertTrue(text.startsWith("header_updated\n"))
+            assertTrue(text.endsWith("footer_updated\n"))
         } finally { controller.close(); directory.deleteRecursively() }
     }
 

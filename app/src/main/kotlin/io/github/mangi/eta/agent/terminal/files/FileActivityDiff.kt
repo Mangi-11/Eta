@@ -26,10 +26,17 @@ internal data class ComputedFileDiff(
     val truncated: Boolean,
 )
 
+/** 已定位到原文字符区间的单处替换（半开区间 `[start, endExclusive)`）。 */
+internal data class TextReplacementSpan(
+    val start: Int,
+    val endExclusive: Int,
+    val newText: String,
+)
+
 /**
  * 为精确文件编辑生成带真实 1-based 行号与上下文的统一 Diff。
  *
- * 仅对实际命中的局部区间运行有界 LCS，避免在超大文件或大块替换时产生高内存占用。
+ * 仅对实际命中的局部区间运行有界 LCS，避免在大文件或大块替换时产生高内存占用。
  */
 internal object FileActivityDiff {
     private const val CONTEXT_LINES = 2
@@ -47,19 +54,27 @@ internal object FileActivityDiff {
         if (oldText.isEmpty()) {
             return ComputedFileDiff(emptyList(), addedLines = 0, removedLines = 0, truncated = false)
         }
-        val matches = mutableListOf<IntRange>()
+        val spans = mutableListOf<TextReplacementSpan>()
         var cursor = 0
         while (true) {
             val found = original.indexOf(oldText, cursor)
             if (found < 0) break
-            matches += found until (found + oldText.length)
+            spans += TextReplacementSpan(found, found + oldText.length, newText)
             if (!replaceAll) break
             cursor = found + oldText.length
         }
-        if (matches.isEmpty()) {
+        return computeSpansDiff(original, spans, maxOutputLines)
+    }
+
+    fun computeSpansDiff(
+        original: String,
+        replacements: List<TextReplacementSpan>,
+        maxOutputLines: Int = MAX_OUTPUT_LINES,
+    ): ComputedFileDiff {
+        if (replacements.isEmpty()) {
             return ComputedFileDiff(emptyList(), addedLines = 0, removedLines = 0, truncated = false)
         }
-
+        val sorted = replacements.sortedBy { it.start }
         val lineStarts = computeLineStarts(original)
         val lineCount = lineStarts.size
         fun lineStart(index: Int): Int = lineStarts[index]
@@ -79,13 +94,14 @@ internal object FileActivityDiff {
         data class MatchGroup(
             var startLine: Int,
             var endLine: Int,
-            val spans: MutableList<IntRange>,
+            val spans: MutableList<TextReplacementSpan>,
         )
 
         val groups = mutableListOf<MatchGroup>()
-        for (span in matches) {
-            val firstLine = lineOfChar(span.first)
-            val lastLine = lineOfChar(span.last.coerceAtLeast(span.first))
+        for (span in sorted) {
+            val firstLine = lineOfChar(span.start.coerceIn(0, original.length))
+            val lastChar = (span.endExclusive - 1).coerceAtLeast(span.start).coerceIn(0, original.length)
+            val lastLine = lineOfChar(lastChar)
             val prev = groups.lastOrNull()
             if (prev != null && firstLine <= prev.endLine + CONTEXT_LINES * 2 + 1) {
                 prev.endLine = maxOf(prev.endLine, lastLine)
@@ -110,9 +126,9 @@ internal object FileActivityDiff {
             val newSlice = buildString(oldSlice.length) {
                 var pos = sliceStartChar
                 for (span in group.spans) {
-                    append(original, pos, span.first)
-                    append(newText)
-                    pos = span.last + 1
+                    append(original, pos, span.start)
+                    append(span.newText)
+                    pos = span.endExclusive
                 }
                 append(original, pos, sliceEndChar)
             }
@@ -166,25 +182,56 @@ internal object FileActivityDiff {
         oldText: String,
         newText: String,
         maxOutputLines: Int = 40,
+    ): ComputedFileDiff = computeBatchPreviewDiff(
+        edits = if (oldText.isNotEmpty()) listOf(FileTextEdit(oldText, newText)) else emptyList(),
+        maxOutputLines = maxOutputLines,
+    )
+
+    fun computeBatchPreviewDiff(
+        edits: List<FileTextEdit>,
+        maxOutputLines: Int = 40,
     ): ComputedFileDiff {
-        val oldLines = splitLogicalLines(oldText)
-        val newLines = splitLogicalLines(newText)
-        val raw = diffLines(oldLines, newLines, baseOldLine = null, baseNewLine = null)
+        if (edits.isEmpty()) return ComputedFileDiff(emptyList(), 0, 0, false)
+        val out = mutableListOf<DiffLine>()
         var added = 0
         var removed = 0
-        raw.forEach { line ->
-            when (line.kind) {
-                DiffLineKind.ADD -> added++
-                DiffLineKind.REMOVE -> removed++
-                else -> Unit
+        var truncated = false
+        for ((index, edit) in edits.withIndex()) {
+            val raw = diffLines(
+                splitLogicalLines(edit.oldText),
+                splitLogicalLines(edit.newText),
+                baseOldLine = null,
+                baseNewLine = null,
+            )
+            raw.forEach { line ->
+                when (line.kind) {
+                    DiffLineKind.ADD -> added++
+                    DiffLineKind.REMOVE -> removed++
+                    else -> Unit
+                }
+            }
+            if (!truncated) {
+                if (index > 0 && out.isNotEmpty()) {
+                    if (out.size < maxOutputLines) {
+                        out += DiffLine(DiffLineKind.HUNK_GAP, null, null, "")
+                    } else {
+                        truncated = true
+                    }
+                }
+                for (line in raw) {
+                    if (out.size >= maxOutputLines) {
+                        truncated = true
+                        break
+                    }
+                    out += line.copy(text = line.text.trimEnd('\r').clipLine(MAX_LINE_CHARS))
+                }
             }
         }
-        val capped = raw.take(maxOutputLines).map { it.copy(text = it.text.trimEnd('\r').clipLine(MAX_LINE_CHARS)) }
         return ComputedFileDiff(
-            lines = capped,
+            lines = out,
             addedLines = added,
             removedLines = removed,
-            truncated = raw.size > maxOutputLines,
+            truncated = truncated,
         )
     }
 

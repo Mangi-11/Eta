@@ -458,13 +458,8 @@ internal data class FileActivityPayload(
                         )
                     }
                     "edit_file" -> {
-                        val oldText = args.optString("old_text")
-                        val newText = args.optString("new_text")
-                        val preview = if (oldText.isNotEmpty()) {
-                            FileActivityDiff.computePreviewDiff(oldText, newText, maxOutputLines = MAX_INITIAL_LINES)
-                        } else {
-                            ComputedFileDiff(emptyList(), 0, 0, false)
-                        }
+                        val edits = runCatching { FileToolDispatcher.parseEdits(args) }.getOrDefault(emptyList())
+                        val preview = FileActivityDiff.computeBatchPreviewDiff(edits, maxOutputLines = MAX_INITIAL_LINES)
                         FileActivityPayload(
                             tool = toolName,
                             path = path,

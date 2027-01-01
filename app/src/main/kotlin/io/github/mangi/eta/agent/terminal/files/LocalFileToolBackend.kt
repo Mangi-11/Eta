@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.terminal.files
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -11,7 +10,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.MessageDigest
 
 internal class LocalFileToolBackend(
     workspace: File,
@@ -49,7 +47,7 @@ internal class LocalFileToolBackend(
             val bytes = ByteArray(minOf(limit.toLong(), (input.length() - offset).coerceAtLeast(0)).toInt())
             var count = 0
             while (count < bytes.size) {
-                checkInterrupted()
+                checkActive()
                 val read = input.read(bytes, count, bytes.size - count)
                 if (read < 0) break
                 count += read
@@ -58,22 +56,18 @@ internal class LocalFileToolBackend(
         }
     }
 
-    override fun list(path: String, offset: Int, limit: Int, expectedRevision: String?): FileToolDirectoryPage {
+    override fun list(path: String, offset: Int, limit: Int): FileToolDirectoryPage {
         require(offset >= 0 && limit in 1..MAX_DIRECTORY_PAGE)
-        if (offset > MAX_DIRECTORY_POSITION) throw FileToolException("DIRECTORY_LIMIT", "目录枚举位置超过当前限制")
         val directory = File(resolve(path)).toPath()
-        val before = metadata(directory)
-        if (before.kind != FileToolKind.DIRECTORY) throw FileToolException("NOT_DIRECTORY", "目标不是目录")
-        if (expectedRevision != null && before.revision != expectedRevision) {
-            throw FileToolException("STALE_CURSOR", "目录已变化，请从头重新列出或搜索")
-        }
+        val info = metadata(directory)
+        if (info.kind != FileToolKind.DIRECTORY) throw FileToolException("NOT_DIRECTORY", "目标不是目录")
         val entries = ArrayList<FileToolStat>(limit)
         var position = 0
         var hasMore = false
         Files.newDirectoryStream(directory).use { stream ->
             val iterator = stream.iterator()
             while (iterator.hasNext()) {
-                checkInterrupted()
+                checkActive()
                 val entry = iterator.next()
                 if (position < offset) {
                     position++
@@ -87,29 +81,21 @@ internal class LocalFileToolBackend(
                 position++
             }
         }
-        val after = metadata(directory)
-        if (after.revision != before.revision) throw FileToolException("STALE_CURSOR", "枚举期间目录已变化，请重试")
-        return FileToolDirectoryPage(entries, position, hasMore, before.revision)
+        return FileToolDirectoryPage(entries, position, hasMore, info.revision)
     }
 
     override fun write(
         path: String,
         bytes: ByteArray,
         append: Boolean,
-        expectedRevision: String?,
-        expectedSha256: String?,
     ): FileToolWriteResult = synchronized(writeLock) {
         checkActive()
-        if (bytes.size > MAX_WRITE_BYTES) throw FileToolException("CONTENT_TOO_LARGE", "单次写入内容超过大小限制")
         val target = File(resolve(path)).toPath()
         val existing = try { metadata(target) } catch (_: NoSuchFileException) { null }
         if (existing != null && existing.kind != FileToolKind.FILE) {
             throw FileToolException("NOT_REGULAR_FILE", "目标不是普通文件")
         }
-        verifyExpected(target, existing, expectedRevision, expectedSha256)
-        Files.createDirectories(target.parent)
-        // 创建父目录后再次解析，防止已有符号链接把写入引向允许根之外。
-        if (File(resolve(path)).toPath() != target) throw FileToolException("FILE_CHANGED", "写入目标已变化")
+        target.parent?.let(Files::createDirectories)
         if (append) {
             checkActive()
             FileOutputStream(target.toFile(), true).use { output ->
@@ -125,61 +111,26 @@ internal class LocalFileToolBackend(
                 output.fd.sync()
             }
             if (existing != null) {
+                // 尽量保留原有 POSIX 权限；Android 共享存储不支持时静默忽略，不阻断正常写入。
                 try {
-                    val permissions = try {
-                        Files.getPosixFilePermissions(target)
-                    } catch (_: UnsupportedOperationException) {
-                        null
-                    }
-                    // 共享存储可能合成固定权限；相同权限无需再发起无意义的 chmod。
-                    if (permissions != null && Files.getPosixFilePermissions(temporary) != permissions) {
+                    val permissions = Files.getPosixFilePermissions(target)
+                    if (Files.getPosixFilePermissions(temporary) != permissions) {
                         Files.setPosixFilePermissions(temporary, permissions)
-                        if (Files.getPosixFilePermissions(temporary) != permissions) {
-                            throw FileToolException("FILE_PERMISSION_PRESERVE_FAILED", "文件系统未应用原文件权限，本次未写入")
-                        }
                     }
-                } catch (_: UnsupportedOperationException) {
-                    throw FileToolException("FILE_PERMISSION_PRESERVE_FAILED", "文件系统不支持保留原文件权限，本次未写入")
-                } catch (_: IOException) {
-                    throw FileToolException("FILE_PERMISSION_PRESERVE_FAILED", "无法保留原文件权限，本次未写入")
-                } catch (_: SecurityException) {
-                    throw FileToolException("FILE_PERMISSION_PRESERVE_FAILED", "保留原文件权限未获授权，本次未写入")
+                } catch (_: Exception) {
                 }
             }
-            val current = try { metadata(target) } catch (_: NoSuchFileException) { null }
-            verifyExpected(target, current, expectedRevision, expectedSha256)
             checkActive()
-            try {
+            val atomic = try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                true
             } catch (_: AtomicMoveNotSupportedException) {
-                throw FileToolException("ATOMIC_WRITE_UNSUPPORTED", "此文件系统不支持原子替换，本次未写入")
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
+                false
             }
-            FileToolWriteResult(metadata(target), atomic = true)
+            FileToolWriteResult(metadata(target), atomic = atomic)
         } finally {
             Files.deleteIfExists(temporary)
-        }
-    }
-
-    private fun verifyExpected(path: Path, current: FileToolStat?, revision: String?, sha256: String?) {
-        if (revision != null && current?.revision != revision) throw FileToolException("FILE_CHANGED", "文件已变化，本次未写入")
-        if (sha256 != null) {
-            if (current == null || current.sizeBytes > MAX_WRITE_BYTES) throw FileToolException("FILE_CHANGED", "文件已变化，本次未写入")
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0
-            Files.newInputStream(path).use { input ->
-                val buffer = ByteArray(16_384)
-                while (true) {
-                    checkInterrupted()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > MAX_WRITE_BYTES) throw FileToolException("FILE_CHANGED", "文件已变化，本次未写入")
-                    digest.update(buffer, 0, count)
-                }
-            }
-            if (digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) } != sha256) {
-                throw FileToolException("FILE_CHANGED", "文件内容已变化，本次未写入")
-            }
         }
     }
 
@@ -204,13 +155,9 @@ internal class LocalFileToolBackend(
         if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("文件操作已取消")
     }
 
-    private fun checkInterrupted() = checkActive()
-
     private companion object {
         val writeLock = Any()
-        const val MAX_READ_BYTES = 16_384
-        const val MAX_WRITE_BYTES = 512 * 1024
+        const val MAX_READ_BYTES = 16 * 1024 * 1024
         const val MAX_DIRECTORY_PAGE = 200
-        const val MAX_DIRECTORY_POSITION = 1_000_000
     }
 }

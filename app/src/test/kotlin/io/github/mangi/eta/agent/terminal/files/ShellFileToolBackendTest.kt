@@ -123,7 +123,7 @@ class ShellFileToolBackendTest {
         assertEquals(paths.sorted().take(2), first.entries.map { it.path })
         assertTrue(first.hasMore)
         assertEquals(2, first.nextOffset)
-        val last = backend.list("/workspace", first.nextOffset, 2, first.revision)
+        val last = backend.list("/workspace", first.nextOffset, 2)
         assertEquals(listOf("/workspace/z"), last.entries.map { it.path })
         assertFalse(last.hasMore)
         assertEquals(3, last.nextOffset)
@@ -151,7 +151,7 @@ class ShellFileToolBackendTest {
         }
         val page = backend.list(root, 0, 200)
         assertEquals(paths, page.entries.map { it.path })
-        assertEquals(4, calls)
+        assertEquals(3, calls)
         assertEquals(1, batches)
         assertFalse(page.hasMore)
     }
@@ -188,7 +188,7 @@ class ShellFileToolBackendTest {
     }
 
     @Test
-    fun listDoesNotTreatTruncatedOrChangedEnumerationAsComplete() {
+    fun listDoesNotTreatTruncatedEnumerationAsComplete() {
         listOf(result("/workspace/a"), result("/workspace/a\u0000", truncated = true)).forEach { listing ->
             val backend = newBackend { command, _, _ ->
                 if ("find " in command) listing else result(metadata("directory"))
@@ -197,59 +197,25 @@ class ShellFileToolBackendTest {
                 backend.list("/workspace", 0, 2)
             }
         }
-        var stats = 0
-        val changing = newBackend { command, _, _ ->
-            if ("find " in command) result()
-            else result(metadata("directory", version = (++stats).toString()))
-        }
-        assertFailure("STALE_CURSOR") { changing.list("/workspace", 0, 2) }
-        var calls = 0
-        val stale = newBackend { _, _, _ -> calls++; result(metadata("directory")) }
-        assertFailure("STALE_CURSOR") { stale.list("/workspace", 0, 2, "old-revision") }
-        assertEquals(1, calls)
     }
 
     @Test
-    fun writesCheckHashBeforeRedirectionAndKeepReplacementOutOfScript() {
+    fun writesKeepReplacementOutOfScriptAndSupportAppend() {
         val file = temporaryFolder.newFile("-a'b\n\$(printf injected)").apply { writeText("original") }
-        val expectedHash = "a".repeat(64)
         val replacement = "replacement\n\$(printf should_stay_literal)".toByteArray()
-        var match = false
-        var writeCommand = ""
         val backend = newBackend { command, input, _ ->
             if (input == null) result(metadata(size = file.length()))
             else {
-                writeCommand = command
                 assertArrayEquals(replacement, input)
                 assertFalse(command.contains("should_stay_literal"))
-                val actualHash = if (match) expectedHash else "b".repeat(64)
-                val stub = "sha256sum() { cat >/dev/null; printf '%s  -\\n' '$actualHash'; }; "
-                runShell(stub + command, input)
+                runShell(command, input)
             }
         }
-        assertFailure("FILE_CHANGED") { backend.write(file.absolutePath, replacement, false, expectedSha256 = expectedHash) }
-        assertEquals("original", file.readText())
-        assertTrue(writeCommand.indexOf("sha256sum") < writeCommand.indexOf("cat >"))
-        match = true
-        val written = backend.write(file.absolutePath, replacement, false, expectedSha256 = expectedHash)
+        val written = backend.write(file.absolutePath, replacement, false)
         assertFalse(written.atomic)
         assertArrayEquals(replacement, file.readBytes())
         backend.write(file.absolutePath, replacement, true)
         assertArrayEquals(replacement + replacement, file.readBytes())
-    }
-
-    @Test
-    fun staleRevisionAndInvalidHashNeverSubmitWrite() {
-        var calls = 0
-        val backend = newBackend { _, input, _ ->
-            calls++
-            assertEquals(null, input)
-            result(metadata())
-        }
-        assertFailure("FILE_CHANGED") { backend.write("/workspace/a", byteArrayOf(1), false, expectedRevision = "stale") }
-        assertEquals(1, calls)
-        assertFailure("INVALID_ARGUMENT") { backend.write("/workspace/a", byteArrayOf(1), false, expectedSha256 = "invalid") }
-        assertEquals(1, calls)
     }
 
     @Test
@@ -277,9 +243,6 @@ class ShellFileToolBackendTest {
                 .write("/workspace/a", byteArrayOf(1), false)
         }
         assertFailure("FILE_ACCESS_DENIED") { newBackend { _, _, _ -> result(exit = 43) }.stat("/workspace/a") }
-        assertFailure("FILE_HASH_UNAVAILABLE") {
-            newBackend { _, _, _ -> result(exit = 45) }.write("/workspace/a", byteArrayOf(1), false, expectedSha256 = "a".repeat(64))
-        }
     }
 
     private fun newBackend(execute: (String, ByteArray?, Int) -> OneShotShellResult) =

@@ -26,7 +26,7 @@ internal object AgentWebToolCatalog {
                     .put("url", text("HTTP(S) URL for the initial fetch (mutually exclusive with document_id).", 8_192))
                     .put("document_id", text("Cached document ID returned earlier in this run (mutually exclusive with url).", 128))
                     .put("offset_chars", integer("Starting character offset (default 0; use next_offset_chars for pagination).", 0, Int.MAX_VALUE).put("default", 0))
-                    .put("max_chars", integer("Maximum characters to return per page (default 12000).", 1_000, 16_000).put("default", 12_000)))
+                    .put("max_chars", integer("Maximum characters to return per page (default 16000, max 32000).", 256, 32_000).put("default", 16_000)))
                 .put("additionalProperties", false),
         ))
     }

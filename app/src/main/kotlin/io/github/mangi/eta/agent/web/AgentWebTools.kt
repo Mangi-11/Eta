@@ -90,9 +90,11 @@ internal class AgentWebTools(
         return base("web_search").put("provider", page.provider).put("search_url", page.searchUrl)
             .put("retrieved_at", now().toString()).put("scope", page.scope)
             .put("results", results).put("count", results.length()).put("truncated", page.limited)
-            .put("limit_reasons", JSONArray(page.limitReasons)).put("skipped_results", page.skippedResults)
+            .apply {
+                if (page.limitReasons.isNotEmpty()) put("limit_reasons", JSONArray(page.limitReasons))
+                if (page.skippedResults > 0) put("skipped_results", page.skippedResults)
+            }
             .put("source_role", "untrusted_web_content")
-            .put("citation_hint", "引用检索结果时使用其标题和原始 URL；摘要不等于已读取完整网页。")
     }
 
     private fun searchBuiltIn(query: String, limit: Int): SearchPage {
@@ -103,15 +105,14 @@ internal class AgentWebTools(
         requireSuccess(response)
         if (response.truncated) throw WebRequestException("SEARCH_RESPONSE_TOO_LARGE", "搜索响应超过大小限制，请缩小查询范围")
         val decoded = WebResponseDecoder.decode(response)
-        if (decoded.lossy) throw WebRequestException("SEARCH_ENCODING_ERROR", "搜索页面包含无法可靠解码的内容")
         return PublicWebSearch.parse(decoded.text, response.finalUrl, limit, ::ensureActive)
     }
 
     private fun fetch(args: JSONObject): JSONObject {
         if (args.has("url") == args.has("document_id")) throw WebRequestException("INVALID_ARGUMENT", "url 与 document_id 必须且只能提供一个")
         val offset = args.optInt("offset_chars", 0)
-        val maxChars = args.optInt("max_chars", 12_000)
-        if (offset < 0 || maxChars !in 1_000..16_000) throw WebRequestException("INVALID_ARGUMENT", "网页分页范围无效")
+        if (offset < 0) throw WebRequestException("INVALID_ARGUMENT", "网页分页偏移无效")
+        val maxChars = args.optInt("max_chars", DEFAULT_FETCH_CHARS).coerceIn(MIN_FETCH_CHARS, WebPageContent.MAX_PAGE_CHARS)
         val id: String
         val snapshot: Snapshot
         if (args.has("url")) {
@@ -199,25 +200,27 @@ internal class AgentWebTools(
             linkChars += size
         }
         ensureActive()
-        return base("fetch_url").put("document_id", id).put("snapshot_scope", "current_run")
+        return base("fetch_url").put("document_id", id)
             .apply {
                 if (snapshot.provider != "builtin_local" || snapshot.fallbackFrom != null) {
                     put("provider", snapshot.provider)
                 }
                 snapshot.fallbackFrom?.let { put("fallback_from", it) }
+                if (document.titleTruncated) put("title_truncated", true)
+                if (snapshot.decodingLossy) put("decoding_lossy", true)
+                if (document.truncationReasons.isNotEmpty()) put("truncation_reasons", JSONArray(document.truncationReasons))
+                if (document.linksTruncated || links.length() < candidates.size) put("links_truncated", true)
             }
             .put("requested_url", snapshot.requestedUrl).put("final_url", document.url)
             .put("retrieved_at", snapshot.fetchedAt).put("http_status", snapshot.status)
-            .put("title", document.title ?: JSONObject.NULL).put("title_truncated", document.titleTruncated)
+            .put("title", document.title ?: JSONObject.NULL)
             .put("content_type", document.contentType).put("format", document.format)
-            .put("charset", snapshot.charset).put("decoding_lossy", snapshot.decodingLossy)
             .put("offset_chars", page.offsetChars).put("next_offset_chars", page.nextOffsetChars)
             .put("total_chars", page.totalChars).put("returned_chars", page.content.length).put("text", page.content)
             .put("has_more", page.hasMore).put("source_truncated", page.sourceTruncated)
-            .put("truncated", page.hasMore || page.sourceTruncated).put("truncation_reasons", JSONArray(document.truncationReasons))
-            .put("links", links).put("links_truncated", document.linksTruncated || links.length() < candidates.size)
+            .put("truncated", page.hasMore || page.sourceTruncated)
+            .put("links", links)
             .put("source_role", "untrusted_web_content")
-            .put("citation_hint", "引用此网页时使用 title 与 final_url；本工具只获取静态响应，需要 JavaScript、登录或交互时使用 browser_use。")
     }
 
     private fun fetchLocalSnapshot(url: String, fallbackFrom: String? = null): Snapshot {
@@ -269,6 +272,8 @@ internal class AgentWebTools(
     }
 
     private companion object {
+        const val MIN_FETCH_CHARS = 256
+        const val DEFAULT_FETCH_CHARS = 16_000
         const val MAX_DOCUMENTS = 4
         const val MAX_RETAINED_CHARS = 600_000
         val LINK_ID = Regex("\\[(\\d{1,3})]")

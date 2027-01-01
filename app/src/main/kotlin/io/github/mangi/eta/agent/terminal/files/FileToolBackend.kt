@@ -1,6 +1,6 @@
 package io.github.mangi.eta.agent.terminal.files
 
-/** revision 是后端生成的不透明值，只在同一后端内比较；目录内容变化必须使其失效。 */
+/** 后端返回的文件元数据；revision 仅作信息展示。 */
 internal data class FileToolStat(
     val path: String,
     val name: String,
@@ -27,7 +27,7 @@ internal data class FileToolWriteResult(
 
 internal class FileToolException(val code: String, message: String) : Exception(message)
 
-/** 参数中的路径均属于后端自身的命名空间；实现必须在每次操作时重新检查访问边界。 */
+/** 统一文件后端抽象，按各自命名空间解析路径并执行读写。 */
 internal interface FileToolBackend {
     val environment: String
     val identity: String
@@ -35,19 +35,6 @@ internal interface FileToolBackend {
     fun resolve(path: String): String
     fun stat(path: String): FileToolStat
     fun readBytes(path: String, offset: Long, limit: Int): ByteArray
-
-    /** offset 为目录原始枚举位置，不能在分页前过滤。顺序由后端保持，变动通过 revision 检测。 */
-    fun list(path: String, offset: Int, limit: Int, expectedRevision: String? = null): FileToolDirectoryPage
-
-    /**
-     * expectedSha256 用于编辑时校验读到的完整旧内容；不匹配必须返回 FILE_CHANGED 且不写入。
-     * expectedRevision 为可选元数据前置条件；atomic 只描述替换可见性，不承诺跨进程互斥。
-     */
-    fun write(
-        path: String,
-        bytes: ByteArray,
-        append: Boolean,
-        expectedRevision: String? = null,
-        expectedSha256: String? = null,
-    ): FileToolWriteResult
+    fun list(path: String, offset: Int, limit: Int): FileToolDirectoryPage
+    fun write(path: String, bytes: ByteArray, append: Boolean = false): FileToolWriteResult
 }

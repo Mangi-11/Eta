@@ -479,7 +479,7 @@ internal class AgentLocalTools(
     }
 
     private fun memoryWrite(args: JSONObject): String = try {
-        val revision = args.getString("revision")
+        val revision = args.optString("revision").trim().ifBlank { AgentMemoryRepository.snapshot().revision }
         val mutation = when (args.getString("mode")) {
             "replace_range" -> AgentMemoryMutation.ReplaceRange(
                 revision = revision,
