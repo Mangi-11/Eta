@@ -10,6 +10,8 @@ import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalKey
 import io.github.mangi.eta.agent.terminal.TerminalKeyEncoder
 import io.github.mangi.eta.agent.terminal.TerminalModifiers
+import io.github.mangi.eta.agent.terminal.TerminalMouseAction
+import io.github.mangi.eta.agent.terminal.TerminalMouseButton
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.TerminalScreenBuffer
 import io.github.mangi.eta.agent.terminal.isLinux
@@ -21,9 +23,13 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,6 +44,11 @@ internal data class ConsoleFrame(
     val cursorRow: Int = 0,
     val cursorCol: Int = 0,
     val cursorVisible: Boolean = true,
+    val cursorStyle: TerminalScreenBuffer.CursorStyle = TerminalScreenBuffer.CursorStyle.BLOCK,
+    val mouseTrackingMode: TerminalScreenBuffer.MouseTrackingMode = TerminalScreenBuffer.MouseTrackingMode.NONE,
+    val sgrMouseMode: Boolean = false,
+    val alternateScreenActive: Boolean = false,
+    val alternateScrollMode: Boolean = false,
 )
 
 @Immutable
@@ -63,7 +74,51 @@ internal data class ConsoleUiState(
     val failMessage: String? = null,
     /** 当前会话的画面；每个会话的屏幕缓冲区独立保存。 */
     val frame: ConsoleFrame = ConsoleFrame(),
+    /** 当前会话记忆的字号（sp）；null 表示采用界面默认等宽字号。 */
+    val fontSizeSp: Float? = null,
 )
+
+/** 从屏幕缓冲区提取一帧渲染快照（含光标形态、鼠标协议与备用屏状态）。 */
+internal fun snapshotConsoleFrame(buffer: TerminalScreenBuffer): ConsoleFrame = ConsoleFrame(
+    lines = buffer.renderLines(),
+    screenRows = buffer.rows,
+    cursorRow = buffer.cursorRow,
+    cursorCol = buffer.cursorCol,
+    cursorVisible = buffer.cursorVisible,
+    cursorStyle = buffer.cursorStyle,
+    mouseTrackingMode = buffer.mouseTrackingMode,
+    sgrMouseMode = buffer.sgrMouseMode,
+    alternateScreenActive = buffer.alternateScreenActive,
+    alternateScrollMode = buffer.alternateScrollMode,
+)
+
+/** 按当前鼠标追踪模式编码鼠标事件；未开启追踪或当前模式不支持拖动时返回空串。 */
+internal fun encodeConsoleMouseEvent(
+    mode: TerminalScreenBuffer.MouseTrackingMode,
+    sgrMouseMode: Boolean,
+    cols: Int,
+    rows: Int,
+    button: TerminalMouseButton,
+    action: TerminalMouseAction,
+    col1Based: Int,
+    row1Based: Int,
+    modifiers: TerminalModifiers = TerminalModifiers.NONE,
+): String {
+    if (mode == TerminalScreenBuffer.MouseTrackingMode.NONE) return ""
+    if (action == TerminalMouseAction.DRAG && mode == TerminalScreenBuffer.MouseTrackingMode.NORMAL) {
+        return ""
+    }
+    val clampedCol = col1Based.coerceIn(1, cols.coerceAtLeast(1))
+    val clampedRow = row1Based.coerceIn(1, rows.coerceAtLeast(1))
+    return TerminalKeyEncoder.mouseEvent(
+        button = button,
+        action = action,
+        col1Based = clampedCol,
+        row1Based = clampedRow,
+        modifiers = modifiers,
+        sgr = sgrMouseMode,
+    )
+}
 
 /**
  * 控制台页面的 App 级状态所有者：持有多个 PTY 会话与各自独立的屏幕缓冲区，
@@ -74,11 +129,14 @@ internal class ConsoleStore(
     context: Context,
     private val scope: CoroutineScope,
 ) {
-    private companion object {
+    internal companion object {
         const val FLUSH_INTERVAL_MS = 50L
         /** 同步输出期间暂缓发布帧的上限；程序漏发结束标记时不至于让画面一直停住。 */
         const val SYNCHRONIZED_OUTPUT_TIMEOUT_MS = 200L
-        const val SCROLLBACK_LINES = 1000
+        const val SCROLLBACK_LINES = 3_000
+        const val MIN_FONT_SIZE_SP = 10f
+        const val MAX_FONT_SIZE_SP = 24f
+        private const val CLIPBOARD_WRITE_BUFFER_CAPACITY = 16
     }
 
     /** 按键与查询应答必须按产生顺序写入 stdin；单并发调度保证 FIFO，又不占用主线程。 */
@@ -105,6 +163,15 @@ internal class ConsoleStore(
     /** 界面当前的默认前景/背景色，供 TUI 查询深浅主题；随系统深浅色切换更新到所有会话。 */
     private var themeColors = 0xFF000000L to 0xFFFFFFFFL
     private val sessionSizes = ConcurrentHashMap<String, Pair<Int, Int>>()
+    private val sessionFontSizes = ConcurrentHashMap<String, Float>()
+    @Volatile private var lastFontSizeSp: Float? = null
+
+    private val _clipboardWrites = MutableSharedFlow<String>(
+        extraBufferCapacity = CLIPBOARD_WRITE_BUFFER_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    /** 当前会话收到的 OSC 52 剪贴板写入请求；仅前台界面收集期间安全写入系统剪贴板。 */
+    val clipboardWrites: SharedFlow<String> = _clipboardWrites.asSharedFlow()
 
     private val _uiState = MutableStateFlow(
         ConsoleUiState(
@@ -210,6 +277,7 @@ internal class ConsoleStore(
                 connected = !session.exited,
                 exited = session.exited,
                 failMessage = null,
+                fontSizeSp = sessionFontSizes[sessionId] ?: lastFontSizeSp,
             )
         }
         // 会话在后台期间网格可能已变化（横竖屏、软键盘），切回时按当前网格同步。
@@ -225,6 +293,7 @@ internal class ConsoleStore(
         }
         synchronized(bufferLock) { buffers.remove(sessionId) }
         sessionSizes.remove(sessionId)
+        sessionFontSizes.remove(sessionId)
         _uiState.update { state ->
             val sessions = state.sessions.filterNot { it.id == sessionId }
             if (state.activeSessionId != sessionId) {
@@ -239,6 +308,7 @@ internal class ConsoleStore(
                     exited = next?.exited == true,
                     failMessage = null,
                     frame = ConsoleFrame(),
+                    fontSizeSp = next?.let { sessionFontSizes[it.id] } ?: lastFontSizeSp,
                 )
             }
         }
@@ -257,6 +327,7 @@ internal class ConsoleStore(
         }
         synchronized(bufferLock) { buffers.remove(sessionId) }
         sessionSizes.remove(sessionId)
+        sessionFontSizes.remove(sessionId)?.let { lastFontSizeSp = it }
         _uiState.update { state ->
             state.copy(sessions = state.sessions.filterNot { it.id == sessionId })
         }
@@ -312,6 +383,39 @@ internal class ConsoleStore(
     fun paste(text: String) {
         val bracketed = activeBuffer { it.bracketedPaste } ?: return
         write(TerminalKeyEncoder.paste(text, bracketed))
+    }
+
+    /** 按当前会话的鼠标追踪级别与 SGR 扩展坐标模式发送鼠标事件。 */
+    fun sendMouseEvent(
+        button: TerminalMouseButton,
+        action: TerminalMouseAction,
+        col1Based: Int,
+        row1Based: Int,
+        modifiers: TerminalModifiers = TerminalModifiers.NONE,
+    ) {
+        val encoded = activeBuffer { buffer ->
+            encodeConsoleMouseEvent(
+                mode = buffer.mouseTrackingMode,
+                sgrMouseMode = buffer.sgrMouseMode,
+                cols = buffer.cols,
+                rows = buffer.rows,
+                button = button,
+                action = action,
+                col1Based = col1Based,
+                row1Based = row1Based,
+                modifiers = modifiers,
+            )
+        } ?: return
+        if (encoded.isNotEmpty()) write(encoded)
+    }
+
+    /** 记录当前会话缩放后的字号（sp），离开终端页或切换会话后再切回仍保留。 */
+    fun setFontSizeSp(fontSizeSp: Float) {
+        if (!fontSizeSp.isFinite()) return
+        val clamped = fontSizeSp.coerceIn(MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
+        lastFontSizeSp = clamped
+        _uiState.value.activeSessionId?.let { sessionFontSizes[it] = clamped }
+        _uiState.update { it.copy(fontSizeSp = clamped) }
     }
 
     fun setThemeColors(foreground: Long, background: Long) {
@@ -407,6 +511,7 @@ internal class ConsoleStore(
                     buffers[result.sessionId] = TerminalScreenBuffer(cols, rows, SCROLLBACK_LINES).apply { applyTheme() }
                 }
                 sessionSizes[result.sessionId] = cols to rows
+                lastFontSizeSp?.let { sessionFontSizes[result.sessionId] = it }
                 _uiState.update { state ->
                     state.copy(
                         sessions = state.sessions + ConsoleSessionUi(result.sessionId, environment, projectId = target?.projectId),
@@ -415,6 +520,7 @@ internal class ConsoleStore(
                         connected = true,
                         exited = false,
                         frame = ConsoleFrame(),
+                        fontSizeSp = sessionFontSizes[result.sessionId] ?: state.fontSizeSp,
                     )
                 }
             }
@@ -427,16 +533,21 @@ internal class ConsoleStore(
 
     private fun onOutput(sessionId: String, chunk: ByteArray) {
         var responses: String? = null
+        var clipboard: List<String> = emptyList()
         var synchronizing = false
         synchronized(bufferLock) {
             val buffer = buffers[sessionId] ?: return
             buffer.feed(chunk)
             responses = buffer.drainResponses()
+            clipboard = buffer.drainClipboardWrites()
             synchronizing = buffer.synchronizedOutput
         }
         // 查询应答不经过界面，后台会话也要及时回复，否则程序会阻塞在等待上。
         responses?.let { reply -> scope.launch(inputDispatcher) { controller.write(sessionId, reply) } }
         if (sessionId != _uiState.value.activeSessionId) return
+        if (clipboard.isNotEmpty()) {
+            clipboard.forEach { _clipboardWrites.tryEmit(it) }
+        }
         val now = System.currentTimeMillis()
         when {
             synchronizing -> scheduleFlush(sessionId, SYNCHRONIZED_OUTPUT_TIMEOUT_MS)
@@ -458,13 +569,7 @@ internal class ConsoleStore(
     private fun flushFrame(sessionId: String) {
         val frame = synchronized(bufferLock) {
             val current = buffers[sessionId] ?: return
-            ConsoleFrame(
-                lines = current.renderLines(),
-                screenRows = current.rows,
-                cursorRow = current.cursorRow,
-                cursorCol = current.cursorCol,
-                cursorVisible = current.cursorVisible,
-            )
+            snapshotConsoleFrame(current)
         }
         if (sessionId != _uiState.value.activeSessionId) return
         lastFlushMs = System.currentTimeMillis()
